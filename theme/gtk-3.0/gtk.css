@@ -1,0 +1,117 @@
+@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css");
+
+/* ==========================================================================
+   Aura One Theme - GTK 3 Compatibility Layer
+   Guarantees solid, non-transparent tabs, headers, toolbars, and dialogs
+   for legacy apps (Firefox, FileZilla, Free Download Manager, GIMP, etc.)
+   ========================================================================== */
+
+@define-color theme_bg_color #1E2229;
+@define-color theme_fg_color #ffffff;
+@define-color theme_base_color #21252b;
+@define-color theme_text_color #ffffff;
+@define-color theme_selected_bg_color #ED1515;
+@define-color theme_selected_fg_color #ffffff;
+
+@define-color window_bg_color #1E2229;
+@define-color window_fg_color #ffffff;
+@define-color view_bg_color #21252b;
+@define-color view_fg_color #ffffff;
+@define-color headerbar_bg_color #3A4049;
+@define-color headerbar_fg_color #ffffff;
+@define-color headerbar_border_color rgba(255, 255, 255, 0.08);
+@define-color headerbar_backdrop_color #1E2229;
+
+@define-color sidebar_bg_color #3A4049;
+@define-color sidebar_fg_color #ffffff;
+@define-color dialog_bg_color #454C55;
+@define-color dialog_fg_color #ffffff;
+@define-color popover_bg_color #454C55;
+@define-color popover_fg_color #ffffff;
+@define-color card_bg_color rgba(255, 255, 255, 0.08);
+
+@define-color accent_bg_color #ED1515;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color #ED1515;
+
+/* Base Window Background */
+window,
+window.background,
+.background {
+  background-color: @theme_bg_color;
+  color: @theme_fg_color;
+}
+
+/* HeaderBars & TitleBars (Fully Opaque) */
+headerbar,
+headerbar.titlebar,
+.titlebar,
+window.csd > headerbar,
+window.csd > .titlebar {
+  background-color: @headerbar_bg_color;
+  color: @headerbar_fg_color;
+  border-color: @headerbar_border_color;
+  box-shadow: none;
+}
+
+headerbar:backdrop,
+headerbar.titlebar:backdrop,
+.titlebar:backdrop {
+  background-color: @headerbar_backdrop_color;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+/* Notebooks & Tabs (FileZilla, Firefox, Text Editors) */
+notebook,
+notebook > stack {
+  background-color: @theme_base_color;
+}
+
+notebook > header {
+  background-color: @headerbar_bg_color;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+notebook > header > tabs > tab {
+  background-color: @headerbar_bg_color;
+  color: rgba(255, 255, 255, 0.75);
+  border-color: rgba(255, 255, 255, 0.08);
+  padding: 4px 10px;
+}
+
+notebook > header > tabs > tab:checked,
+notebook > header > tabs > tab:active {
+  background-color: @theme_bg_color;
+  color: #ffffff;
+  border-bottom: 2px solid @theme_selected_bg_color;
+}
+
+notebook > header > tabs > tab:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+/* Menubars & Toolbars */
+menubar,
+toolbar {
+  background-color: @headerbar_bg_color;
+  color: @theme_fg_color;
+}
+
+/* Dialogs & Popovers (Download popups, Free Download Manager, Alerts) */
+dialog,
+messagedialog,
+window.dialog,
+popover,
+popover.background {
+  background-color: @dialog_bg_color;
+  color: @theme_fg_color;
+}
+
+/* Firefox / Web Browser Titlebars and Tab Strips */
+#TabsToolbar,
+#nav-bar,
+#toolbar-menubar {
+  background-color: @headerbar_bg_color;
+  color: @theme_fg_color;
+}

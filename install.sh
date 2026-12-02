@@ -1,0 +1,763 @@
+#!/usr/bin/env bash
+# ThemeDeck - modular theme installer
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+TS="$(date +%Y%m%d-%H%M%S)"
+STATE="$HOME/.local/share/themedeck"
+MANIFEST="$STATE/backups.txt"
+STAGE="$STATE/stage"
+
+mkdir -p "$STATE"
+touch "$MANIFEST"
+
+log()  { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
+
+# Only set a gsettings key when this GNOME version actually has it. Older
+# releases simply skip the setting instead of aborting the whole install.
+gsettings_set() {
+  local schema="$1" key="$2" value="$3" try
+  for try in 1 2 3; do
+    if gsettings list-keys "$schema" 2>/dev/null | grep -qxF "$key"; then
+      gsettings set "$schema" "$key" "$value" 2>/dev/null && return 0
+      warn "could not set $schema $key"
+      return 0
+    fi
+    sleep 0.2
+  done
+  warn "skipping $schema $key (not available on this GNOME version)"
+}
+
+# Nudge running GTK apps and the Shell to drop their cached stylesheet.
+reload_themes() {
+  local theme="$1" try
+  # Always end on the selected theme, even if a toggle is interrupted.
+  trap 'gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null || true;
+        gsettings set org.gnome.shell.extensions.user-theme name "$theme" 2>/dev/null || true' EXIT
+
+  # GTK3 apps and the Shell reload their CSS when these keys change. GTK4 and
+  # Firefox read their user CSS only at startup, so they cannot be refreshed
+  # from here without restarting the app. Do NOT toggle icon-theme: a global
+  # icon change makes every running app rescan the whole icon theme and can
+  # freeze the desktop for seconds.
+  gsettings set org.gnome.desktop.interface gtk-theme Adwaita 2>/dev/null || true
+  sleep 0.3
+  for try in 1 2 3; do
+    gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null && break
+    sleep 0.2
+  done
+
+  if gsettings list-schemas 2>/dev/null | grep -qx 'org.gnome.shell.extensions.user-theme'; then
+    gsettings set org.gnome.shell.extensions.user-theme name '' 2>/dev/null || true
+    sleep 0.3
+    for try in 1 2 3; do
+      gsettings set org.gnome.shell.extensions.user-theme name "$theme" 2>/dev/null && break
+      sleep 0.2
+    done
+  fi
+  trap - EXIT
+}
+
+# Firefox only reads userChrome.css at startup; OpenCode only reads its CLI
+# theme at service start and its Desktop theme at app start. Restart them so
+# the theme is applied without manual steps.
+restart_apps() {
+  local pids
+  pids="$(pgrep -x firefox 2>/dev/null | tr '\n' ' ')"
+  if [[ -n "${pids// /}" ]]; then
+    log "Restarting Firefox (Flatpak) to apply the theme"
+    read -r -a firefox_pids <<< "$pids"
+    kill -TERM "${firefox_pids[@]}" 2>/dev/null || true
+    for _ in $(seq 1 15); do
+      pgrep -x firefox >/dev/null 2>&1 || break
+      sleep 1
+    done
+    find "$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox" \
+      -maxdepth 2 \( -name lock -o -name .parentlock \) -delete 2>/dev/null || true
+    (flatpak run org.mozilla.firefox >/dev/null 2>&1 &) || true
+  fi
+
+  if command -v opencode >/dev/null 2>&1; then
+    log "Restarting OpenCode service and desktop app to apply the theme"
+    opencode service restart >/dev/null 2>&1 || true
+  fi
+  pids="$(pgrep -f '^/opt/OpenCode/ai\.opencode' 2>/dev/null | tr '\n' ' ')"
+  if [[ -n "${pids// /}" ]]; then
+    read -r -a desktop_pids <<< "$pids"
+    kill -TERM "${desktop_pids[@]}" 2>/dev/null || true
+    sleep 4
+  fi
+  if [[ -x /opt/OpenCode/ai.opencode ]]; then
+    (/opt/OpenCode/ai.opencode >/dev/null 2>&1 &) || true
+  fi
+}
+
+# Report the environment up front; unsupported parts degrade gracefully.
+SHELL_VER="$(gnome-shell --version 2>/dev/null | awk '{print $3}')"
+mapfile -t GTK4_INFO < <(python3 - <<'PY' 2>/dev/null || printf 'unknown\nnew\n'
+import gi
+gi.require_version('Gtk', '4.0')
+from gi.repository import Gtk
+v = (Gtk.MAJOR_VERSION, Gtk.MINOR_VERSION, Gtk.MICRO_VERSION)
+print('%d.%d.%d' % v)
+print('old' if v < (4, 16, 0) else 'new')
+PY
+)
+GTK4_VER="${GTK4_INFO[0]:-unknown}"
+log "Environment: GNOME Shell ${SHELL_VER:-unknown}, GTK4 $GTK4_VER"
+if [[ -n "$SHELL_VER" ]] && awk -v v="$SHELL_VER" 'BEGIN { exit !(v < 47) }'; then
+  warn "GNOME Shell < 47: some Shell and libadwaita rules will be ignored"
+fi
+if [[ "${GTK4_INFO[1]:-new}" == "old" ]]; then
+  warn "GTK4 < 4.16: plain-color CSS is used, derived accents may differ"
+fi
+
+# Record the original state of a path exactly once. Re-running the installer
+# must never replace a pristine backup with an already-themed copy, and a path
+# that did not exist is recorded with an empty backup so uninstall removes it.
+backup() {
+  local f="$1"
+  if grep -qF -- "$f|" "$MANIFEST" 2>/dev/null; then
+    return 0
+  fi
+  if [[ -e "$f" || -L "$f" ]]; then
+    local b="$f.bak.$TS"
+    cp -a "$f" "$b"
+    printf '%s|%s\n' "$f" "$b" >> "$MANIFEST"
+  else
+    printf '%s|\n' "$f" >> "$MANIFEST"
+  fi
+}
+
+# Ask whether to apply an optional component. Returns 0 for yes, 1 for no.
+# In non-interactive runs the default is yes (preserve existing behavior).
+should_apply() {
+  local label="$1"
+  [[ $ASK_NONE -eq 1 ]] && return 1
+  [[ $ASK_ALL -eq 1 ]] && return 0
+  if [[ ! -t 0 ]]; then
+    return 0
+  fi
+  local ans
+  while true; do
+    printf 'Apply theme to %s? [Y/n/a=all/s=skip-all]: ' "$label"
+    read -r ans || { echo; return 0; }
+    case "${ans,,}" in
+      ""|y|yes) return 0 ;;
+      n|no) return 1 ;;
+      a|all) ASK_ALL=1; return 0 ;;
+      s|skip|skip-all|none) ASK_NONE=1; return 1 ;;
+      *) echo "  Please answer y, n, a (all), or s (skip all)." ;;
+    esac
+  done
+}
+
+# ---------------------------------------------------------------------------
+# Accent selection (red is the default; any preset or custom hex works)
+# ---------------------------------------------------------------------------
+ACCENT=""
+ACCENT_HEX=""
+NAME=""
+PALETTE=""
+WITH_EXTENSION=1
+RESTART_APPS=0
+ASK_ALL=0
+ASK_NONE=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --accent)       ACCENT="${2:-}"; shift 2 ;;
+    --accent-hex)   ACCENT_HEX="${2:-}"; shift 2 ;;
+    --name)         NAME="${2:-}"; shift 2 ;;
+    --palette)      PALETTE="${2:-}"; shift 2 ;;
+    --with-extension) WITH_EXTENSION=1; shift ;;
+    --no-extension)   WITH_EXTENSION=0; shift ;;
+    --restart-apps)    RESTART_APPS=1; shift ;;
+    --no-restart-apps) RESTART_APPS=0; shift ;;
+    --yes-all)         ASK_ALL=1; shift ;;
+    --ask-none)        ASK_NONE=1; shift ;;
+    --list-palettes)
+      python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE"
+      exit 0 ;;
+    -h|--help)
+      echo "Usage: ./install.sh [--accent NAME] [--accent-hex '#RRGGBB'] [--palette NAME] [--name LABEL]"
+      echo "Accent presets:"
+      python3 - "$ROOT/palette.json" <<'PY'
+import json, sys
+p = json.load(open(sys.argv[1]))
+for key, value in p["presets"].items():
+    print("  %-8s %s" % (key, value["accent"]))
+print("  (default: %s)" % p["default"])
+PY
+      echo "Terminal palettes: $(python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE" | wc -l) available"
+      echo "  ./install.sh --list-palettes       list them all"
+      echo "  ./install.sh --palette 'Tokyo Night'  use a Ptyxis palette"
+      echo "  ./install.sh --no-extension        skip the Shell picker extension (installed by default)"
+      echo "  ./install.sh --restart-apps        opt in to restarting Firefox/OpenCode after applying"
+      echo "  ./install.sh --yes-all             apply to all detected optional apps without prompting"
+      echo "  ./install.sh --ask-none            skip all optional app integrations"
+      echo "  Running without options in a terminal prompts for choices."
+      exit 0 ;;
+    *) warn "ignoring unknown option: $1"; shift ;;
+  esac
+done
+
+# Interactive selection when launched from a terminal without choices.
+if [[ -t 0 && -z "$ACCENT$ACCENT_HEX$NAME$PALETTE" ]]; then
+  ACCENTS=(red blue green purple orange cyan)
+  echo "Select accent preset:"
+  for i in "${!ACCENTS[@]}"; do echo "  $((i+1))) ${ACCENTS[$i]}"; done
+  printf 'Choice [1 = %s]: ' "${ACCENTS[0]}"
+  read -r choice || true
+  if [[ -n "$choice" && "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#ACCENTS[@]} )); then
+    ACCENT="${ACCENTS[$((choice-1))]}"
+  fi
+  printf "Terminal palette (Enter = Breath Silverfox, 'l' = list all, or a name): "
+  read -r choice || true
+  if [[ "$choice" == "l" ]]; then
+    python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE"
+    printf "Palette name: "
+    read -r choice || true
+  fi
+  [[ -n "$choice" ]] && PALETTE="$choice"
+fi
+
+# Remember the last theme for plain `./install.sh` runs too.
+if [[ -z "$PALETTE" && -f "$STATE/theme.json" ]]; then
+  PALETTE="$(python3 - "$STATE/theme.json" <<'PY' 2>/dev/null
+import json, sys
+try:
+    value = json.load(open(sys.argv[1])).get('theme')
+    print(value if isinstance(value, str) and value else '')
+except Exception:
+    pass
+PY
+)"
+fi
+
+RENDER_ARGS=(--out "$STAGE")
+[[ -n "$ACCENT" ]] && RENDER_ARGS+=(--accent "$ACCENT")
+[[ -n "$ACCENT_HEX" ]] && RENDER_ARGS+=(--accent-hex "$ACCENT_HEX")
+[[ -n "$NAME" ]] && RENDER_ARGS+=(--name "$NAME")
+[[ -n "$PALETTE" ]] && RENDER_ARGS+=(--palette "$PALETTE")
+
+log "0/9  Rendering accent"
+python3 "$ROOT/scripts/render.py" "${RENDER_ARGS[@]}"
+
+mapfile -t META < <(STAGE="$STAGE" python3 -c '
+import json, os
+d = json.load(open(os.path.join(os.environ["STAGE"], "palette.json")))
+for key in ("theme", "icon", "opencode", "btop", "qb",
+            "accent", "gnome_accent", "preset", "id"):
+    print(d[key])')
+[[ ${#META[@]} -eq 9 ]] || { warn "could not read rendered palette"; exit 1; }
+
+THEME="${META[0]}"          ICON="${META[1]}"    OC="${META[2]}" \
+BTOP="${META[3]}"           QBTHEME="${META[4]}" ACCENT="${META[5]}" \
+GNOME_ACCENT="${META[6]}"   PRESET="${META[7]}"  ID="${META[8]}"
+TERMINAL="$(STAGE="$STAGE" python3 -c 'import json,os; print(json.load(open(os.path.join(os.environ["STAGE"],"palette.json"))).get("terminal",""))' 2>/dev/null || true)"
+
+# Remove artifacts of a previously installed accent (only files we created).
+if [[ -f "$STATE/installed.json" ]]; then
+  mapfile -t STALE < <(python3 - "$STATE/installed.json" \
+      "$THEME" "$ICON" "$OC" "$BTOP" "$QBTHEME" <<'PY'
+import json, os, sys
+old = json.load(open(sys.argv[1]))
+new = sys.argv[2:]
+paths = {
+    "theme": os.path.expanduser("~/.local/share/themes/%s"),
+    "icon": os.path.expanduser("~/.local/share/icons/%s"),
+    "opencode": os.path.expanduser("~/.config/opencode/themes/%s.json"),
+    "btop": os.path.expanduser("~/.config/btop/themes/%s.theme"),
+    "qb": os.path.expanduser("~/.config/qBittorrent/themes/%s"),
+}
+keys = list(paths)
+for key, value in zip(keys, new):
+    previous = old.get(key)
+    if previous and previous != value:
+        print(paths[key] % previous)
+PY
+  )
+  for f in "${STALE[@]}"; do
+    [[ -n "$f" ]] || continue
+    if grep -qF -- "$f|" "$MANIFEST" && grep -F -- "$f|" "$MANIFEST" | grep -q '|$'; then
+      rm -rf "$f"
+    fi
+  done
+fi
+
+###############################################################################
+log "1/9  GNOME Shell + GTK3 theme ($THEME)"
+THEME_DIR="$HOME/.local/share/themes/$THEME"
+backup "$THEME_DIR"
+rm -rf "$THEME_DIR"
+mkdir -p "$THEME_DIR/gnome-shell" "$THEME_DIR/gtk-3.0"
+cp -a "$STAGE/theme/gnome-shell/gnome-shell.css" "$THEME_DIR/gnome-shell/gnome-shell.css"
+cp -a "$STAGE/theme/index.theme" "$THEME_DIR/index.theme"
+cp -a "$STAGE/theme/gtk-3.0/." "$THEME_DIR/gtk-3.0/"
+
+###############################################################################
+log "2/9  GTK4 / GTK3 CSS"
+mkdir -p "$HOME/.config/gtk-4.0" "$HOME/.config/gtk-3.0"
+backup "$HOME/.config/gtk-4.0/gtk.css"
+cp -a "$STAGE/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"
+backup "$HOME/.config/gtk-4.0/gtk-dark.css"
+ln -sfn "$HOME/.config/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk-dark.css"
+backup "$HOME/.config/gtk-3.0/gtk.css"
+cp -a "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"
+
+# The Aura daemon regenerates the CSS and overwrites the custom accent; disable it
+if systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
+  systemctl --user disable --now aura-theme-daemon.service >/dev/null 2>&1 || true
+fi
+
+###############################################################################
+log "3/9  Papirus icons ($ICON)"
+ICON_DIR="$HOME/.local/share/icons/$ICON"
+backup "$ICON_DIR"
+rm -rf "$ICON_DIR"
+mkdir -p "$HOME/.local/share/icons"
+cp -a "$STAGE/icons/$ICON" "$ICON_DIR"
+gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
+
+###############################################################################
+if command -v opencode >/dev/null 2>&1 || [[ -d "$HOME/.config/opencode" ]]; then
+  if should_apply "OpenCode (CLI)"; then
+    log "4/9  OpenCode ($OC)"
+    mkdir -p "$HOME/.config/opencode/themes"
+    backup "$HOME/.config/opencode/themes/$OC.json"
+    cp -a "$STAGE/opencode/themes/$OC.json" "$HOME/.config/opencode/themes/$OC.json"
+    backup "$HOME/.config/opencode/cli.json"
+    OC_MODE="dark"
+    case "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'")" in
+      prefer-dark) OC_MODE="dark" ;;
+      *) OC_MODE="light" ;;
+    esac
+    python3 - "$OC" "$OC_MODE" <<'PY' || warn "could not update cli.json"
+import json, os, sys
+p = os.path.expanduser("~/.config/opencode/cli.json")
+try:
+    data = json.load(open(p)) if os.path.exists(p) else {}
+except Exception:
+    data = {}
+data["theme"] = {"name": sys.argv[1], "mode": sys.argv[2]}
+os.makedirs(os.path.dirname(p), exist_ok=True)
+json.dump(data, open(p, "w"), indent=2)
+PY
+  else
+    log "4/9  OpenCode (CLI) - skipped"
+  fi
+fi
+
+# Desktop app theme pack: six accents selectable in Appearance > Theme.
+if [[ -x /opt/OpenCode/ai.opencode ]] || [[ -d "$HOME/.config/opencode" ]]; then
+  if should_apply "OpenCode Desktop"; then
+    log "4b/9  OpenCode Desktop theme pack"
+    PLUG="$HOME/.config/opencode/plugins/themedeck-desktop"
+    backup "$PLUG/gui-experimental.cjs"
+    mkdir -p "$PLUG"
+    cp -a "$STAGE/opencode/desktop-theme.cjs" "$PLUG/gui-experimental.cjs"
+    OC_CONFIG="$HOME/.config/opencode/opencode.json"
+    backup "$OC_CONFIG"
+    python3 - <<'PY' || warn "could not enable the Desktop theme plugin"
+import json, os
+p = os.path.expanduser("~/.config/opencode/opencode.json")
+try:
+    data = json.load(open(p)) if os.path.exists(p) else {}
+except Exception:
+    data = {}
+plugins = data.setdefault("plugins", [])
+entry = "./plugins/themedeck-desktop"
+if entry not in plugins:
+    plugins.append(entry)
+data["plugins"] = plugins
+os.makedirs(os.path.dirname(p), exist_ok=True)
+json.dump(data, open(p, "w"), indent=2)
+PY
+  else
+    log "4b/9  OpenCode Desktop - skipped"
+  fi
+fi
+
+###############################################################################
+log "5/9  Firefox (Flatpak)"
+FF="$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox"
+# Apply to every real profile: lock files are stale once Firefox is closed,
+# and with several installs (rpm/flatpak) guessing one leaves the active one out.
+PROFILES=()
+if [[ -d "$FF" ]]; then
+  for d in "$FF"/*/; do
+    [[ -f "${d}prefs.js" ]] && PROFILES+=("${d%/}")
+  done
+fi
+if [[ ${#PROFILES[@]} -eq 0 ]]; then
+  warn "no Firefox profile found; copy Firefox/*.css into chrome/ manually"
+elif ! should_apply "Firefox (Flatpak)"; then
+  log "5/9  Firefox (Flatpak) - skipped"
+else
+  for PROFILE in "${PROFILES[@]}"; do
+  mkdir -p "$PROFILE/chrome"
+  backup "$PROFILE/chrome/userChrome.css"
+  backup "$PROFILE/chrome/color.css"
+  backup "$PROFILE/chrome/userContent.css"
+  cp -a "$STAGE/Firefox/userChrome.css" "$PROFILE/chrome/userChrome.css"
+  cp -a "$STAGE/Firefox/color.css" "$PROFILE/chrome/color.css"
+  # Keep the signed Kit theme untouched; the recolored mascot and colors
+  # are supplied by userChrome.css, so Firefox signature checks still pass.
+  if [[ ! -e "$PROFILE/chrome/userContent.css" ]]; then
+    printf '@import url("color.css");\n' > "$PROFILE/chrome/userContent.css"
+  elif ! grep -q 'color.css' "$PROFILE/chrome/userContent.css"; then
+    printf '\n@import url("color.css");\n' >> "$PROFILE/chrome/userContent.css"
+  fi
+
+  # The Kit XPI stays signed and untouched; our colors come from userChrome.
+  # Make sure the Kit theme is actually selected, but only while Firefox is
+  # closed - it rewrites these files on exit and would discard the change.
+  KIT_ID=""
+  for xpi in "$PROFILE"/extensions/*.xpi; do
+    [[ -f "$xpi" ]] || continue
+    if [[ "$(python3 - "$xpi" <<'PY' 2>/dev/null
+import json, sys, zipfile
+try:
+    with zipfile.ZipFile(sys.argv[1]) as z:
+        name = [n for n in z.namelist() if n.lower().endswith("manifest.json")]
+        if name:
+            print(json.loads(z.read(name[0])).get("name", ""))
+except Exception:
+    pass
+PY
+)" == "Kit" ]]; then
+      KIT_ID="${xpi##*/}"
+      KIT_ID="${KIT_ID%.xpi}"
+      break
+    fi
+  done
+  # Firefox ignores userChrome.css entirely without this pref. Do it for every
+  # profile, even when the Kit XPI is absent (e.g. after a profile reset).
+  if [[ -f "$PROFILE/prefs.js" ]] && \
+     ! grep -q 'toolkit.legacyUserProfileCustomizations.stylesheets", true' "$PROFILE/prefs.js"; then
+    backup "$PROFILE/prefs.js"
+    printf '\nuser_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);\n' \
+      >> "$PROFILE/prefs.js"
+  fi
+  if [[ -n "$KIT_ID" ]]; then
+    if pgrep -x firefox-bin >/dev/null 2>&1 || pgrep -x firefox >/dev/null 2>&1; then
+      warn "Firefox is running - close it and re-run ./install.sh to reselect the Kit theme"
+    else
+      backup "$PROFILE/prefs.js"
+      backup "$PROFILE/extensions.json"
+      python3 - "$PROFILE" "$KIT_ID" <<'PY' || warn "could not select the Kit theme"
+import json, os, sys
+profile, kit = sys.argv[1], sys.argv[2]
+
+p = os.path.join(profile, "prefs.js")
+if os.path.exists(p):
+    lines = open(p).read().splitlines()
+    out, done = [], False
+    legacy = 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);'
+    for line in lines:
+        if line.startswith("user_pref(\"extensions.activeThemeID\","):
+            out.append('user_pref("extensions.activeThemeID", "%s");' % kit)
+            done = True
+        elif line.startswith("user_pref(\"toolkit.legacyUserProfileCustomizations.stylesheets\","):
+            out.append(legacy)
+        else:
+            out.append(line)
+    if not done:
+        out.append('user_pref("extensions.activeThemeID", "%s");' % kit)
+    # Firefox ignores userChrome.css without this pref, so our colors and the
+    # recolored mascot would never be applied.
+    if not any(line.startswith("user_pref(\"toolkit.legacyUserProfileCustomizations.stylesheets\"") for line in out):
+        out.append(legacy)
+    open(p, "w").write("\n".join(out) + "\n")
+
+p = os.path.join(profile, "extensions.json")
+if os.path.exists(p):
+    data = json.load(open(p))
+    for addon in data.get("addons", []):
+        if addon.get("id") == kit:
+            addon["active"] = True
+            addon["userDisabled"] = False
+            addon["appDisabled"] = False
+        elif addon.get("type") == "theme":
+            addon["active"] = False
+    with open(p, "w") as handle:
+        json.dump(data, handle, separators=(",", ":"))
+PY
+    fi
+  fi
+  done
+fi
+
+###############################################################################
+BT="$HOME/.config/btop"
+if [[ -d "$BT" ]] || command -v btop >/dev/null 2>&1; then
+  if should_apply "btop"; then
+    log "6/9  btop theme ($BTOP)"
+    mkdir -p "$BT/themes"
+    backup "$BT/themes/$BTOP.theme"
+    cp -a "$STAGE/btop/$BTOP.theme" "$BT/themes/$BTOP.theme"
+    if [[ -f "$BT/btop.conf" ]]; then
+      backup "$BT/btop.conf"
+      python3 - "$BTOP" <<'PY' || warn "could not update btop.conf"
+import os, re, sys
+p = os.path.expanduser("~/.config/btop/btop.conf")
+s = open(p).read()
+s = re.sub(r'^color_theme\s*=.*$', 'color_theme = "%s"' % sys.argv[1], s, flags=re.M)
+open(p, "w").write(s)
+PY
+    fi
+  else
+    log "6/9  btop - skipped"
+  fi
+fi
+
+###############################################################################
+log "7/9  GNOME settings"
+unset GSETTINGS_SCHEMA_DIR || true
+# colour-scheme is owned by GNOME Settings; the theme follows it (light face
+# in white mode, dark face otherwise) instead of forcing dark mode here.
+if [[ -n "$GNOME_ACCENT" ]]; then
+  gsettings_set org.gnome.desktop.interface accent-color "$GNOME_ACCENT"
+fi
+gsettings_set org.gnome.desktop.interface gtk-theme "$THEME"
+gsettings_set org.gnome.desktop.interface icon-theme "$ICON"
+if gsettings list-schemas 2>/dev/null | grep -qx 'org.gnome.shell.extensions.user-theme'; then
+  gsettings_set org.gnome.shell.extensions.user-theme name "$THEME"
+else
+  warn "User Themes extension is not active - the Shell theme will not be applied"
+fi
+
+# Dhruva (if installed)
+DS="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
+      -maxdepth 1 -type d -name 'dhruva@narkagni' 2>/dev/null | head -1)"
+if [[ -n "$DS" && -d "$DS/schemas" ]]; then
+  if should_apply "Dhruva dock"; then
+  if should_apply "Ptyxis ($TERMINAL)"; then
+      log "7b/9  Dhruva dock"
+      GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva background-color "'#2E3439'"
+      GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva background-gradient-color "'#3A4049'"
+      GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva indicator-color-mode "'dominant'"
+      GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva indicator-color "'$ACCENT'"
+    else
+      log "7b/9  Dhruva dock - skipped"
+    fi
+  fi
+
+  # Ptyxis already ships the palettes. Just select the one matching the theme;
+  # only copy a file for palettes Ptyxis does not include. Save old values so
+  # uninstall can put them back.
+  PTYXIS_BIN="$(command -v ptyxis 2>/dev/null || true)"
+  ptyxis_has_palette() {
+    [[ -n "$PTYXIS_BIN" ]] && strings "$PTYXIS_BIN" 2>/dev/null | grep -Fx "(uuay)$1.palette" >/dev/null
+  }
+  PTYXIS_NAME="${TERMINAL:-}"
+  if [[ -n "$TERMINAL" && -n "$PTYXIS_BIN" ]]; then
+    log "7c/9  Ptyxis palette ($TERMINAL)"
+    PDIR="$HOME/.local/share/org.gnome.Ptyxis/palettes"
+    PSRC="$ROOT/palettes/$TERMINAL.palette"
+    PTYXIS_NAME="$TERMINAL"
+    # Remove previously copied palettes so only the active one remains.
+    if [[ -f "$STATE/ptyxis-copied.txt" ]]; then
+      while IFS= read -r oldpal; do
+        [[ -n "$oldpal" ]] || continue
+        rm -f "$PDIR/$oldpal.palette"
+      done < "$STATE/ptyxis-copied.txt"
+      : > "$STATE/ptyxis-copied.txt"
+    fi
+    if [[ -f "$PSRC" ]]; then
+      has_dual="$(python3 - "$PSRC" <<'PY' 2>/dev/null
+import configparser, sys
+c=configparser.ConfigParser(); c.optionxform=str; c.read(sys.argv[1])
+print('yes' if 'Light' in c and 'Dark' in c else 'no')
+PY
+  )"
+      if ptyxis_has_palette "$TERMINAL" && [[ "$has_dual" != "yes" ]]; then
+        :  # built into Ptyxis and our version adds nothing: just select it
+      else
+        PTYXIS_NAME="$TERMINAL (Themes)"
+        mkdir -p "$PDIR"
+        backup "$PDIR/$PTYXIS_NAME.palette"
+        cp -a "$PSRC" "$PDIR/$PTYXIS_NAME.palette"
+        python3 - "$PDIR/$PTYXIS_NAME.palette" "$PTYXIS_NAME" <<'PY'
+import configparser, sys
+path, name = sys.argv[1], sys.argv[2]
+c=configparser.ConfigParser(); c.optionxform=str; c.read(path)
+for s in c.sections():
+    if 'Name' in c[s]:
+        c[s]['Name'] = name
+with open(path, 'w') as f:
+    c.write(f, space_around_delimiters=False)
+PY
+        printf '%s\n' "$PTYXIS_NAME" >> "$STATE/ptyxis-copied.txt"
+      fi
+    elif ptyxis_has_palette "$TERMINAL"; then
+      :  # built into Ptyxis: nothing to install, just select it below
+    else
+      warn "palette $TERMINAL is not built into Ptyxis and $PSRC is missing"
+    fi
+    : > "$STATE/ptyxis-prev.txt"
+    UUIDS="$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null | tr -d "[]'," )"
+    for uuid in $UUIDS; do
+      schema="org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/"
+      old="$(gsettings get "$schema" palette 2>/dev/null | tr -d "'")"
+      printf '%s|%s\n' "$uuid" "$old" >> "$STATE/ptyxis-prev.txt"
+      gsettings set "$schema" palette "$PTYXIS_NAME" 2>/dev/null || \
+        warn "could not set Ptyxis palette for profile $uuid"
+    done
+  fi
+
+  else
+    log "7c/9  Ptyxis - skipped"
+  fi
+###############################################################################
+if command -v flatpak >/dev/null 2>&1; then
+  if should_apply "Flatpak GTK overrides"; then
+    log "8/9  Flatpak"
+    flatpak override --user \
+      --filesystem=xdg-config/gtk-4.0:ro \
+      --filesystem=xdg-config/gtk-3.0:ro \
+      --filesystem=xdg-data/icons:ro \
+      --filesystem=xdg-data/themes:ro \
+      --filesystem="$HOME/.themes:ro" \
+      --unset-env=GTK_THEME >/dev/null 2>&1 || warn "override Flatpak partial"
+
+    for d in "$HOME"/.var/app/*/config/gtk-4.0 "$HOME"/.var/app/*/config/gtk-3.0; do
+      [[ -d "$d" ]] || continue
+      ver="$(basename "$d")"
+      case "$ver" in gtk-4.0) src="$STAGE/gtk-4.0/gtk.css" ;; *) src="$STAGE/gtk-3.0/gtk.css" ;; esac
+      backup "$d/gtk.css"
+      cp -a "$src" "$d/gtk.css"
+    done
+  else
+    log "8/9  Flatpak - skipped"
+  fi
+fi
+
+###############################################################################
+VS="$HOME/.config/Code/User/settings.json"
+if command -v code >/dev/null 2>&1 || command -v code-oss >/dev/null 2>&1 || command -v codium >/dev/null 2>&1 || [[ -f "$VS" ]]; then
+  if should_apply "VS Code"; then
+    log "8b/9  VS Code colors"
+    if [[ -f "$VS" ]]; then
+      backup "$VS"
+      python3 - "$VS" "$STAGE/vscode/colors.json" <<'PY' || warn "could not update VS Code settings"
+import json, os, re, sys
+p, colors_path = sys.argv[1], sys.argv[2]
+raw = open(p).read() if os.path.exists(p) else ""
+def strip_jsonc(s):
+    s = re.sub(r"/\*.*?\*/", "", s, flags=re.S)
+    s = re.sub(r"(^|[^:])//.*$", r"\1", s, flags=re.M)
+    s = re.sub(r",(\s*[}\]])", r"\1", s)
+    return s
+try:
+    d = json.loads(strip_jsonc(raw)) if raw.strip() else {}
+    colors = json.load(open(colors_path))
+except Exception as e:
+    print("settings.json is not valid JSONC:", e, file=sys.stderr)
+    sys.exit(1)
+scheme = os.popen("gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null").read().strip().strip("'")
+light = scheme != "prefer-dark"
+d["workbench.colorTheme"] = "Default Light Modern" if light else "Dark Modern"
+d["workbench.preferredLightColorTheme"] = "Default Light Modern"
+d["workbench.preferredDarkColorTheme"] = "Dark Modern"
+c = d.setdefault("workbench.colorCustomizations", {})
+# Global customizations apply regardless of the exact theme name reported.
+c.pop("[Default Dark Modern]", None)
+c.pop("[Dark Modern]", None)
+c.update(colors)
+json.dump(d, open(p, "w"), indent=4)
+PY
+    else
+      warn "VS Code settings.json not found; skipped color update"
+    fi
+  else
+    log "8b/9  VS Code - skipped"
+  fi
+fi
+
+###############################################################################
+QB="$HOME/.config/qBittorrent"
+if [[ -d "$QB" ]] || command -v qbittorrent >/dev/null 2>&1; then
+  if should_apply "qBittorrent"; then
+    log "8c/9  qBittorrent theme ($QBTHEME)"
+    QBDIR="$QB/themes/$QBTHEME"
+    backup "$QBDIR"
+    rm -rf "$QBDIR"
+    mkdir -p "$QBDIR"
+    cp -a "$STAGE/qbittorrent/config.json" "$QBDIR/config.json"
+    cp -a "$STAGE/qbittorrent/stylesheet.qss" "$QBDIR/stylesheet.qss"
+    if [[ -f "$QB/qBittorrent.conf" ]]; then
+      backup "$QB/qBittorrent.conf"
+      python3 - "$QBDIR/config.json" <<'PY' || warn "could not update qBittorrent.conf"
+import os, sys
+p = os.path.expanduser("~/.config/qBittorrent/qBittorrent.conf")
+lines = open(p).read().splitlines()
+path = sys.argv[1]
+out, has_use, has_path = [], False, False
+for line in lines:
+    if line.startswith("General\\UseCustomUITheme="):
+        out.append("General\\UseCustomUITheme=true"); has_use = True
+    elif line.startswith("General\\CustomUIThemePath="):
+        out.append("General\\CustomUIThemePath=" + path); has_path = True
+    else:
+        out.append(line)
+if not has_use or not has_path:
+    for i, line in enumerate(out):
+        if line.strip() == "[Preferences]":
+            if not has_use: out.insert(i + 1, "General\\UseCustomUITheme=true")
+            if not has_path: out.insert(i + 1, "General\\CustomUIThemePath=" + path)
+            break
+open(p, "w").write("\n".join(out) + "\n")
+PY
+    fi
+  else
+    log "8c/9  qBittorrent - skipped"
+  fi
+fi
+
+###############################################################################
+if [[ $WITH_EXTENSION -eq 1 ]]; then
+  log "8d/9  GNOME Shell picker extension"
+  EXT_DST="$HOME/.local/share/gnome-shell/extensions/themedeck@local"
+  backup "$EXT_DST"
+  rm -rf "$EXT_DST"
+  mkdir -p "$EXT_DST"
+  cp -a "$ROOT/gnome-shell-extension/." "$EXT_DST/"
+  gnome-extensions enable themedeck@local 2>/dev/null || \
+    warn "could not enable themedeck@local - enable it in GNOME Extensions"
+fi
+
+###############################################################################
+python3 - "$STATE/installed.json" "$THEME" "$ICON" "$OC" "$BTOP" "$QBTHEME" \
+    "$ACCENT" "$PRESET" "$TERMINAL" "$PTYXIS_NAME" <<'PY'
+import json, sys
+keys = ("theme", "icon", "opencode", "btop", "qb",
+        "accent", "preset", "terminal", "ptyxis")
+json.dump(dict(zip(keys, sys.argv[2:])), open(sys.argv[1], "w"), indent=2)
+PY
+python3 - "$STATE/theme.json" "$TERMINAL" <<'PY'
+import json, sys
+json.dump({"theme": sys.argv[2]}, open(sys.argv[1], "w"), indent=2)
+PY
+
+# Make running GTK3 apps and the Shell pick up the new CSS. GTK4 apps,
+# Firefox and icon caches still need their own restart/refresh.
+reload_themes "$THEME"
+[[ $RESTART_APPS -eq 1 ]] && restart_apps
+
+log "9/9  Done"
+cat <<EOF
+$THEME is installed (accent $ACCENT, preset ${PRESET:-custom}).
+
+Applied live: GNOME Shell and GTK3 apps.
+Needs a restart to pick up the new colours: GTK4/libadwaita apps, Firefox, OpenCode Desktop, icon caches.
+(A logout/login applies everything.)
+
+Switch accent:  ./install.sh --accent blue
+Custom color:   ./install.sh --accent-hex '#0A84FF' --name Ocean
+Terminal theme: ./install.sh --palette 'Tokyo Night'
+List palettes:  ./install.sh --list-palettes
+Uninstall:      ./uninstall.sh
+Backups:        $MANIFEST
+EOF

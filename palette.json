@@ -1,0 +1,46 @@
+{
+  "default": "red",
+  "presets": {
+    "red": {
+      "label": "Red",
+      "accent": "#ED1515",
+      "gnome_accent": "red",
+      "hover": "#C0392B",
+      "pressed": "#8E2018",
+      "highlight": "#FF6B6B",
+      "icon_dark": "#3D0000",
+      "icon_shadow": "#B80000",
+      "ramp": ["#fbcccc", "#f79696", "#f36060", "#f03636", "#ed1515", "#ab0f0f", "#7b0b0b", "#470606", "#240303"]
+    },
+    "blue": {
+      "label": "Blue",
+      "accent": "#1D99F3",
+      "gnome_accent": "blue"
+    },
+    "green": {
+      "label": "Green",
+      "accent": "#44853A",
+      "gnome_accent": "green"
+    },
+    "purple": {
+      "label": "Purple",
+      "accent": "#9B59B6",
+      "gnome_accent": "purple"
+    },
+    "orange": {
+      "label": "Orange",
+      "accent": "#F67400",
+      "gnome_accent": "orange"
+    },
+    "cyan": {
+      "label": "Cyan",
+      "accent": "#1ABC9C",
+      "gnome_accent": "teal"
+    }
+  },
+  "notes": {
+    "surfaces": "Page #1E2229, raised #2E3439 / #3A4049 / #454C55 and text #BBBBBB stay fixed across presets.",
+    "shades": "hover = accent mixed 20% with black, pressed = 40%, highlight = 45% with white, icon dark = 74%, icon shadow = 22%.",
+    "ramp": "The OpenCode accent ramp is generated as 85/70/50/30% white for 100-400, the base for 500, then 25/45/65/82% black for 600-900."
+  }
+}

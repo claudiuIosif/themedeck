@@ -1,0 +1,20 @@
+{
+  "editor.background": "#1E2229",
+  "editor.foreground": "#BBBBBB",
+  "sideBar.background": "#2E3439",
+  "activityBar.background": "#1E2229",
+  "titleBar.activeBackground": "#2E3439",
+  "statusBar.background": "#2E3439",
+  "statusBar.foreground": "#BBBBBB",
+  "statusBar.border": "#ED1515",
+  "statusBar.noFolderBackground": "#2E3439",
+  "statusBar.noFolderForeground": "#BBBBBB",
+  "statusBar.debuggingBackground": "#8E2018",
+  "statusBar.debuggingForeground": "#FFFFFF",
+  "statusBarItem.hoverBackground": "#3A4049",
+  "statusBarItem.remoteBackground": "#3A4049",
+  "statusBarItem.remoteForeground": "#FFFFFF",
+  "button.background": "#ED1515",
+  "focusBorder": "#ED1515",
+  "selection.background": "#ED1515"
+}

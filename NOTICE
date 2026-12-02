@@ -1,0 +1,15 @@
+ThemeDeck includes third-party material:
+
+- Aura One theme (https://github.com/christopherrissardi/aura-one-theme)
+  MIT License. Used as the base for theme/gnome-shell/gnome-shell.css and
+  theme/gtk-3.0/, modified with the #ED1515 accent overrides.
+
+- Papirus icon theme (https://github.com/PapirusDevelopmentTeam/papirus-icon-theme)
+  GPL-3.0. icons/Papirus-ThemeDeck contains symlinks to the system Papirus theme
+  plus locally recolored folder SVGs.
+
+- papirus-folder-color.sh (John Crawley / BunsenLabs, Mabox fork)
+  Included in scripts/ to regenerate the red folder theme.
+
+The configuration files under Firefox/ and opencode/ are original
+to this project (MIT).

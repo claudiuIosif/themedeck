@@ -1,0 +1,19 @@
+/* Red switches for GTK3 applications */
+@define-color theme_selected_bg_color #ED1515;
+@define-color theme_selected_fg_color #ffffff;
+
+switch {
+  background-color: #7F8C8D;
+  background-image: none;
+  border-color: #5A6268;
+  -gtk-icon-shadow: none;
+}
+switch:checked {
+  background-color: #ED1515;
+  background-image: none;
+  border-color: #ED1515;
+}
+switch slider {
+  background-color: #ffffff;
+  background-image: none;
+}

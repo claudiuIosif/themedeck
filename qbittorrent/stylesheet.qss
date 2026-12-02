@@ -1,0 +1,140 @@
+/* ThemeDeck Qt stylesheet for qBittorrent 5 */
+/* Breath Silverfox palette: bg #1E2229, text #BBBBBB, accent #ED1515 */
+
+QWidget {
+  background-color: #1E2229;
+  color: #BBBBBB;
+}
+
+QMainWindow,
+QDialog {
+  background-color: #1E2229;
+}
+
+QToolBar,
+QMenuBar,
+QStatusBar {
+  background-color: #2E3439;
+  border: none;
+}
+
+QPushButton,
+QToolButton {
+  background-color: #2E3439;
+  color: #BBBBBB;
+  border: 1px solid #454C55;
+  border-radius: 4px;
+  padding: 4px 10px;
+}
+
+QPushButton:hover,
+QToolButton:hover {
+  background-color: #3A4049;
+}
+
+QPushButton:checked,
+QPushButton:pressed,
+QToolButton:checked,
+QToolButton:pressed {
+  background-color: #ED1515;
+  color: #FFFFFF;
+  border-color: #ED1515;
+}
+
+QLineEdit,
+QComboBox,
+QSpinBox,
+QDoubleSpinBox,
+QTextEdit {
+  background-color: #1E2229;
+  color: #BBBBBB;
+  border: 1px solid #454C55;
+  border-radius: 3px;
+  padding: 2px 4px;
+}
+
+QLineEdit:focus,
+QComboBox:focus,
+QSpinBox:focus,
+QDoubleSpinBox:focus {
+  border: 1px solid #ED1515;
+}
+
+QComboBox QAbstractItemView,
+QMenu,
+QListView,
+QTreeView {
+  background-color: #2E3439;
+  color: #BBBBBB;
+  border: 1px solid #454C55;
+}
+
+QMenu::item:selected,
+QComboBox QAbstractItemView::item:selected {
+  background-color: #ED1515;
+  color: #FFFFFF;
+}
+
+QHeaderView::section {
+  background-color: #2E3439;
+  color: #BBBBBB;
+  border: none;
+  padding: 3px;
+}
+
+QTableView,
+QTreeView {
+  background-color: #1E2229;
+  alternate-background-color: #21252B;
+  selection-background-color: #ED1515;
+  selection-color: #FFFFFF;
+}
+
+QTabBar::tab {
+  background-color: #2E3439;
+  color: #BBBBBB;
+  padding: 5px 10px;
+}
+
+QTabBar::tab:selected {
+  background-color: #ED1515;
+  color: #FFFFFF;
+}
+
+QCheckBox::indicator:checked,
+QRadioButton::indicator:checked {
+  background-color: #ED1515;
+  border: 1px solid #ED1515;
+}
+
+QScrollBar:vertical {
+  background: #1E2229;
+  width: 10px;
+}
+
+QScrollBar::handle:vertical {
+  background: #454C55;
+  border-radius: 4px;
+}
+
+QScrollBar::handle:vertical:hover {
+  background: #ED1515;
+}
+
+QScrollBar:horizontal {
+  background: #1E2229;
+  height: 10px;
+}
+
+QScrollBar::handle:horizontal {
+  background: #454C55;
+  border-radius: 4px;
+}
+
+QScrollBar::handle:horizontal:hover {
+  background: #ED1515;
+}
+
+QStatusBar {
+  color: #BBBBBB;
+}

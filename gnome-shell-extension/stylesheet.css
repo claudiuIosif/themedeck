@@ -1,0 +1,10 @@
+.themedeck-heading {
+  font-weight: bold;
+  color: #bbbbbb;
+}
+
+/* The popup submenu only scrolls when the top menu has a max-height, and
+   GNOME Shell's default shows just a handful of rows. */
+.themedeck-menu {
+  max-height: 75vh;
+}
