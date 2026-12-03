@@ -503,8 +503,11 @@ export default class GNOMEThemesExtension extends Extension {
                         schema_id: 'org.gnome.desktop.interface',
                     });
                     iface.set_string('gtk-theme', this._current.theme);
-                    if (this._current.icon)
-                        iface.set_string('icon-theme', this._current.icon);
+                    if (this._current.icon) {
+                        const iconDir = GLib.build_filenamev([HOME, '.local', 'share', 'icons', this._current.icon]);
+                        if (Gio.File.new_for_path(iconDir).query_exists(null))
+                            iface.set_string('icon-theme', this._current.icon);
+                    }
                     const shell = new Gio.Settings({
                         schema_id: 'org.gnome.shell.extensions.user-theme',
                     });
