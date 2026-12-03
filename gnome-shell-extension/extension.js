@@ -227,8 +227,9 @@ export default class GNOMEThemesExtension extends Extension {
     enable() {
         this._current = readJson(STATE) || {};
         this._indicator = new PanelMenu.Button(0.0, 'ThemeDeck', false);
+        const iconFile = Gio.File.new_for_path(GLib.build_filenamev([this.path, 'themedeck-symbolic.svg']));
         const icon = new St.Icon({
-            icon_name: 'color-picker-symbolic',
+            gicon: new Gio.FileIcon({ file: iconFile }),
             style_class: 'system-status-icon',
         });
         this._indicator.add_child(icon);
