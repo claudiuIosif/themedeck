@@ -687,24 +687,53 @@ def render_icon_theme(src, dst, pairs):
                 render_file(path, path, pairs)
 
 
-def generate_icon_theme_from_system(dst, pairs, icon_name):
-    """Build a small inheriting icon theme from system Papirus folders."""
-    candidates = [
-        os.path.expanduser("~/.local/share/icons/Papirus-Dark"),
-        "/usr/share/icons/Papirus-Dark",
-        os.path.expanduser("~/.local/share/icons/Papirus"),
-        "/usr/share/icons/Papirus",
+def _find_icon_theme_base(icon_name):
+    roots = [
+        os.path.expanduser("~/.local/share/icons"),
+        "/usr/share/icons",
     ]
-    base = next((p for p in candidates if os.path.isdir(p)), None)
+    for root in roots:
+        path = os.path.join(root, icon_name)
+        if os.path.isdir(path) and os.path.isfile(os.path.join(path, "index.theme")):
+            return path
+    return None
+
+
+def _active_icon_theme_name():
+    try:
+        value = subprocess.check_output(
+            ['gsettings', 'get', 'org.gnome.desktop.interface', 'icon-theme'],
+            text=True).strip().strip("'")
+        if value and not value.startswith("Papirus-ThemeDeck"):
+            return value
+    except Exception:
+        pass
+    return None
+
+
+def generate_icon_theme_from_system(dst, pairs, icon_name):
+    """Best-effort: build a small inheriting icon theme from an installed theme."""
+    candidates = []
+    active = _active_icon_theme_name()
+    if active:
+        candidates.append(active)
+    candidates += ["Papirus-Dark", "Papirus", "Adwaita"]
+    base = None
+    base_name = None
+    for name in candidates:
+        path = _find_icon_theme_base(name)
+        if path:
+            base, base_name = path, name
+            break
     if not base:
         return False
     if os.path.exists(dst):
         shutil.rmtree(dst)
     os.makedirs(dst, exist_ok=True)
-    sizes = ["22x22", "24x24", "32x32", "48x48", "64x64"]
+    sizes = ["16x16", "22x22", "24x24", "32x32", "48x48", "64x64", "scalable"]
     dirs = []
     for s in sizes:
-        for scaled in (s, s + "@2x"):
+        for scaled in (s, s + "@2x") if s != "scalable" else (s,):
             src_places = os.path.join(base, scaled, "places")
             if not os.path.isdir(src_places):
                 continue
@@ -712,41 +741,43 @@ def generate_icon_theme_from_system(dst, pairs, icon_name):
             shutil.copytree(src_places, dst_places, symlinks=True)
             dirs.append(f"{scaled}/places")
     if not dirs:
+        # fallback: try to find any places dir
+        for folder, subdirs, _files in os.walk(base):
+            if os.path.basename(folder) == "places":
+                rel = os.path.relpath(folder, base)
+                shutil.copytree(folder, os.path.join(dst, rel), symlinks=True)
+                dirs.append(rel)
+    if not dirs:
         shutil.rmtree(dst, ignore_errors=True)
         return False
     index = [
         "[Icon Theme]",
         f"Name={icon_name}",
-        f"Comment={icon_name} folder icons (generated from Papirus)",
-        "Inherits=Papirus-Dark,breeze-dark,hicolor",
+        f"Comment={icon_name} folder icons (generated from {base_name})",
+        f"Inherits={base_name},hicolor",
         "",
         "Example=folder",
         "",
         "FollowsColorScheme=true",
         "",
-        "DesktopDefault=48",
-        "DesktopSizes=16,22,24,32,48,64",
-        "ToolbarDefault=22",
-        "ToolbarSizes=16,22,24,32,48",
-        "MainToolbarDefault=22",
-        "MainToolbarSizes=16,22,24,32,48",
-        "SmallDefault=16",
-        "SmallSizes=16,22,24,32,48",
-        "PanelDefault=48",
-        "PanelSizes=16,22,24,32,48,64",
-        "DialogDefault=48",
-        "DialogSizes=16,22,24,32,48,64",
-        "",
         "# Directory list",
-        "Directories=" + ",".join(dirs),
+        "Directories=" + ",".join(sorted(set(dirs))),
         "",
     ]
-    for d in dirs:
-        size = d.split("/")[0].replace("@2x", "")
-        index += [f"[{d}]", "Context=Places", f"Size={size}"]
-        if "@2x" in d:
-            index.append("Scale=2")
-        index += ["Type=Fixed", ""]
+    for d in sorted(set(dirs)):
+        size_part = d.split("/")[0].replace("@2x", "")
+        index.append(f"[{d}]")
+        index.append("Context=Places")
+        if size_part == "scalable":
+            index.append("MinSize=16")
+            index.append("MaxSize=512")
+            index.append("Type=Scalable")
+        else:
+            index.append(f"Size={size_part}")
+            if "@2x" in d:
+                index.append("Scale=2")
+            index.append("Type=Fixed")
+        index.append("")
     with open(os.path.join(dst, "index.theme"), "w", encoding="utf-8") as f:
         f.write("\n".join(index))
     for folder, _dirs, files in os.walk(dst):
