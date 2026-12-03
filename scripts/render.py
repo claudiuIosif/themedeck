@@ -234,11 +234,16 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
     protected = [c for c in (protect or []) if c]
     bg_rgb = parse_hex(bg) if bg else (250, 250, 250)
     fg_rgb = parse_hex(fg) if fg else (46, 52, 54)
-    # Keep light mode neutral/clean (Adwaita-like white base).
+    # Theme tint: keep light mode readable but preserve theme identity.
     _br, _bg, _bb = [v/255.0 for v in bg_rgb]
     _th, _tl, _ts = colorsys.rgb_to_hls(_br, _bg, _bb)
     theme_tint_h = _th
-    theme_tint_s = 0.0
+    if _ts < 0.06:
+        theme_tint_s = 0.08
+    elif _ts < 0.12:
+        theme_tint_s = min(_ts * 1.2, 0.14)
+    else:
+        theme_tint_s = min(_ts * 1.8, 0.28)
 
     def transform_hex(c):
         try:
