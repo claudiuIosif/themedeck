@@ -11,10 +11,16 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const HOME = GLib.get_home_dir();
-const REPO = GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
-const INSTALLER = GLib.build_filenamev([REPO, 'install.sh']);
 const STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'installed.json']);
-const PALETTES_DIR = GLib.build_filenamev([REPO, 'palettes']);
+const DEFAULT_REPO = GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
+
+function repoPath() {
+    const state = readJson(STATE);
+    const repo = state?.repo;
+    if (repo && Gio.File.new_for_path(repo).query_exists(null))
+        return repo;
+    return DEFAULT_REPO;
+}
 
 const ACCENT_HEX = {
     red: '#ED1515', blue: '#3584E4', teal: '#1ABC9C', green: '#44853A',
@@ -28,6 +34,51 @@ const FEATURED_PALETTES = [
     'Dracula', 'One', 'Everforest', 'Solarized',
 ];
 
+function hexToRgb(hex) {
+    return [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+}
+
+function bestGnomeAccent(paletteName) {
+    let color = ACCENT_HEX.red;
+    try {
+        const path = GLib.build_filenamev([repoPath(), 'palettes', paletteName + '.palette']);
+        const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
+        for (const line of new TextDecoder().decode(bytes).split('\n')) {
+            const text = line.trim();
+            if (text.startsWith('Color1='))
+                color = text.slice(7).trim();
+        }
+    } catch (e) {
+        return 'red';
+    }
+    const [r, g, b] = hexToRgb(color).map(v => v / 255);
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    let h = 0, s = max === 0 ? 0 : (max - min) / max;
+    if (max !== min) {
+        const d = max - min;
+        switch (max) {
+        case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+        case g: h = (b - r) / d + 2; break;
+        default: h = (r - g) / d + 4;
+        }
+        h *= 60;
+    }
+    // Low saturation -> slate
+    if (s < 0.15)
+        return 'slate';
+    const hues = {
+        red: 0, orange: 25, yellow: 45, green: 120,
+        teal: 165, blue: 210, purple: 280, pink: 330, slate: 0,
+    };
+    let best = 'red', bestDist = 360;
+    for (const [name, hh] of Object.entries(hues)) {
+        if (name === 'slate') continue;
+        const dist = Math.min(Math.abs(h - hh), 360 - Math.abs(h - hh));
+        if (dist < bestDist) { bestDist = dist; best = name; }
+    }
+    return best;
+}
+
 function readJson(path) {
     try {
         const file = Gio.File.new_for_path(path);
@@ -38,60 +89,42 @@ function readJson(path) {
     }
 }
 
-function accentFromGnome() {
+function accentFromGnome(settings = null) {
     try {
-        const settings = new Gio.Settings({
+        const s = settings || new Gio.Settings({
             schema_id: 'org.gnome.desktop.interface',
         });
-        return ACCENT_HEX[settings.get_string('accent-color')] || '#ED1515';
+        return ACCENT_HEX[s.get_string('accent-color')] || '#ED1515';
     } catch (e) {
         return '#ED1515';
     }
 }
 
-function paletteAccent(name) {
-    const accent = accentFromGnome();
-    if (accent)
-        return accent;
-    try {
-        const path = GLib.build_filenamev([PALETTES_DIR, name + '.palette']);
-        const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
-        for (const line of new TextDecoder().decode(bytes).split('\n')) {
-            const text = line.trim();
-            if (text.startsWith('Color1='))
-                return text.slice(7).trim();
-        }
-    } catch (e) {
-        /* fall through to the default accent */
+function lightenHex(hex, pct) {
+    // Approximate GNOME Shell st-lighten: increase lightness in HSL.
+    const r = parseInt(hex.slice(1,3),16)/255, g = parseInt(hex.slice(3,5),16)/255, b = parseInt(hex.slice(5,7),16)/255;
+    const max = Math.max(r,g,b), min = Math.min(r,g,b);
+    let h, s, l = (max+min)/2;
+    if (max === min) { h = s = 0; }
+    else {
+        const d = max-min;
+        s = l > 0.5 ? d/(2-max-min) : d/(max+min);
+        switch(max){ case r: h=(g-b)/d+(g<b?6:0); break; case g: h=(b-r)/d+2; break; default: h=(r-g)/d+4; }
+        h /= 6;
     }
-    return '#ED1515';
+    l = Math.min(1, l + (1-l)*(pct/100));
+    const hue2rgb = (p,q,t)=>{ if(t<0)t+=1; if(t>1)t-=1; if(t<1/6)return p+(q-p)*6*t; if(t<1/2)return q; if(t<2/3)return p+(q-p)*(2/3-t)*6; return p; };
+    let rr,gg,bb;
+    if (s===0){ rr=gg=bb=l; } else { const q=l<0.5?l*(1+s):l+s-l*s; const p=2*l-q; rr=hue2rgb(p,q,h+1/3); gg=hue2rgb(p,q,h); bb=hue2rgb(p,q,h-1/3); }
+    return '#' + [rr,gg,bb].map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join('');
 }
 
-function mixHex(a, b, weight) {
-    const parse = value => [1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16));
-    const ca = parse(a);
-    const cb = parse(b);
-    return '#' + ca.map((v, i) => Math.round(v * (1 - weight) + cb[i] * weight)
-        .toString(16).padStart(2, '0')).join('');
-}
-
-function contrastFg(color) {
-    const channels = [1, 3, 5].map(i => {
-        const v = parseInt(color.slice(i, i + 2), 16) / 255;
-        return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-    });
-    const light = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
-    const white = (1.05) / (light + 0.05);
-    const dark = (light + 0.05) / (0.066);
-    return white >= dark ? '#FFFFFF' : '#1E2229';
-}
-
-function isLightMode() {
+function isLightMode(settings = null) {
     try {
-        const settings = new Gio.Settings({
+        const s = settings || new Gio.Settings({
             schema_id: 'org.gnome.desktop.interface',
         });
-        return settings.get_string('color-scheme') !== 'prefer-dark';
+        return s.get_string('color-scheme') !== 'prefer-dark';
     } catch (e) {
         return false;
     }
@@ -125,13 +158,15 @@ function ensureReadable(fg, bg) {
     return toWhite ? '#FFFFFF' : '#000000';
 }
 
-function themeColors(name) {
+function themeColors(name, accent = null, light = null, cache = null) {
+    if (cache?.has(name))
+        return cache.get(name);
     const fallback = {
         bg: '#1E2229', fg: '#BBBBBB', accent: '#ED1515',
         c2: '#44853A', c3: '#F67400', c4: '#1D99F3', c5: '#9B59B6', c11: '#FDBC4B',
     };
     try {
-        const path = GLib.build_filenamev([PALETTES_DIR, name + '.palette']);
+        const path = GLib.build_filenamev([repoPath(), 'palettes', name + '.palette']);
         const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
         const sections = {};
         let current = sections['Palette'] = {};
@@ -145,21 +180,25 @@ function themeColors(name) {
             }
         }
         const dual = sections['Light'] && sections['Dark'];
-        const data = dual && isLightMode()
+        const isLight = light ?? isLightMode();
+        const data = dual && isLight
             ? sections['Light']
             : (sections['Dark'] || sections['Palette']);
         const bg = data['Background'] || fallback.bg;
-        return {
+        const result = {
             bg: bg,
             fg: ensureReadable(data['Foreground'] || fallback.fg, bg),
-            accent: paletteAccent(name),
+            accent: accent || '#ED1515',
             c2: data['Color2'] || fallback.c2,
             c3: data['Color3'] || fallback.c3,
             c4: data['Color4'] || fallback.c4,
             c5: data['Color5'] || fallback.c5,
             c11: data['Color11'] || data['Color3'] || fallback.c11,
         };
+        cache?.set(name, result);
+        return result;
     } catch (e) {
+        cache?.set(name, fallback);
         return fallback;
     }
 }
@@ -167,7 +206,7 @@ function themeColors(name) {
 function allPalettes() {
     const names = [];
     try {
-        const dir = Gio.File.new_for_path(PALETTES_DIR);
+        const dir = Gio.File.new_for_path(GLib.build_filenamev([repoPath(), 'palettes']));
         const iter = dir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
         let info;
         while ((info = iter.next_file(null)) !== null) {
@@ -198,10 +237,11 @@ export default class GNOMEThemesExtension extends Extension {
         this._indicator.menu.actor.add_style_class_name('themedeck-menu');
         this._makeScrollable();
 
-        // Accent lives in GNOME Settings now; re-apply when it changes.
+        // Single interface settings instance for accent and color-scheme.
         this._accentSettings = new Gio.Settings({
             schema_id: 'org.gnome.desktop.interface',
         });
+        this._styleSettings = this._accentSettings;
         // The installer itself writes accent-color; remember that value so
         // its own change cannot re-apply a stale theme in a loop.
         this._expectedAccent = this._accentSettings.get_string('accent-color');
@@ -220,9 +260,6 @@ export default class GNOMEThemesExtension extends Extension {
 
         // Switching light/dark must re-render the theme with the other face
         // of every palette (the installer reads color-scheme itself).
-        this._styleSettings = new Gio.Settings({
-            schema_id: 'org.gnome.desktop.interface',
-        });
         this._styleChangedId = this._styleSettings.connect(
             'changed::color-scheme', () => {
                 if (this._busy || !this._current.terminal)
@@ -232,11 +269,18 @@ export default class GNOMEThemesExtension extends Extension {
             });
 
         this._buildMenu();
-        // Rebuild on open so colour-scheme changes are reflected even when the
-        // extension was not reloaded (Wayland keeps the old instance).
+        // Rebuild on open only when color-scheme or installed theme changed externally.
         this._menuOpenId = this._indicator.menu.connect('open-state-changed', (_, open) => {
-            if (open && !this._busy)
+            if (!open || this._busy)
+                return;
+            const scheme = this._accentSettings.get_string('color-scheme');
+            const state = readJson(STATE);
+            const terminal = state?.terminal || this._current.terminal;
+            if (scheme !== this._lastColorScheme || terminal !== this._current.terminal) {
+                if (state)
+                    this._current = state;
                 this._buildMenu();
+            }
         });
     }
 
@@ -256,8 +300,13 @@ export default class GNOMEThemesExtension extends Extension {
             y_expand: true,
             style: 'max-height:75vh; background-color:transparent; border:none; box-shadow:none;',
         });
-        const wrapper = new St.BoxLayout({ vertical: true, x_expand: true });
+        const wrapper = new St.BoxLayout({
+            vertical: true,
+            x_expand: true,
+            style_class: 'popup-menu-content themedeck-wrapper',
+        });
         const box = menu.box;
+        box.add_style_class_name('themedeck-inner-box');
         bin.remove_child(box);
         scroll.add_child(box);
         wrapper.add_child(scroll);
@@ -286,6 +335,13 @@ export default class GNOMEThemesExtension extends Extension {
         }
         this._styleSettings = null;
         this._installProc = null;
+
+        // When the extension is disabled, restore the default theme/apps state.
+        try {
+            Gio.Subprocess.new([GLib.build_filenamev([repoPath(), 'uninstall.sh'])], Gio.SubprocessFlags.NONE);
+        } catch (e) {
+            /* uninstall best-effort on disable */
+        }
     }
 
     _buildMenu() {
@@ -336,11 +392,19 @@ export default class GNOMEThemesExtension extends Extension {
         const names = allPalettes();
         const featured = FEATURED_PALETTES.filter(p => names.includes(p));
         const extras = names.filter(p => !featured.includes(p));
+        const accent = accentFromGnome(this._accentSettings);
+        const light = isLightMode(this._accentSettings);
+        this._lastColorScheme = this._accentSettings.get_string('color-scheme');
+        const cacheKey = `${accent}|${light ? '1' : '0'}`;
+        if (this._paletteColorCacheKey !== cacheKey) {
+            this._paletteColorCache = new Map();
+            this._paletteColorCacheKey = cacheKey;
+        }
 
         // Favourite themes first, then the remaining ones - all in the one
         // scrollable menu, no "More themes" submenu.
         for (const name of [...featured, ...extras])
-            this._addThemeItem(menu, name, currentTheme);
+            this._addThemeItem(menu, name, currentTheme, accent, light, this._paletteColorCache);
     }
 
     _filterThemes(query) {
@@ -350,11 +414,11 @@ export default class GNOMEThemesExtension extends Extension {
         }
     }
 
-    _addThemeItem(menu, name, current) {
+    _addThemeItem(menu, name, current, accent, light, cache) {
         const item = new PopupMenu.PopupMenuItem(name);
-        const c = themeColors(name);
-        const hoverBg = mixHex(c.bg, c.fg, 0.28);
-        const activeBg = mixHex(c.bg, c.fg, 0.40);
+        const c = themeColors(name, accent, light, cache);
+        const hoverBg = lightenHex(c.bg, 7);
+        const activeBg = lightenHex(c.bg, 9);
 
         const applyStyle = (bg, fg) => {
             item.style = `background-color:${bg}; color:${fg};`;
@@ -366,31 +430,45 @@ export default class GNOMEThemesExtension extends Extension {
         applyStyle(c.bg, c.fg);
         item.connect('notify::hover', () => {
             if (item.hover)
-                applyStyle(hoverBg, contrastFg(hoverBg));
+                applyStyle(hoverBg, c.fg);
             else
                 applyStyle(c.bg, c.fg);
         });
         item.connect('notify::active', () => {
             if (item.active)
-                applyStyle(activeBg, contrastFg(activeBg));
+                applyStyle(activeBg, c.fg);
         });
 
         if (name === current)
             item.setOrnament(PopupMenu.Ornament.CHECK);
-        item.connect('activate', () => this._apply(name));
+        item.connect('activate', () => this._apply(name, true));
         menu.addMenuItem(item);
         applyStyle(c.bg, c.fg);
         this._themeItems.push({ item, name });
     }
 
-    _apply(theme) {
+    _apply(theme, autoAccent = false) {
         if (this._installProc) {
-            Main.notify('ThemeDeck', 'An install is already running.');
-            return;
+            if (this._installProc.get_if_exited())
+                this._installProc = null;
+            else {
+                Main.notify('ThemeDeck', 'An install is already running.');
+                return;
+            }
+        }
+
+        if (autoAccent) {
+            const best = bestGnomeAccent(theme);
+            this._expectedAccent = best;
+            try {
+                this._accentSettings.set_string('accent-color', best);
+            } catch (e) {
+                /* keep current accent if gsettings fails */
+            }
         }
 
         // The accent comes from GNOME Settings, so no --accent flag here.
-        const argv = [INSTALLER, '--palette', theme];
+        const argv = [GLib.build_filenamev([repoPath(), 'install.sh']), '--palette', theme];
         this._busy = true;
 
         try {
@@ -437,6 +515,15 @@ export default class GNOMEThemesExtension extends Extension {
                 : 'Install failed: ' + output.slice(-200));
             this._busy = false;
             this._installProc = null;
+
+            // If accent or color-scheme changed while installing, re-apply.
+            const pendingAccent = this._accentSettings?.get_string('accent-color');
+            const pendingScheme = this._styleSettings?.get_string('color-scheme');
+            if (this._current.terminal &&
+                (pendingAccent !== this._expectedAccent || pendingScheme !== this._lastColorScheme)) {
+                this._expectedAccent = pendingAccent;
+                this._apply(this._current.terminal);
+            }
         });
     }
 }

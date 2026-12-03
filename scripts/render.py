@@ -222,122 +222,210 @@ def palette_replacements(term, accent, protect_accent=False):
     return mapping
 
 
-def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None):
-    """Turn the dark CSS into a light one: white text becomes the palette's
-    dark foreground, and white overlays become dark ones. Accent foreground
-    declarations and the actual background colour are protected."""
+def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None):
+    """Simple dark->light conversion: neutrals inverted, colored hues lightened slightly."""
     sentinel = "__GNOME_THEMES_ACCENT_FG__"
     bg_sentinel = "__GNOME_THEMES_BG__"
+    fg_sentinel = "__GNOME_THEMES_FG__"
     accent_decl = re.compile(
         r"(-st-accent-fg-color:\s*|@define-color\s+accent_fg_color\s+"
-        r"|--accent-fg-color:\s*)(#[0-9A-Fa-f]{6})")
+        r"|--accent-fg-color:\s*|--tab-selected-textcolor:\s*"
+        r"|--autocomplete-popup-highlight-color:\s*)(#[0-9A-Fa-f]{6})")
     protected = [c for c in (protect or []) if c]
+    bg_rgb = parse_hex(bg) if bg else (250, 250, 250)
+    fg_rgb = parse_hex(fg) if fg else (46, 52, 54)
+    # Theme tint: from background hue, not accent. Boost saturation for "more colorful" light.
+    _br, _bg, _bb = [v/255.0 for v in bg_rgb]
+    _th, _tl, _ts = colorsys.rgb_to_hls(_br, _bg, _bb)
+    theme_tint_h = _th
+    # Keep white/neutral themes clean; only boost clearly colored themes.
+    if _ts < 0.06:
+        theme_tint_s = 0.08
+    elif _ts < 0.12:
+        theme_tint_s = min(_ts * 1.2, 0.14)
+    else:
+        theme_tint_s = min(_ts * 1.8, 0.28)
+
+    def transform_hex(c):
+        try:
+            rgb = parse_hex(c)
+        except Exception:
+            return c
+        r, g, b = [v / 255.0 for v in rgb]
+        h, l, s = colorsys.rgb_to_hls(r, g, b)
+        if s < 0.18:
+            # Neutral: dark -> light. Keep light surfaces light; make light text dark/readable.
+            def near_bg(cand_rgb):
+                return max(abs(cand_rgb[i] - bg_rgb[i]) for i in range(3)) < 18
+            if l > 0.60:
+                nl = l
+                use_h = theme_tint_h
+                tint_s = max(s, theme_tint_s)
+                nr, ng, nb = colorsys.hls_to_rgb(use_h, nl, tint_s)
+                cand = (int(nr * 255), int(ng * 255), int(nb * 255))
+                cr = contrast(cand, bg_rgb)
+                # Already-light neutrals are usually text in dark theme; keep readable.
+                if cr < 1.3 or (cr < 4.5 and not near_bg(cand)):
+                    nl = 0.35
+                    nr, ng, nb = colorsys.hls_to_rgb(use_h, nl, 0.08)
+            else:
+                # Dark-theme surfaces/borders -> light surfaces. Keep white/light-gray.
+                nl = 1.0 - l
+                if nl < 0.82:
+                    nl = 0.82 + (nl * 0.16)
+                if l < 0.08:
+                    nl = 0.97
+                use_h = theme_tint_h
+                # Theme tint on surfaces: visible but still light/readable.
+                tint_s = min(max(s, theme_tint_s * 1.15), 0.32) if nl > 0.60 else s
+                nr, ng, nb = colorsys.hls_to_rgb(use_h, nl, tint_s)
+        else:
+            # Colored: in light mode, dark saturated surfaces become light tinted surfaces;
+            # mid/light colored elements keep hue and get contrast-adjusted.
+            nl = l
+            if l < 0.45:
+                # Dark colored surface -> light tinted surface (keeps theme color character)
+                nl = 0.88 + (l / 0.45) * 0.10
+                ns = min(s, 0.24) if s > 0.24 else s
+                nr, ng, nb = colorsys.hls_to_rgb(h, nl, ns)
+            else:
+                if l < 0.35:
+                    nl = 0.40 + (l / 0.35) * 0.15
+                nr, ng, nb = colorsys.hls_to_rgb(h, nl, s)
+                cand = (int(nr * 255), int(ng * 255), int(nb * 255))
+                if contrast(cand, bg_rgb) < 3.0:
+                    # Low-contrast colored element on light bg: lighten as surface;
+                    # the color: property pass will darken text if needed.
+                    nl = min(0.88, max(nl, l) + 0.20)
+                    ns = min(s, 0.26)
+                    nr, ng, nb = colorsys.hls_to_rgb(h, nl, ns)
+        return to_hex((int(nr * 255), int(ng * 255), int(nb * 255)))
+
     for folder, _dirs, files in os.walk(out_dir):
         for name in files:
             if not name.endswith(".css"):
                 continue
             path = os.path.join(folder, name)
-            text = open(path, encoding="utf-8").read()
-            original = text
-            text = accent_decl.sub(lambda m: m.group(1) + sentinel, text)
+            text_css = open(path, encoding="utf-8").read()
+            original = text_css
+            # Protect special declarations/values
+            text_css = accent_decl.sub(lambda m: m.group(1) + sentinel, text_css)
             if bg:
-                text = re.sub(re.escape(bg), bg_sentinel, text, flags=re.IGNORECASE)
-            fg_sentinel = "__GNOME_THEMES_FG__"
-            text = text.replace("#ffffff", fg).replace("#FFFFFF", fg)
-            text = re.sub(r"\bwhite\b", fg, text, flags=re.IGNORECASE)
-            text = re.sub(r"255\s*,\s*255\s*,\s*255", "0, 0, 0", text)
-            # Near-white rgba/rgb in light mode should become dark for readability.
-            def darken_near_white_rgb(m):
-                r, g, b = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                if min(r, g, b) < 235:
-                    return m.group(0)
-                return "rgba(%d,%d,%d" % (255 - r, 255 - g, 255 - b)
-            text = re.sub(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)", darken_near_white_rgb, text)
-            # Protect text-like colors through the dark-surface inversion.
+                text_css = re.sub(re.escape(bg), bg_sentinel, text_css, flags=re.IGNORECASE)
+            # White text in dark theme -> dark fg in light theme
+            text_css = text_css.replace("#ffffff", fg).replace("#FFFFFF", fg)
+            text_css = re.sub(r"\bwhite\b", fg, text_css, flags=re.IGNORECASE)
+            text_css = re.sub(r"255\s*,\s*255\s*,\s*255", "%d, %d, %d" % (fg_rgb[0], fg_rgb[1], fg_rgb[2]), text_css)
+            text_css = re.sub(r"250\s*,\s*250\s*,\s*251", "%d, %d, %d" % (fg_rgb[0], fg_rgb[1], fg_rgb[2]), text_css)
             if fg:
-                text = re.sub(re.escape(fg), fg_sentinel, text, flags=re.IGNORECASE)
+                text_css = re.sub(re.escape(fg), fg_sentinel, text_css, flags=re.IGNORECASE)
             prot_sentinels = []
             for i, c in enumerate(protected):
-                s = "__GNOME_THEMES_P%d__" % i
-                text = re.sub(re.escape(c), s, text, flags=re.IGNORECASE)
-                prot_sentinels.append((s, c))
-            # Dark-mode base themes leave many unmapped dark surfaces; invert
-            # them so light mode doesn't show black boxes in overview/search.
-            bg_rgb = parse_hex(bg) if bg else (255, 255, 255)
-            inverted = []
-            def invert_dark(m):
-                c = m.group(0)
-                try:
-                    rgb = parse_hex(c)
-                except Exception:
-                    return c
-                lum = luminance(rgb)
-                if lum >= 0.22:
-                    return c
-                # Map dark surfaces into light ones near the palette background,
-                # preserving some relative depth.
-                t = 0.90 + (lum / 0.22) * 0.07
-                nc = to_hex(mix(rgb, bg_rgb, min(0.98, t)))
-                s = "__GNOME_THEMES_INV%d__" % len(inverted)
-                inverted.append((s, nc))
-                return s
-            text = re.sub(r"#[0-9A-Fa-f]{6}", invert_dark, text)
-            # Darken muted gray text that is too light on the light background.
-            bg_rgb_check = parse_hex(bg) if bg else (255, 255, 255)
-            def darken_muted(m):
-                c = m.group(0)
-                try:
-                    rgb = parse_hex(c)
-                except Exception:
-                    return c
-                lum = luminance(rgb)
-                r, g, b = [v / 255.0 for v in rgb]
-                _, l, s = colorsys.rgb_to_hls(r, g, b)
-                near_white = lum > 0.85 and s < 0.25
-                if near_white:
-                    if contrast(rgb, bg_rgb_check) >= 3.0:
-                        return c
-                    return adjust(c, bg, 3.0)
-                if lum < 0.22 or lum > 0.55:
-                    return c
-                if s > 0.2:
-                    return c
-                if contrast(rgb, bg_rgb_check) >= 4.5:
-                    return c
-                return adjust(c, bg, 4.5)
-            text = re.sub(r"#[0-9A-Fa-f]{6}", darken_muted, text)
-            for s, c in inverted:
-                text = text.replace(s, c)
-            text = text.replace(sentinel, accent_fg)
+                s2 = "__GNOME_THEMES_P%d__" % i
+                text_css = re.sub(re.escape(c), s2, text_css, flags=re.IGNORECASE)
+                prot_sentinels.append((s2, c))
+            # Transform remaining hex colors
+            text_css = re.sub(r"#[0-9A-Fa-f]{6}", lambda m: transform_hex(m.group(0)), text_css)
+            # Restore sentinels
+            text_css = text_css.replace(sentinel, accent_fg)
             if bg:
-                text = text.replace(bg_sentinel, bg)
+                text_css = text_css.replace(bg_sentinel, bg)
             if fg:
-                text = text.replace(fg_sentinel, fg)
-            for s, c in prot_sentinels:
-                text = text.replace(s, c)
-            # Targeted GNOME Shell light-mode readability fixes.
+                text_css = text_css.replace(fg_sentinel, fg)
+            for s2, c in prot_sentinels:
+                text_css = text_css.replace(s2, c)
+            # Ensure text colors are readable in light mode (backgrounds stay light).
+            def _parse_css_color(c):
+                c = c.strip()
+                if c.startswith('#'):
+                    return parse_hex(c)
+                m = re.match(r'rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)', c)
+                if m:
+                    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                return None
+            def darken_text(m):
+                prop, col = m.group(1), m.group(2)
+                if col.upper() == accent_fg.upper():
+                    return m.group(0)
+                rgb = _parse_css_color(col)
+                if rgb is None:
+                    return m.group(0)
+                cr = contrast(rgb, bg_rgb)
+                if cr < 4.5:
+                    # preserve alpha if rgba
+                    am = re.match(r'rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)', col.strip())
+                    if am:
+                        a = float(am.group(1))
+                        a = max(a, 0.55) if a < 1 else a
+                        alpha_str = ("%g" % a)
+                        return prop + ": rgba(%d,%d,%d,%s)" % (fg_rgb[0], fg_rgb[1], fg_rgb[2], alpha_str)
+                    return prop + ": " + fg
+                return m.group(0)
+            text_css = re.sub(r'(?<![a-zA-Z-])(color)\s*:\s*(#[0-9A-Fa-f]{6}|rgba?\([^)]+\))', darken_text, text_css)
+            # GNOME Shell light mode: use exact palette background for main shell surfaces.
             if "gnome-shell.css" in path:
-                text = text.replace("#737373", "#595959")
-                # Calendar/datemenu: checked month/day should use accent, not white.
-                text += (
-                    "\n/* light-mode calendar fixes */\n"
-                    ".calendar .calendar-month-header .calendar-month-label:checked,"
-                    ".calendar .calendar-month-header .calendar-month-label:selected,"
-                    ".calendar .calendar-month-header .calendar-month-label:active,"
-                    ".calendar .calendar-day-base:checked,"
-                    ".calendar .calendar-day-base:selected,"
-                    ".calendar .calendar-day:checked,"
-                    ".calendar .calendar-day:selected{"
-                    "background-color:-st-accent-color;color:-st-accent-fg-color;}\n"
-                    ".calendar .calendar-day-base.calendar-today{"
-                    "background-color:-st-accent-color;color:-st-accent-fg-color;}\n"
-                    ".datemenu-today-button .day-label{color:-st-accent-color;}\n"
-                    ".events-button .events-title,.world-clocks-header,.weather-header{"
-                    "color:inherit;}\n"
-                )
-            if text != original:
+                text_css = re.sub(r'(#panel\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
+                                  r'\g<1>' + bg, text_css, count=1)
+                text_css = re.sub(r'(#overviewGroup\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
+                                  r'\g<1>' + bg, text_css, count=1)
+            if text_css != original:
                 with open(path, "w", encoding="utf-8") as handle:
-                    handle.write(text)
+                    handle.write(text_css)
+
+
+def ensure_firefox_contrast(out_dir, accent_fg):
+    """Ensure key Firefox text colors are readable on their backgrounds."""
+    path = os.path.join(out_dir, "Firefox", "userChrome.css")
+    if not os.path.isfile(path):
+        return
+    text = open(path, encoding="utf-8").read()
+    original = text
+
+    def get_var(name):
+        m = re.search(re.escape(name) + r"\s*:\s*(#[0-9A-Fa-f]{6})", text)
+        return m.group(1) if m else None
+
+    def set_var(name, value):
+        nonlocal text
+        text = re.sub(
+            r"(" + re.escape(name) + r"\s*:\s*)(#[0-9A-Fa-f]{6})",
+            lambda m: m.group(1) + value, text, count=1)
+
+    pairs = [
+        ("--toolbar-text-color", "--toolbar-background-color", 4.5),
+        ("--lwt-text-color", "--toolbar-background-color", 4.5),
+        ("--toolbar-color", "--toolbar-background-color", 4.5),
+        ("--toolbar-field-text-color", "--toolbar-field-background-color", 4.5),
+        ("--toolbar-field-text-color-focus", "--toolbar-field-background-color-focus", 4.5),
+        ("--panel-text-color", "--panel-background-color", 4.5),
+        ("--arrowpanel-color", "--arrowpanel-background", 4.5),
+        ("--lwt-tab-text", "--toolbar-background-color", 4.5),
+        ("--toolbarbutton-icon-fill", "--toolbar-background-color", 3.0),
+        ("--autocomplete-popup-highlight-color", "--autocomplete-popup-highlight-background", 4.5),
+    ]
+    for fg_name, bg_name, target in pairs:
+        fg, bg = get_var(fg_name), get_var(bg_name)
+        if fg and bg and contrast(parse_hex(fg), parse_hex(bg)) < target:
+            set_var(fg_name, adjust(fg, bg, target))
+
+    # Selected tab text must contrast with selected tab background.
+    sel_bg = get_var("--tab-background-color-selected")
+    sel_fg = get_var("--tab-selected-textcolor")
+    if sel_bg and sel_fg and contrast(parse_hex(sel_fg), parse_hex(sel_bg)) < 4.5:
+        set_var("--tab-selected-textcolor", accent_fg if contrast(parse_hex(accent_fg), parse_hex(sel_bg)) >= 4.5 else adjust(sel_fg, sel_bg, 4.5))
+
+    # Also fix explicit tab label color rule if present
+    bg_tab = get_var("--toolbar-background-color")
+    if bg_tab:
+        text = re.sub(
+            r"(\.tabbrowser-tab:not\(\[selected\]\)\s+\.tab-label,\s*"
+            r"\.tabbrowser-tab:not\(\[selected\]\)\s+\.tab-text\s*\{[^}]*?color:\s*)(#[0-9A-Fa-f]{6})",
+            lambda m: m.group(1) + (adjust(m.group(2), bg_tab, 4.5) if contrast(parse_hex(m.group(2)), parse_hex(bg_tab)) < 4.5 else m.group(2)),
+            text, flags=re.S)
+
+    if text != original:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
 
 
 def recolor_tree(out_dir, mapping):
@@ -422,6 +510,10 @@ def replacement_map(v):
         ("@define-color accent_fg_color #ffffff", "@define-color accent_fg_color " + v["accent_fg"]),
         ("@define-color accent_fg_color #FFFFFF", "@define-color accent_fg_color " + v["accent_fg"]),
         ("--accent-fg-color: #ffffff", "--accent-fg-color: " + v["accent_fg"]),
+        ("--tab-selected-textcolor: #FFFFFF", "--tab-selected-textcolor: " + v["accent_fg"]),
+        ("--tab-selected-textcolor: #ffffff", "--tab-selected-textcolor: " + v["accent_fg"]),
+        ("--autocomplete-popup-highlight-color: #FFFFFF", "--autocomplete-popup-highlight-color: " + v["accent_fg"]),
+        ("--autocomplete-popup-highlight-color: #ffffff", "--autocomplete-popup-highlight-color: " + v["accent_fg"]),
         ("#C0392B", v["hover"]),
         ("#c0392b", v["hover"].lower()),
         ("#8E2018", v["pressed"]),
@@ -554,15 +646,14 @@ def render_opencode(src, dst, values):
     light["scrollbar"] = {
         "base": "$hue.neutral.400",
     }
-    aliases = {"neutral": "gray", "interactive": "cyan"}
     for mode in ("dark", "light"):
         hue = json.loads(json.dumps(data.get("dark", {}).get("hue", {})))
         hue["accent"] = ramp
-        for alias, target in aliases.items():
-            if isinstance(hue.get(alias), str):
-                tname = hue[alias][5:] if hue[alias].startswith("$hue.") else target
-                if isinstance(hue.get(tname), dict):
-                    hue[alias] = json.loads(json.dumps(hue[tname]))
+        # Keep full ramps so $hue.neutral.NNN references resolve in OpenCode.
+        if isinstance(hue.get("gray"), dict):
+            hue["neutral"] = json.loads(json.dumps(hue["gray"]))
+        if isinstance(hue.get("cyan"), dict):
+            hue["interactive"] = json.loads(json.dumps(hue["cyan"]))
         if mode == "light":
             data["light"] = {"hue": hue, **light}
         else:
@@ -665,8 +756,9 @@ def main():
     place("gtk-3.0/gtk.css", os.path.join(out, "gtk-3.0/gtk.css"))
 
     # Icons (recolor every SVG, keep the @2x symlinks)
-    render_icon_theme(os.path.join(ROOT, "icons/Papirus-ThemeDeck"),
-                      os.path.join(out, "icons", values["icon"]), pairs)
+    icon_src = os.path.join(ROOT, "icons/Papirus-ThemeDeck")
+    if os.path.isdir(icon_src):
+        render_icon_theme(icon_src, os.path.join(out, "icons", values["icon"]), pairs)
 
     # App-specific configs
     os.makedirs(os.path.join(out, "opencode/themes"), exist_ok=True)
@@ -687,15 +779,32 @@ def main():
     # Breath Silverfox theme. In light mode its [Light] face drives the theme,
     # so white text and overlays are converted to dark ones as well.
     if term:
+        is_light = luminance(parse_hex(term["Background"])) > 0.5
+        recolor_term = term
+        if is_light and args.palette:
+            try:
+                recolor_term = load_ptyxis_palette(args.palette, dark=True)
+            except Exception:
+                recolor_term = term
         recolor_tree(out, palette_replacements(
-            term, values["accent"],
+            recolor_term, values["accent"],
             protect_accent=bool(args.accent or args.accent_hex)))
-        if luminance(parse_hex(term["Background"])) > 0.5:
-            lighten_css_tree(out, term["Foreground"], values["accent_fg"],
-                             term["Background"],
+        if is_light:
+            light_bg = term.get("Background") or "#FAFAFA"
+            light_fg = term.get("Foreground") or "#2E3436"
+            # Ensure light bg is actually light and fg is dark/readable
+            if luminance(parse_hex(light_bg)) < 0.7:
+                light_bg = "#FAFAFA"
+            if luminance(parse_hex(light_fg)) > 0.5:
+                light_fg = "#2E3436"
+            lighten_css_tree(out, light_fg, values["accent_fg"],
+                             light_bg,
                              protect=[term.get("Color7"), term.get("Color15"),
                                       values.get("accent"), values.get("hover"),
-                                      values.get("pressed"), values.get("highlight")])
+                                      values.get("pressed"), values.get("highlight")],
+                             accent=values.get("accent"))
+
+    ensure_firefox_contrast(out, values["accent_fg"])
 
     print("%s -> %s (accent %s%s)" %
           (values["preset"] or "custom", out, values["accent"],

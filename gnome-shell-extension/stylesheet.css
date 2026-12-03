@@ -8,3 +8,21 @@
 .themedeck-menu {
   max-height: 75vh;
 }
+
+/* Wrapper becomes the popup content surface; inner box must be transparent. */
+.themedeck-wrapper {
+  padding: 6px 0;
+}
+.themedeck-inner-box {
+  background-color: transparent;
+  box-shadow: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.themedeck-search {
+  padding: 6px 12px 8px 12px;
+}
+.themedeck-scroll {
+  background-color: transparent;
+}

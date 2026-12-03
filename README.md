@@ -2,7 +2,7 @@
 
 A complete accent-configurable desktop theme for GNOME 49 / GTK 4.16+, built around the Breath Silverfox terminal palette.
 
-It takes an [Aura One](https://github.com/christopherrissardi/aura-one-theme) dark base, applies a vivid **`#ED1515` red** accent by default, and ships matching configuration for the shell, GTK apps, icons, Firefox, OpenCode, and the Dhruva dock. Any built-in preset or custom hex color can be rendered at install time.
+It takes an [Aura One](https://github.com/christopherrissardi/aura-one-theme) dark base, applies a vivid **`#ED1515` red** accent by default, and ships matching configuration for the shell, GTK apps, Firefox, OpenCode, and the Dhruva dock. Any built-in preset or custom hex color can be rendered at install time.
 
 ## Palette
 
@@ -24,7 +24,7 @@ Based on the **Breath Silverfox** terminal colors:
 | GNOME Shell | `ThemeDeck` theme: quick-settings toggles and arrows use `#ED1515`, with distinct hover/pressed/focus states |
 | GTK4 / libadwaita | full CSS override in `~/.config/gtk-4.0/gtk.css` (and `gtk-dark.css` linked to it) |
 | GTK3 | `~/.config/gtk-3.0/gtk.css` with red switches and Aura surfaces |
-| Icons | `Papirus-ThemeDeck`: Papirus icons with folder SVGs recolored to `#ED1515` |
+| Icons | Not shipped in this MIT-clean repo (Papirus-derived assets removed for now) |
 | Firefox | `userChrome.css` + `color.css` for the active Flatpak profile; signed Kit theme kept, mascot recolored inside the CSS |
 | OpenCode | `themedeck` theme selected in `cli.json` |
 | Flatpak GTK apps | CSS copied into each sandbox config (Calendar, Weather, Planify, Remembrance, etc.) |
@@ -34,13 +34,13 @@ Based on the **Breath Silverfox** terminal colors:
 | Dhruva dock | dark surfaces `#2E3439` / `#3A4049`, red indicators |
 | Flatpak | read-only access to theme/config dirs, `GTK_THEME` unset |
 
-GNOME settings applied: accent `red` (default), icon theme `Papirus-ThemeDeck`, GTK theme `ThemeDeck`, shell theme `ThemeDeck`. Color scheme follows GNOME Settings (light/dark).
+GNOME settings applied: accent `red` (default), GTK theme `ThemeDeck`, shell theme `ThemeDeck`. Color scheme follows GNOME Settings (light/dark). Icon theme is not set by default in this MIT-clean repo.
 
 ## Requirements
 
 - GNOME 47+ (tested on 49.5), GTK 4.16+
 - GNOME **User Themes** extension (`gnome-shell-extension-user-theme`)
-- Papirus icon theme (`papirus-icon-theme`)
+
 - Python 3
 - Optional: Flatpak, Brave, OpenCode, Dhruva
 
@@ -66,13 +66,13 @@ The installer checks which schemas and keys exist before writing them, so an old
 | GNOME Shell theme | 47+ (quick settings) | 43-46: panel, menus and popovers style correctly, newer toggle selectors are ignored; < 43: only generic Shell surfaces |
 | GTK4 CSS | 4.16+ | 4.0-4.15: plain-color stylesheet parses; derived accent shades may be skipped by libadwaita |
 | GTK3 theme | GTK 3 any version | unchanged |
-| Icons | any GTK desktop with Papirus installed | depends on the installed Papirus icon set |
+| Icons | not shipped in this MIT-clean repo | bring your own icon theme |
 | GNOME settings | 47+ (`accent-color`), 42+ (`color-scheme`) | missing keys are skipped with a warning |
 | qBittorrent | v5 plain theme folder | v4 needs a compiled `.qbtheme` instead |
 | Firefox / VS Code | recent releases | unknown variables or color keys are ignored by the app |
 | Flatpak overrides | Flatpak 1.6+ (`xdg-config` shorthand) | override is skipped with a warning |
 
-On non-GNOME desktops the GTK3/GTK4 CSS, icons, btop and app configs still install and work; only the Shell theme and GNOME settings are skipped. Reload on Wayland needs logout/login, on X11 `Alt+F2 → r → Enter`.
+On non-GNOME desktops the GTK3/GTK4 CSS, btop and app configs still install and work; only the Shell theme and GNOME settings are skipped. Reload on Wayland needs logout/login, on X11 `Alt+F2 → r → Enter`.
 
 ## Choosing an accent and a palette
 
@@ -92,7 +92,7 @@ During install, optional app integrations (OpenCode, Firefox, btop, qBittorrent,
 
 Accent presets: `red`, `blue`, `green`, `purple`, `orange`, `cyan` (see `palette.json`). A preset supplies the accent and, where needed, hand-tuned hover/pressed/icon shades; custom hex values are generated automatically.
 
-Terminal palettes are the 244 `.palette` files bundled with Ptyxis (the Gogh collection), extracted into `palettes/`. Picking one replaces the terminal-derived surfaces — page background, foreground, raised surfaces, hover, and the 16 ANSI colors — across GTK, Shell, btop, qBittorrent, Firefox and the icon recoloring. The same `.palette` is also installed as a Ptyxis user palette and applied to every terminal profile; uninstall restores the previous Ptyxis palettes. Its most vivid non-red ANSI colour (slots 2–6) becomes the accent, since `Color1` is ANSI red in virtually every palette and would make every theme look red. Pass `--accent`/`--accent-hex` explicitly to override. `Breath Silverfox` is the default and reproduces the canonical theme byte-for-byte.
+Terminal palettes are the 244 `.palette` files bundled with Ptyxis (the Gogh collection), extracted into `palettes/`. Picking one replaces the terminal-derived surfaces — page background, foreground, raised surfaces, hover, and the 16 ANSI colors — across GTK, Shell, btop, qBittorrent, Firefox The same `.palette` is also installed as a Ptyxis user palette and applied to every terminal profile; uninstall restores the previous Ptyxis palettes. Its most vivid non-red ANSI colour (slots 2–6) becomes the accent, since `Color1` is ANSI red in virtually every palette and would make every theme look red. Pass `--accent`/`--accent-hex` explicitly to override. `Breath Silverfox` is the default and reproduces the canonical theme byte-for-byte.
 
 Text drawn on top of the accent is chosen by real WCAG contrast (white or dark), so light accents such as Tokyo Night's pink stay readable on Shell toggles and GTK buttons. Theme names follow the selection, so switching is reversible and old artifacts are cleaned up. GNOME's own accent setting is mapped to the closest named accent for presets; for custom colors it is left alone because the GTK/Shell CSS forces the exact color.
 
@@ -120,19 +120,19 @@ palettes/         244 Ptyxis/Gogh terminal palettes (.palette files)
 theme/            GNOME Shell + GTK3 theme sources
 gtk-4.0/          GTK4/libadwaita CSS override
 gtk-3.0/          GTK3 CSS override
-icons/            Papirus-ThemeDeck icon theme
+
 btop/             btop theme
 qbittorrent/      qBittorrent config.json + stylesheet.qss
 opencode/         OpenCode theme + cli.json example
 Firefox/          Firefox userChrome/color CSS
 vscode/           VS Code color-customization template
-scripts/          render.py (accent renderer) + Papirus folder-color generator
+scripts/          render.py (accent renderer) and palette utilities
 ```
 
 ## Notes
 
 - GTK4 CSS deliberately avoids `!important` - GTK's CSS parser rejects it.
-- The icon theme ships recolored folder SVGs and inherits everything else from Papirus; Papirus must stay installed.
+- Icon theme assets derived from Papirus are not shipped in this MIT-clean repo. You can use any icon theme you prefer.
 - Electron apps (Brave, Stremio, OnlyOffice, Jellyfin Desktop, etc.) are themed through their
   own settings, not GTK CSS. VS Code is the exception and is configured by the installer.
 - Qt apps use their own engines. qBittorrent is themed via a plain theme folder; Moonlight
@@ -146,8 +146,6 @@ scripts/          render.py (accent renderer) + Papirus folder-color generator
 ## Credits / License
 
 - Aura One by Christopher Rissardi - MIT
-- Papirus icon theme - GPL-3.0
-- Papirus folder color script - John Crawley / BunsenLabs
 - ThemeDeck packaging and overrides - MIT
 
 See `NOTICE` and `LICENSE`.

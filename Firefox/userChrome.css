@@ -33,6 +33,12 @@
   --toolbar-field-border-color: #454C55 !important;
   --toolbar-field-border-color-focus: #ED1515 !important;
   --toolbarbutton-icon-fill: #BBBBBB !important;
+  --toolbar-color: #BBBBBB !important;
+  --arrowpanel-background: #3A4049 !important;
+  --arrowpanel-color: #BBBBBB !important;
+  --arrowpanel-border-color: #454C55 !important;
+  --autocomplete-popup-highlight-background: #C0392B !important;
+  --autocomplete-popup-highlight-color: #FFFFFF !important;
 }
 
 /* Inactive tabs must stay readable and visually separated from each other. */
@@ -59,6 +65,30 @@
   --tab-background: #2E3439 !important;
   --lwt-tab-background: #2E3439 !important;
   background-color: #2E3439 !important;
+}
+
+/* Ensure key text areas stay readable. */
+#urlbar-input, .urlbar-input,
+searchbar .searchbar-textbox,
+#searchbar,
+.urlbarView-row,
+.urlbarView-title,
+.urlbarView-secondary,
+.urlbarView-url {
+  color: var(--toolbar-field-text-color, #BBBBBB) !important;
+}
+.urlbarView-row[selected],
+.urlbarView-row[row-selectable]:hover {
+  background-color: var(--autocomplete-popup-highlight-background, #C0392B) !important;
+  color: var(--autocomplete-popup-highlight-color, #FFFFFF) !important;
+}
+.urlbarView-row[selected] .urlbarView-title,
+.urlbarView-row[selected] .urlbarView-secondary,
+.urlbarView-row[selected] .urlbarView-url,
+.urlbarView-row[row-selectable]:hover .urlbarView-title,
+.urlbarView-row[row-selectable]:hover .urlbarView-secondary,
+.urlbarView-row[row-selectable]:hover .urlbarView-url {
+  color: var(--autocomplete-popup-highlight-color, #FFFFFF) !important;
 }
 
 /* Kit mascot, recolored. Firefox 157 draws theme images on the HTML body

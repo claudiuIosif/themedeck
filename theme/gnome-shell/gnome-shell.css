@@ -71,3 +71,50 @@ stage { -st-accent-color: #ED1515; -st-accent-fg-color: #ffffff; }
 .quick-toggle-has-menu:not(:checked) .quick-toggle-separator {
   background-color: rgba(255, 255, 255, 0.12);
 }
+
+/* ThemeDeck semantic accent states (both light and dark) */
+.calendar .calendar-month-header .calendar-month-label:checked,
+.calendar .calendar-month-header .calendar-month-label:selected,
+.calendar .calendar-month-header .calendar-month-label:active,
+.calendar .calendar-day-base:checked,
+.calendar .calendar-day-base:selected,
+.calendar .calendar-day:checked,
+.calendar .calendar-day:selected{background-color:-st-accent-color;color:-st-accent-fg-color;}
+.calendar .calendar-day-base.calendar-today{background-color:-st-accent-color;color:-st-accent-fg-color;}
+.datemenu-today-button .day-label{color:-st-accent-color;}
+.events-button .events-box .events-title,
+.events-button .events-title,
+.world-clocks-button .world-clocks-header,
+.world-clocks-header,
+.weather-button .weather-box .weather-header-box .weather-header,
+.weather-header{color:-st-accent-color;}
+.datemenu-today-button .date-label{color:inherit;}
+.events-button .events-box .events-list .event-box .event-time,
+.world-clocks-button .world-clocks-grid .world-clocks-timezone,
+.world-clocks-button .world-clocks-city,
+.events-button .event-time,
+.world-clocks-timezone,
+.world-clocks-city{color:st-mix(-st-accent-color,#888888,45%);}
+.world-clocks-button .world-clocks-time,.world-clocks-time{color:inherit;}
+.events-button .events-list .events-title,.events-section-title{color:-st-accent-color;}
+/* ThemeDeck semantic readability (base values transformed for light mode) */
+.message .message-title,
+.message .message-header .message-title,
+.message .message-box .message-content .message-title,
+.notification-banner .message-title,
+.notification-banner .message-header .message-title,
+.notification-banner .message-box .message-content .message-title,
+.message-list .message-title{color:#ffffff;}
+.message .message-body,
+.message .message-header .message-header-content .message-content,
+.notification-banner .message-body{color:rgba(250,250,251,0.75);}
+.notification-banner{background-color:#2E3439;color:#ffffff;}
+.search-entry,.themedeck-search .search-entry{color:#ffffff;caret-color:#ffffff;}
+.search-entry StLabel.hint-text,.search-entry .hint-text{color:rgba(250,250,251,0.55);}
+.events-button .events-box .events-list .event-placeholder,
+.events-button .event-placeholder,
+.events-list .event-placeholder,
+.no-events-placeholder,.message-list-placeholder{color:rgba(250,250,251,0.65);}
+.calendar .calendar-month-header .calendar-month-label,
+.calendar .calendar-day-heading{color:#ffffff !important;}
+.calendar .calendar-week-number{color:rgba(250,250,251,0.55);background-color:transparent;}

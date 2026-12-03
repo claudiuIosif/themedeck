@@ -14,6 +14,19 @@ touch "$MANIFEST"
 log()  { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
 
+# Preflight: required commands and source files for applying the theme.
+for cmd in python3 gsettings; do
+  command -v "$cmd" >/dev/null 2>&1 || { warn "Missing required command: $cmd"; exit 1; }
+done
+for f in \
+  "$ROOT/scripts/render.py" \
+  "$ROOT/palette.json" \
+  "$ROOT/theme/gnome-shell/gnome-shell.css" \
+  "$ROOT/theme/gtk-3.0/gtk.css" \
+  "$ROOT/gtk-4.0/gtk.css"; do
+  [[ -e "$f" ]] || { warn "Missing required file/directory: $f"; exit 1; }
+done
+
 # Only set a gsettings key when this GNOME version actually has it. Older
 # releases simply skip the setting instead of aborting the whole install.
 gsettings_set() {
@@ -241,7 +254,7 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -n "$NAME" ]] && RENDER_ARGS+=(--name "$NAME")
 [[ -n "$PALETTE" ]] && RENDER_ARGS+=(--palette "$PALETTE")
 
-log "0/9  Rendering accent"
+log "1/16  Rendering accent"
 python3 "$ROOT/scripts/render.py" "${RENDER_ARGS[@]}"
 
 mapfile -t META < <(STAGE="$STAGE" python3 -c '
@@ -287,7 +300,7 @@ PY
 fi
 
 ###############################################################################
-log "1/9  GNOME Shell + GTK3 theme ($THEME)"
+log "2/16  GNOME Shell + GTK3 theme ($THEME)"
 THEME_DIR="$HOME/.local/share/themes/$THEME"
 backup "$THEME_DIR"
 rm -rf "$THEME_DIR"
@@ -297,7 +310,7 @@ cp -a "$STAGE/theme/index.theme" "$THEME_DIR/index.theme"
 cp -a "$STAGE/theme/gtk-3.0/." "$THEME_DIR/gtk-3.0/"
 
 ###############################################################################
-log "2/9  GTK4 / GTK3 CSS"
+log "3/16  GTK4 / GTK3 CSS"
 mkdir -p "$HOME/.config/gtk-4.0" "$HOME/.config/gtk-3.0"
 backup "$HOME/.config/gtk-4.0/gtk.css"
 cp -a "$STAGE/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"
@@ -312,18 +325,22 @@ if systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; t
 fi
 
 ###############################################################################
-log "3/9  Papirus icons ($ICON)"
+log "4/16  Papirus icons ($ICON)"
 ICON_DIR="$HOME/.local/share/icons/$ICON"
-backup "$ICON_DIR"
-rm -rf "$ICON_DIR"
-mkdir -p "$HOME/.local/share/icons"
-cp -a "$STAGE/icons/$ICON" "$ICON_DIR"
-gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
+if [[ -d "$STAGE/icons/$ICON" ]]; then
+  backup "$ICON_DIR"
+  rm -rf "$ICON_DIR"
+  mkdir -p "$HOME/.local/share/icons"
+  cp -a "$STAGE/icons/$ICON" "$ICON_DIR"
+  gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
+else
+  warn "Icon theme source not present in stage; skipped icon install"
+fi
 
 ###############################################################################
 if command -v opencode >/dev/null 2>&1 || [[ -d "$HOME/.config/opencode" ]]; then
   if should_apply "OpenCode (CLI)"; then
-    log "4/9  OpenCode ($OC)"
+    log "5/16  OpenCode ($OC)"
     mkdir -p "$HOME/.config/opencode/themes"
     backup "$HOME/.config/opencode/themes/$OC.json"
     cp -a "$STAGE/opencode/themes/$OC.json" "$HOME/.config/opencode/themes/$OC.json"
@@ -345,14 +362,14 @@ os.makedirs(os.path.dirname(p), exist_ok=True)
 json.dump(data, open(p, "w"), indent=2)
 PY
   else
-    log "4/9  OpenCode (CLI) - skipped"
+    log "5/16  OpenCode (CLI) - skipped"
   fi
 fi
 
 # Desktop app theme pack: six accents selectable in Appearance > Theme.
 if [[ -x /opt/OpenCode/ai.opencode ]] || [[ -d "$HOME/.config/opencode" ]]; then
   if should_apply "OpenCode Desktop"; then
-    log "4b/9  OpenCode Desktop theme pack"
+    log "6/16  OpenCode Desktop theme pack"
     PLUG="$HOME/.config/opencode/plugins/themedeck-desktop"
     backup "$PLUG/gui-experimental.cjs"
     mkdir -p "$PLUG"
@@ -375,12 +392,12 @@ os.makedirs(os.path.dirname(p), exist_ok=True)
 json.dump(data, open(p, "w"), indent=2)
 PY
   else
-    log "4b/9  OpenCode Desktop - skipped"
+    log "6/16  OpenCode Desktop - skipped"
   fi
 fi
 
 ###############################################################################
-log "5/9  Firefox (Flatpak)"
+log "7/16  Firefox (Flatpak)"
 FF="$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox"
 # Apply to every real profile: lock files are stale once Firefox is closed,
 # and with several installs (rpm/flatpak) guessing one leaves the active one out.
@@ -393,7 +410,7 @@ fi
 if [[ ${#PROFILES[@]} -eq 0 ]]; then
   warn "no Firefox profile found; copy Firefox/*.css into chrome/ manually"
 elif ! should_apply "Firefox (Flatpak)"; then
-  log "5/9  Firefox (Flatpak) - skipped"
+  log "7/16  Firefox (Flatpak) - skipped"
 else
   for PROFILE in "${PROFILES[@]}"; do
   mkdir -p "$PROFILE/chrome"
@@ -493,7 +510,7 @@ fi
 BT="$HOME/.config/btop"
 if [[ -d "$BT" ]] || command -v btop >/dev/null 2>&1; then
   if should_apply "btop"; then
-    log "6/9  btop theme ($BTOP)"
+    log "8/16  btop theme ($BTOP)"
     mkdir -p "$BT/themes"
     backup "$BT/themes/$BTOP.theme"
     cp -a "$STAGE/btop/$BTOP.theme" "$BT/themes/$BTOP.theme"
@@ -508,12 +525,12 @@ open(p, "w").write(s)
 PY
     fi
   else
-    log "6/9  btop - skipped"
+    log "8/16  btop - skipped"
   fi
 fi
 
 ###############################################################################
-log "7/9  GNOME settings"
+log "9/16  GNOME settings"
 unset GSETTINGS_SCHEMA_DIR || true
 # colour-scheme is owned by GNOME Settings; the theme follows it (light face
 # in white mode, dark face otherwise) instead of forcing dark mode here.
@@ -521,39 +538,50 @@ if [[ -n "$GNOME_ACCENT" ]]; then
   gsettings_set org.gnome.desktop.interface accent-color "$GNOME_ACCENT"
 fi
 gsettings_set org.gnome.desktop.interface gtk-theme "$THEME"
-gsettings_set org.gnome.desktop.interface icon-theme "$ICON"
-if gsettings list-schemas 2>/dev/null | grep -qx 'org.gnome.shell.extensions.user-theme'; then
-  gsettings_set org.gnome.shell.extensions.user-theme name "$THEME"
+if [[ -d "$HOME/.local/share/icons/$ICON" ]]; then
+  gsettings_set org.gnome.desktop.interface icon-theme "$ICON"
+else
+  warn "Icon theme $ICON not installed; kept current icon theme"
+fi
+UT_SCHEMA="org.gnome.shell.extensions.user-theme"
+UT_DIR="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
+      -maxdepth 1 -type d -name 'user-theme@gnome-shell-extensions.gcampax.github.com' 2>/dev/null | head -1 || true)"
+if gsettings list-schemas 2>/dev/null | grep -qxF "$UT_SCHEMA"; then
+  gsettings_set "$UT_SCHEMA" name "$THEME"
+elif [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then
+  gnome-extensions enable user-theme@gnome-shell-extensions.gcampax.github.com 2>/dev/null || true
+  GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" gsettings set "$UT_SCHEMA" name "$THEME" 2>/dev/null || \
+    warn "User Themes extension found but could not set shell theme"
 else
   warn "User Themes extension is not active - the Shell theme will not be applied"
 fi
 
 # Dhruva (if installed)
 DS="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
-      -maxdepth 1 -type d -name 'dhruva@narkagni' 2>/dev/null | head -1)"
+      -maxdepth 1 -type d -name 'dhruva@narkagni' 2>/dev/null | head -1 || true)"
 if [[ -n "$DS" && -d "$DS/schemas" ]]; then
   if should_apply "Dhruva dock"; then
-  if should_apply "Ptyxis ($TERMINAL)"; then
-      log "7b/9  Dhruva dock"
-      GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva background-color "'#2E3439'"
-      GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva background-gradient-color "'#3A4049'"
-      GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva indicator-color-mode "'dominant'"
-      GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva indicator-color "'$ACCENT'"
-    else
-      log "7b/9  Dhruva dock - skipped"
-    fi
+    log "10/16  Dhruva dock"
+    GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva background-color "'#2E3439'"
+    GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva background-gradient-color "'#3A4049'"
+    GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva indicator-color-mode "'dominant'"
+    GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva indicator-color "'$ACCENT'"
+  else
+    log "10/16  Dhruva dock - skipped"
   fi
+fi
 
-  # Ptyxis already ships the palettes. Just select the one matching the theme;
-  # only copy a file for palettes Ptyxis does not include. Save old values so
-  # uninstall can put them back.
-  PTYXIS_BIN="$(command -v ptyxis 2>/dev/null || true)"
-  ptyxis_has_palette() {
-    [[ -n "$PTYXIS_BIN" ]] && strings "$PTYXIS_BIN" 2>/dev/null | grep -Fx "(uuay)$1.palette" >/dev/null
-  }
-  PTYXIS_NAME="${TERMINAL:-}"
-  if [[ -n "$TERMINAL" && -n "$PTYXIS_BIN" ]]; then
-    log "7c/9  Ptyxis palette ($TERMINAL)"
+# Ptyxis already ships the palettes. Just select the one matching the theme;
+# only copy a file for palettes Ptyxis does not include. Save old values so
+# uninstall can put them back.
+PTYXIS_BIN="$(command -v ptyxis 2>/dev/null || true)"
+ptyxis_has_palette() {
+  [[ -n "$PTYXIS_BIN" ]] && strings "$PTYXIS_BIN" 2>/dev/null | grep -Fx "(uuay)$1.palette" >/dev/null
+}
+PTYXIS_NAME="${TERMINAL:-}"
+if [[ -n "$TERMINAL" && -n "$PTYXIS_BIN" ]]; then
+  if should_apply "Ptyxis ($TERMINAL)"; then
+    log "11/16  Ptyxis palette ($TERMINAL)"
     PDIR="$HOME/.local/share/org.gnome.Ptyxis/palettes"
     PSRC="$ROOT/palettes/$TERMINAL.palette"
     PTYXIS_NAME="$TERMINAL"
@@ -584,10 +612,10 @@ import configparser, sys
 path, name = sys.argv[1], sys.argv[2]
 c=configparser.ConfigParser(); c.optionxform=str; c.read(path)
 for s in c.sections():
-    if 'Name' in c[s]:
-        c[s]['Name'] = name
+  if 'Name' in c[s]:
+      c[s]['Name'] = name
 with open(path, 'w') as f:
-    c.write(f, space_around_delimiters=False)
+  c.write(f, space_around_delimiters=False)
 PY
         printf '%s\n' "$PTYXIS_NAME" >> "$STATE/ptyxis-copied.txt"
       fi
@@ -605,15 +633,15 @@ PY
       gsettings set "$schema" palette "$PTYXIS_NAME" 2>/dev/null || \
         warn "could not set Ptyxis palette for profile $uuid"
     done
-  fi
-
   else
-    log "7c/9  Ptyxis - skipped"
+    log "11/16  Ptyxis - skipped"
   fi
+fi
+
 ###############################################################################
 if command -v flatpak >/dev/null 2>&1; then
   if should_apply "Flatpak GTK overrides"; then
-    log "8/9  Flatpak"
+    log "12/16  Flatpak"
     flatpak override --user \
       --filesystem=xdg-config/gtk-4.0:ro \
       --filesystem=xdg-config/gtk-3.0:ro \
@@ -630,7 +658,7 @@ if command -v flatpak >/dev/null 2>&1; then
       cp -a "$src" "$d/gtk.css"
     done
   else
-    log "8/9  Flatpak - skipped"
+    log "12/16  Flatpak - skipped"
   fi
 fi
 
@@ -638,7 +666,7 @@ fi
 VS="$HOME/.config/Code/User/settings.json"
 if command -v code >/dev/null 2>&1 || command -v code-oss >/dev/null 2>&1 || command -v codium >/dev/null 2>&1 || [[ -f "$VS" ]]; then
   if should_apply "VS Code"; then
-    log "8b/9  VS Code colors"
+    log "13/16  VS Code colors"
     if [[ -f "$VS" ]]; then
       backup "$VS"
       python3 - "$VS" "$STAGE/vscode/colors.json" <<'PY' || warn "could not update VS Code settings"
@@ -672,7 +700,7 @@ PY
       warn "VS Code settings.json not found; skipped color update"
     fi
   else
-    log "8b/9  VS Code - skipped"
+    log "13/16  VS Code - skipped"
   fi
 fi
 
@@ -680,13 +708,21 @@ fi
 QB="$HOME/.config/qBittorrent"
 if [[ -d "$QB" ]] || command -v qbittorrent >/dev/null 2>&1; then
   if should_apply "qBittorrent"; then
-    log "8c/9  qBittorrent theme ($QBTHEME)"
+    log "14/16  qBittorrent theme ($QBTHEME)"
     QBDIR="$QB/themes/$QBTHEME"
     backup "$QBDIR"
     rm -rf "$QBDIR"
     mkdir -p "$QBDIR"
-    cp -a "$STAGE/qbittorrent/config.json" "$QBDIR/config.json"
-    cp -a "$STAGE/qbittorrent/stylesheet.qss" "$QBDIR/stylesheet.qss"
+    if [[ -f "$STAGE/qbittorrent/config.json" ]]; then
+      cp -a "$STAGE/qbittorrent/config.json" "$QBDIR/config.json"
+    else
+      warn "qBittorrent config.json missing in stage; skipped"
+    fi
+    if [[ -f "$STAGE/qbittorrent/stylesheet.qss" ]]; then
+      cp -a "$STAGE/qbittorrent/stylesheet.qss" "$QBDIR/stylesheet.qss"
+    else
+      warn "qBittorrent stylesheet.qss missing in stage; skipped"
+    fi
     if [[ -f "$QB/qBittorrent.conf" ]]; then
       backup "$QB/qBittorrent.conf"
       python3 - "$QBDIR/config.json" <<'PY' || warn "could not update qBittorrent.conf"
@@ -712,13 +748,13 @@ open(p, "w").write("\n".join(out) + "\n")
 PY
     fi
   else
-    log "8c/9  qBittorrent - skipped"
+    log "14/16  qBittorrent - skipped"
   fi
 fi
 
 ###############################################################################
 if [[ $WITH_EXTENSION -eq 1 ]]; then
-  log "8d/9  GNOME Shell picker extension"
+  log "15/16  GNOME Shell picker extension"
   EXT_DST="$HOME/.local/share/gnome-shell/extensions/themedeck@local"
   backup "$EXT_DST"
   rm -rf "$EXT_DST"
@@ -730,10 +766,10 @@ fi
 
 ###############################################################################
 python3 - "$STATE/installed.json" "$THEME" "$ICON" "$OC" "$BTOP" "$QBTHEME" \
-    "$ACCENT" "$PRESET" "$TERMINAL" "$PTYXIS_NAME" <<'PY'
+    "$ACCENT" "$PRESET" "$TERMINAL" "$PTYXIS_NAME" "$ROOT" <<'PY'
 import json, sys
 keys = ("theme", "icon", "opencode", "btop", "qb",
-        "accent", "preset", "terminal", "ptyxis")
+        "accent", "preset", "terminal", "ptyxis", "repo")
 json.dump(dict(zip(keys, sys.argv[2:])), open(sys.argv[1], "w"), indent=2)
 PY
 python3 - "$STATE/theme.json" "$TERMINAL" <<'PY'
@@ -746,7 +782,7 @@ PY
 reload_themes "$THEME"
 [[ $RESTART_APPS -eq 1 ]] && restart_apps
 
-log "9/9  Done"
+log "16/16  Done"
 cat <<EOF
 $THEME is installed (accent $ACCENT, preset ${PRESET:-custom}).
 
