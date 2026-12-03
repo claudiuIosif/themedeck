@@ -780,11 +780,16 @@ def main():
     term = load_ptyxis_palette(args.palette) if args.palette else None
     if not args.accent and not args.accent_hex and not args.name:
         if args.palette:
-            # When selecting a theme, pick an accent that matches the palette.
+            # Pick the closest GNOME named accent so Shell/GTK4/libadwaita match.
             accent_hex = palette_accent(term) if term else None
             if accent_hex:
-                args.accent_hex = accent_hex
-                args.name = args.palette
+                gnome_name = nearest_gnome_accent(accent_hex)
+                gnome_hex = GNOME_ACCENTS[gnome_name]
+                if gnome_name in palette["presets"]:
+                    args.accent = gnome_name
+                else:
+                    args.accent_hex = gnome_hex
+                    args.name = args.palette
         else:
             # Plain reapply: keep the accent currently selected in GNOME Settings.
             gnome_hex = gnome_accent_hex()
