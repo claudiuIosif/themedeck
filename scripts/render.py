@@ -779,12 +779,18 @@ def main():
 
     term = load_ptyxis_palette(args.palette) if args.palette else None
     if not args.accent and not args.accent_hex and not args.name:
-        # GNOME Settings is the accent picker; its named accent wins so the
-        # colour the user just chose is never overwritten by a palette.
-        gnome_hex = gnome_accent_hex()
-        if gnome_hex:
-            args.accent_hex = gnome_hex
-            args.name = args.palette or "GNOME"
+        if args.palette:
+            # When selecting a theme, pick an accent that matches the palette.
+            accent_hex = palette_accent(term) if term else None
+            if accent_hex:
+                args.accent_hex = accent_hex
+                args.name = args.palette
+        else:
+            # Plain reapply: keep the accent currently selected in GNOME Settings.
+            gnome_hex = gnome_accent_hex()
+            if gnome_hex:
+                args.accent_hex = gnome_hex
+                args.name = "GNOME"
     preset_name = args.accent or palette["default"]
     preset = palette["presets"].get(preset_name)
     if args.accent_hex:

@@ -471,8 +471,13 @@ export default class GNOMEThemesExtension extends Extension {
             }
         }
 
-        // The accent comes from GNOME Settings, so no --accent flag here.
         const argv = [GLib.build_filenamev([repoPath(), 'install.sh']), '--palette', theme];
+        if (!autoAccent) {
+            const accentName = this._accentSettings.get_string('accent-color');
+            const accentHex = ACCENT_HEX[accentName];
+            if (accentHex)
+                argv.push('--accent-hex', accentHex, '--name', 'GNOME');
+        }
         this._busy = true;
 
         try {
