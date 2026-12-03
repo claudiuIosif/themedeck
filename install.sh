@@ -187,7 +187,7 @@ while [[ $# -gt 0 ]]; do
     --no-extension)   WITH_EXTENSION=0; shift ;;
     --restart-apps)    RESTART_APPS=1; shift ;;
     --no-restart-apps) RESTART_APPS=0; shift ;;
-    --yes-all)         ASK_ALL=1; shift ;;
+    --yes-all|-y|--yes|--skip-questions)  ASK_ALL=1; shift ;;
     --ask-none)        ASK_NONE=1; shift ;;
     --list-palettes)
       python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE"
@@ -207,7 +207,7 @@ PY
       echo "  ./install.sh --palette 'Tokyo Night'  use a Ptyxis palette"
       echo "  ./install.sh --no-extension        skip the Shell picker extension (installed by default)"
       echo "  ./install.sh --restart-apps        opt in to restarting Firefox/OpenCode after applying"
-      echo "  ./install.sh --yes-all             apply to all detected optional apps without prompting"
+      echo "  ./install.sh --yes-all             apply to all detected optional apps without prompting (alias: -y, --skip-questions)"
       echo "  ./install.sh --ask-none            skip all optional app integrations"
       echo "  Running without options in a terminal prompts for choices."
       exit 0 ;;
