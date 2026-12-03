@@ -6,6 +6,7 @@
 :root {
   /* backgrounds */
   --toolbar-background-color: #2E3439 !important;
+  --toolbar-bgcolor: #2E3439 !important;
   --lwt-toolbar-background-color: #2E3439 !important;
   --toolbox-bgcolor: #2E3439 !important;
   --toolbox-bgcolor-inactive: #2E3439 !important;
@@ -109,11 +110,18 @@ html|body,
   background-repeat: no-repeat !important;
 }
 
-#navigator-toolbox {
+#navigator-toolbox,
+#navigator-toolbox:-moz-window-inactive,
+:root #navigator-toolbox,
+:root:-moz-window-inactive #navigator-toolbox {
   background-color: var(--toolbar-background-color) !important;
   color: var(--toolbar-text-color) !important;
 }
-#nav-bar, #PersonalToolbar, #TabsToolbar, #toolbar-menubar {
+#nav-bar, #PersonalToolbar, #TabsToolbar, #toolbar-menubar,
+:root:-moz-window-inactive #nav-bar,
+:root:-moz-window-inactive #PersonalToolbar,
+:root:-moz-window-inactive #TabsToolbar,
+:root:-moz-window-inactive #toolbar-menubar {
   background-color: var(--toolbar-background-color) !important;
   background-image: none !important;
   color: var(--toolbar-text-color) !important;
