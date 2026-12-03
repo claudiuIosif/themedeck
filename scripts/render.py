@@ -234,17 +234,11 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
     protected = [c for c in (protect or []) if c]
     bg_rgb = parse_hex(bg) if bg else (250, 250, 250)
     fg_rgb = parse_hex(fg) if fg else (46, 52, 54)
-    # Theme tint: from background hue, not accent. Boost saturation for "more colorful" light.
+    # Keep light mode neutral/clean (Adwaita-like white base).
     _br, _bg, _bb = [v/255.0 for v in bg_rgb]
     _th, _tl, _ts = colorsys.rgb_to_hls(_br, _bg, _bb)
     theme_tint_h = _th
-    # Keep white/neutral themes clean; only boost clearly colored themes.
-    if _ts < 0.06:
-        theme_tint_s = 0.08
-    elif _ts < 0.12:
-        theme_tint_s = min(_ts * 1.2, 0.14)
-    else:
-        theme_tint_s = min(_ts * 1.8, 0.28)
+    theme_tint_s = 0.0
 
     def transform_hex(c):
         try:
@@ -917,12 +911,9 @@ def main():
             protect_accent=bool(args.accent or args.accent_hex)))
 
     if is_light:
-        light_bg = (term.get("Background") if term else None) or "#FAFAFA"
-        light_fg = (term.get("Foreground") if term else None) or "#2E3436"
-        if luminance(parse_hex(light_bg)) < 0.7:
-            light_bg = "#FAFAFA"
-        if luminance(parse_hex(light_fg)) > 0.5:
-            light_fg = "#2E3436"
+        # Consistent light base for all themes; keep theme accent identity.
+        light_bg = "#FAFAFA"
+        light_fg = "#2E3436"
         protect = [values.get("accent"), values.get("hover"),
                    values.get("pressed"), values.get("highlight")]
         if term:
