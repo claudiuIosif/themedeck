@@ -303,7 +303,7 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
 
     for folder, _dirs, files in os.walk(out_dir):
         for name in files:
-            if not name.endswith(".css"):
+            if not name.endswith((".css", ".theme")):
                 continue
             path = os.path.join(folder, name)
             text_css = open(path, encoding="utf-8").read()
@@ -368,6 +368,14 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
                                   r'\g<1>' + bg, text_css, count=1)
                 text_css = re.sub(r'(#overviewGroup\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
                                   r'\g<1>' + bg, text_css, count=1)
+            if name.endswith(".theme"):
+                # Keep btop selection readable in light mode.
+                text_css = re.sub(r'(theme\[selected_bg\]=")#[0-9A-Fa-f]{6}(")',
+                                  r'\g<1>' + to_hex(tuple(max(0, c - 18) for c in bg_rgb)) + r'\g<2>', text_css)
+                text_css = re.sub(r'(theme\[selected_fg\]=")#[0-9A-Fa-f]{6}(")',
+                                  r'\g<1>' + fg + r'\g<2>', text_css)
+                text_css = re.sub(r'(theme\[title\]=")#[0-9A-Fa-f]{6}(")',
+                                  r'\g<1>' + fg + r'\g<2>', text_css)
             if text_css != original:
                 with open(path, "w", encoding="utf-8") as handle:
                     handle.write(text_css)
