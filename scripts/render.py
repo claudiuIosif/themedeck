@@ -892,11 +892,12 @@ def main():
     with open(os.path.join(out, "palette.json"), "w", encoding="utf-8") as handle:
         json.dump(values, handle, indent=2)
 
-    # A Ptyxis palette replaces the terminal-derived surfaces of the canonical
-    # Breath Silverfox theme. In light mode its [Light] face drives the theme,
-    # so white text and overlays are converted to dark ones as well.
+    # Follow GNOME color-scheme: in light mode, invert dark neutrals to light.
+    is_light = (luminance(parse_hex(term["Background"])) > 0.5) if term else False
+    if not gnome_dark():
+        is_light = True
+
     if term:
-        is_light = luminance(parse_hex(term["Background"])) > 0.5
         recolor_term = term
         if is_light and args.palette:
             try:
@@ -906,20 +907,22 @@ def main():
         recolor_tree(out, palette_replacements(
             recolor_term, values["accent"],
             protect_accent=bool(args.accent or args.accent_hex)))
-        if is_light:
-            light_bg = term.get("Background") or "#FAFAFA"
-            light_fg = term.get("Foreground") or "#2E3436"
-            # Ensure light bg is actually light and fg is dark/readable
-            if luminance(parse_hex(light_bg)) < 0.7:
-                light_bg = "#FAFAFA"
-            if luminance(parse_hex(light_fg)) > 0.5:
-                light_fg = "#2E3436"
-            lighten_css_tree(out, light_fg, values["accent_fg"],
-                             light_bg,
-                             protect=[term.get("Color7"), term.get("Color15"),
-                                      values.get("accent"), values.get("hover"),
-                                      values.get("pressed"), values.get("highlight")],
-                             accent=values.get("accent"))
+
+    if is_light:
+        light_bg = (term.get("Background") if term else None) or "#FAFAFA"
+        light_fg = (term.get("Foreground") if term else None) or "#2E3436"
+        if luminance(parse_hex(light_bg)) < 0.7:
+            light_bg = "#FAFAFA"
+        if luminance(parse_hex(light_fg)) > 0.5:
+            light_fg = "#2E3436"
+        protect = [values.get("accent"), values.get("hover"),
+                   values.get("pressed"), values.get("highlight")]
+        if term:
+            protect += [term.get("Color7"), term.get("Color15")]
+        lighten_css_tree(out, light_fg, values["accent_fg"],
+                         light_bg,
+                         protect=protect,
+                         accent=values.get("accent"))
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
