@@ -109,7 +109,12 @@ html|body,
   background-repeat: no-repeat !important;
 }
 
-#navigator-toolbox, #nav-bar, #PersonalToolbar, #TabsToolbar, #toolbar-menubar {
+#navigator-toolbox {
   background-color: var(--toolbar-background-color) !important;
+  color: var(--toolbar-text-color) !important;
+}
+#nav-bar, #PersonalToolbar, #TabsToolbar, #toolbar-menubar {
+  background-color: var(--toolbar-background-color) !important;
+  background-image: none !important;
   color: var(--toolbar-text-color) !important;
 }
