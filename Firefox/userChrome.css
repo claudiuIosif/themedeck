@@ -7,6 +7,10 @@
   /* backgrounds */
   --toolbar-background-color: #2E3439 !important;
   --lwt-toolbar-background-color: #2E3439 !important;
+  --toolbox-bgcolor: #2E3439 !important;
+  --toolbox-bgcolor-inactive: #2E3439 !important;
+  --toolbox-textcolor: #BBBBBB !important;
+  --toolbox-textcolor-inactive: #BBBBBB !important;
   --toolbar-field-background-color: #3A4049 !important;
   --toolbar-field-background-color-focus: #454C55 !important;
   --panel-background-color: #3A4049 !important;
