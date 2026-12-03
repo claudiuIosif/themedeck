@@ -636,6 +636,8 @@ PY
       gsettings set "$schema" palette "$PTYXIS_NAME" 2>/dev/null || \
         warn "could not set Ptyxis palette for profile $uuid"
     done
+    gsettings set org.gnome.Ptyxis interface-style 'system' 2>/dev/null || \
+      warn "could not set Ptyxis interface-style to system"
   else
     log "11/16  Ptyxis - skipped"
   fi
