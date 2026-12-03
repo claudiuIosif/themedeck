@@ -103,7 +103,13 @@ searchbar .searchbar-textbox,
 }
 html|body,
 #navigator-toolbox {
+  background-color: var(--toolbar-background-color) !important;
   background-image: var(--lwt-additional-images) !important;
   background-position: right -24px top !important;
   background-repeat: no-repeat !important;
+}
+
+#navigator-toolbox, #nav-bar, #PersonalToolbar, #TabsToolbar, #toolbar-menubar {
+  background-color: var(--toolbar-background-color) !important;
+  color: var(--toolbar-text-color) !important;
 }

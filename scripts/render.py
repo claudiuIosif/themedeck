@@ -687,6 +687,78 @@ def render_icon_theme(src, dst, pairs):
                 render_file(path, path, pairs)
 
 
+def generate_icon_theme_from_system(dst, pairs, icon_name):
+    """Build a small inheriting icon theme from system Papirus folders."""
+    candidates = [
+        os.path.expanduser("~/.local/share/icons/Papirus-Dark"),
+        "/usr/share/icons/Papirus-Dark",
+        os.path.expanduser("~/.local/share/icons/Papirus"),
+        "/usr/share/icons/Papirus",
+    ]
+    base = next((p for p in candidates if os.path.isdir(p)), None)
+    if not base:
+        return False
+    if os.path.exists(dst):
+        shutil.rmtree(dst)
+    os.makedirs(dst, exist_ok=True)
+    sizes = ["22x22", "24x24", "32x32", "48x48", "64x64"]
+    dirs = []
+    for s in sizes:
+        for scaled in (s, s + "@2x"):
+            src_places = os.path.join(base, scaled, "places")
+            if not os.path.isdir(src_places):
+                continue
+            dst_places = os.path.join(dst, scaled, "places")
+            shutil.copytree(src_places, dst_places, symlinks=True)
+            dirs.append(f"{scaled}/places")
+    if not dirs:
+        shutil.rmtree(dst, ignore_errors=True)
+        return False
+    index = [
+        "[Icon Theme]",
+        f"Name={icon_name}",
+        f"Comment={icon_name} folder icons (generated from Papirus)",
+        "Inherits=Papirus-Dark,breeze-dark,hicolor",
+        "",
+        "Example=folder",
+        "",
+        "FollowsColorScheme=true",
+        "",
+        "DesktopDefault=48",
+        "DesktopSizes=16,22,24,32,48,64",
+        "ToolbarDefault=22",
+        "ToolbarSizes=16,22,24,32,48",
+        "MainToolbarDefault=22",
+        "MainToolbarSizes=16,22,24,32,48",
+        "SmallDefault=16",
+        "SmallSizes=16,22,24,32,48",
+        "PanelDefault=48",
+        "PanelSizes=16,22,24,32,48,64",
+        "DialogDefault=48",
+        "DialogSizes=16,22,24,32,48,64",
+        "",
+        "# Directory list",
+        "Directories=" + ",".join(dirs),
+        "",
+    ]
+    for d in dirs:
+        size = d.split("/")[0].replace("@2x", "")
+        index += [f"[{d}]", "Context=Places", f"Size={size}"]
+        if "@2x" in d:
+            index.append("Scale=2")
+        index += ["Type=Fixed", ""]
+    with open(os.path.join(dst, "index.theme"), "w", encoding="utf-8") as f:
+        f.write("\n".join(index))
+    for folder, _dirs, files in os.walk(dst):
+        for name in files:
+            if name.endswith(".svg") or name == "index.theme":
+                path = os.path.join(folder, name)
+                if os.path.islink(path):
+                    continue
+                render_file(path, path, pairs)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--accent", help="preset name from palette.json")
@@ -757,8 +829,11 @@ def main():
 
     # Icons (recolor every SVG, keep the @2x symlinks)
     icon_src = os.path.join(ROOT, "icons/Papirus-ThemeDeck")
+    icon_dst = os.path.join(out, "icons", values["icon"])
     if os.path.isdir(icon_src):
-        render_icon_theme(icon_src, os.path.join(out, "icons", values["icon"]), pairs)
+        render_icon_theme(icon_src, icon_dst, pairs)
+    else:
+        generate_icon_theme_from_system(icon_dst, pairs, values["icon"])
 
     # App-specific configs
     os.makedirs(os.path.join(out, "opencode/themes"), exist_ok=True)
