@@ -397,20 +397,23 @@ PY
 fi
 
 ###############################################################################
-log "7/16  Firefox (Flatpak)"
-FF="$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox"
+log "7/16  Firefox"
 # Apply to every real profile: lock files are stale once Firefox is closed,
 # and with several installs (rpm/flatpak) guessing one leaves the active one out.
 PROFILES=()
-if [[ -d "$FF" ]]; then
+for FF in \
+  "$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox" \
+  "$HOME/.mozilla/firefox" \
+  "$HOME/snap/firefox/common/.mozilla/firefox"; do
+  [[ -d "$FF" ]] || continue
   for d in "$FF"/*/; do
     [[ -f "${d}prefs.js" ]] && PROFILES+=("${d%/}")
   done
-fi
+done
 if [[ ${#PROFILES[@]} -eq 0 ]]; then
   warn "no Firefox profile found; copy Firefox/*.css into chrome/ manually"
-elif ! should_apply "Firefox (Flatpak)"; then
-  log "7/16  Firefox (Flatpak) - skipped"
+elif ! should_apply "Firefox"; then
+  log "7/16  Firefox - skipped"
 else
   for PROFILE in "${PROFILES[@]}"; do
   mkdir -p "$PROFILE/chrome"
