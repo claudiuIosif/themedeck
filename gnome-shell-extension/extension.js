@@ -1,6 +1,7 @@
 /* ThemeDeck - GNOME Shell theme picker
  * Applies the local ThemeDeck installer with the selected accent and palette.
  */
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
@@ -301,10 +302,14 @@ export default class GNOMEThemesExtension extends Extension {
             style: 'max-height:75vh; background-color:transparent; border:none; box-shadow:none;',
         });
         const wrapper = new St.BoxLayout({
-            vertical: true,
             x_expand: true,
             style_class: 'popup-menu-content themedeck-wrapper',
         });
+        try {
+            wrapper.vertical = true;
+        } catch (e) {
+            wrapper.orientation = Clutter.Orientation.VERTICAL;
+        }
         const box = menu.box;
         box.add_style_class_name('themedeck-inner-box');
         bin.remove_child(box);
