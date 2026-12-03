@@ -306,10 +306,10 @@ export default class GNOMEThemesExtension extends Extension {
             x_expand: true,
             style_class: 'popup-menu-content themedeck-wrapper',
         });
+        wrapper.vertical = true;
         if (typeof wrapper.set_vertical === 'function')
             wrapper.set_vertical(true);
-        else
-            wrapper.vertical = true;
+        try { wrapper.orientation = Clutter.Orientation.VERTICAL; } catch (_) {}
         const box = menu.box;
         box.add_style_class_name('themedeck-inner-box');
         bin.remove_child(box);
