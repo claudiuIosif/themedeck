@@ -379,9 +379,14 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
             if "gnome-shell.css" in path:
                 for sel in (r'#panel', r'#overviewGroup',
                             r'\.popup-menu-content,\.candidate-popup-content',
-                            r'\.modal-dialog', r'#dashtodockContainer \.dash-background'):
+                            r'\.modal-dialog'):
                     text_css = re.sub(r'(' + sel + r'\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
                                       r'\g<1>' + bg, text_css, count=1)
+                dock_bg = to_hex(mix(bg_rgb, fg_rgb, 0.10))
+                for sel in (r'#dashtodockContainer \.dash-background',
+                            r'#dash \.dash-background'):
+                    text_css = re.sub(r'(' + sel + r'\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
+                                      r'\g<1>' + dock_bg, text_css, count=1)
                 # Hover on light surfaces: st-lighten(light, x%) washes out; darken instead.
                 def flip_lighten(m):
                     col = m.group(1)
