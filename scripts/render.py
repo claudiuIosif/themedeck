@@ -860,18 +860,28 @@ def semantic_colors(values, term, light):
         fg = to_hex(parse_hex(term["Foreground"])) if term and term.get("Foreground") else "#BBBBBB"
         return {"bg": bg, "fg": fg, "accent": accent}
 
-    # Tint comes from the palette's BACKGROUND hue (its identity), never from
-    # the most saturated ANSI colour - that was yellow/orange for every theme.
+    # Tint from the theme accent hue: white base, clearly colored (not gray).
     bg_rgb = (250, 250, 250)
     fg_rgb = (30, 34, 41)
+    source_hex = accent
     if term and term.get("Background"):
-        rgb = parse_hex(term["Background"])
-        h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
-        if s >= 0.04:
-            bg_rgb = colorsys.hls_to_rgb(h, 0.94, min(max(s * 1.0, 0.10), 0.22))
-            fg_rgb = colorsys.hls_to_rgb(h, 0.14, min(max(s * 0.6, 0.05), 0.12))
+        # Prefer accent hue for visible color; fall back to bg hue.
+        hbg, lbg, sbg = colorsys.rgb_to_hls(*(c / 255 for c in parse_hex(term["Background"])))
+        ha, la, sa = colorsys.rgb_to_hls(*(c / 255 for c in parse_hex(accent)))
+        # Use accent hue when it has real color; otherwise use background hue.
+        h = ha if sa >= 0.08 else hbg
+        sat = sa if sa >= 0.08 else sbg
+        if sat >= 0.04:
+            bg_rgb = colorsys.hls_to_rgb(h, 0.965, min(max(sat * 0.25, 0.12), 0.28))
+            fg_rgb = colorsys.hls_to_rgb(h, 0.14, min(max(sat * 0.15, 0.05), 0.12))
             bg_rgb = tuple(int(c * 255) for c in bg_rgb)
             fg_rgb = tuple(int(c * 255) for c in fg_rgb)
+    else:
+        ha, la, sa = colorsys.rgb_to_hls(*(c / 255 for c in parse_hex(accent)))
+        if sa >= 0.04:
+            bg_rgb = colorsys.hls_to_rgb(ha, 0.965, min(max(sa * 0.25, 0.12), 0.28))
+            fg_rgb = tuple(int(c * 255) for c in colorsys.hls_to_rgb(ha, 0.14, 0.08))
+            bg_rgb = tuple(int(c * 255) for c in bg_rgb)
     bg = to_hex(bg_rgb)
     fg = adjust(to_hex(fg_rgb), bg, 10.0)
     muted = adjust(to_hex(mix(parse_hex(fg), bg_rgb, 0.34)), bg, 7.0)
