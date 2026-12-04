@@ -868,7 +868,7 @@ def semantic_colors(values, term, light):
         rgb = parse_hex(term["Background"])
         h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
         if s >= 0.04:
-            bg_rgb = colorsys.hls_to_rgb(h, 0.97, min(max(s * 0.5, 0.04), 0.10))
+            bg_rgb = colorsys.hls_to_rgb(h, 0.94, min(max(s * 1.0, 0.10), 0.22))
             fg_rgb = colorsys.hls_to_rgb(h, 0.14, min(max(s * 0.6, 0.05), 0.12))
             bg_rgb = tuple(int(c * 255) for c in bg_rgb)
             fg_rgb = tuple(int(c * 255) for c in fg_rgb)
