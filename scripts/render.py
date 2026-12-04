@@ -302,7 +302,7 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
 
     for folder, _dirs, files in os.walk(out_dir):
         for name in files:
-            if not name.endswith((".css", ".theme")):
+            if not name.endswith(".css"):
                 continue
             path = os.path.join(folder, name)
             text_css = open(path, encoding="utf-8").read()
@@ -381,14 +381,6 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
                                   r'\g<1>' + bg, text_css, count=1)
                 text_css = re.sub(r'(#overviewGroup\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
                                   r'\g<1>' + bg, text_css, count=1)
-            if name.endswith(".theme"):
-                # Keep btop selection readable in light mode.
-                text_css = re.sub(r'(theme\[selected_bg\]=")#[0-9A-Fa-f]{6}(")',
-                                  r'\g<1>' + to_hex(tuple(max(0, c - 18) for c in bg_rgb)) + r'\g<2>', text_css)
-                text_css = re.sub(r'(theme\[selected_fg\]=")#[0-9A-Fa-f]{6}(")',
-                                  r'\g<1>' + fg + r'\g<2>', text_css)
-                text_css = re.sub(r'(theme\[title\]=")#[0-9A-Fa-f]{6}(")',
-                                  r'\g<1>' + fg + r'\g<2>', text_css)
             if text_css != original:
                 with open(path, "w", encoding="utf-8") as handle:
                     handle.write(text_css)
@@ -843,6 +835,70 @@ def generate_icon_theme_from_system(dst, pairs, icon_name):
     return True
 
 
+def render_btop_light(dst, values, bg, fg):
+    """Build a readable btop theme for light mode from scratch.
+
+    The generic CSS converter turns the dark theme's bright foreground/graph
+    colours into near-white ones, which are invisible on a light background.
+    Here every key is assigned by its role instead.
+    """
+    accent = values["accent"]
+    dark_accent = values.get("pressed") or accent
+    ramp = values.get("ramp") or ["#FEEAD9", "#FCD5B2", "#FABA80", "#F99E4C",
+                                  accent, accent, accent, accent, accent]
+    muted = to_hex(mix(parse_hex(fg), parse_hex(bg), 0.33))
+    surface = to_hex(mix(parse_hex(bg), parse_hex(fg), 0.06))
+    surface2 = to_hex(mix(parse_hex(bg), parse_hex(fg), 0.11))
+    border = to_hex(mix(parse_hex(bg), parse_hex(fg), 0.22))
+    green, blue, purple = "#26A269", "#1A5FB4", "#813D9C"
+    cyan, orange, red = "#0E7C8A", "#C64600", "#C01C28"
+    theme = {
+        "main_bg": bg,
+        "main_fg": fg,
+        "title": fg,
+        "hi_fg": dark_accent,
+        "selected_bg": surface2,
+        "selected_fg": fg,
+        "inactive_fg": muted,
+        "proc_misc": dark_accent,
+        "cpu_box": surface,
+        "mem_box": surface,
+        "net_box": surface,
+        "proc_box": surface,
+        "div_line": border,
+        "temp_start": green,
+        "temp_mid": dark_accent,
+        "temp_end": red,
+        "cpu_start": blue,
+        "cpu_mid": ramp[4],
+        "cpu_end": purple,
+        "free_start": green,
+        "free_mid": cyan,
+        "free_end": blue,
+        "cached_start": purple,
+        "cached_mid": cyan,
+        "cached_end": blue,
+        "available_start": green,
+        "available_mid": "#3D9A57",
+        "available_end": cyan,
+        "used_start": orange,
+        "used_mid": ramp[4],
+        "used_end": ramp[2],
+        "download_start": blue,
+        "download_mid": cyan,
+        "download_end": green,
+        "upload_start": orange,
+        "upload_mid": ramp[4],
+        "upload_end": red,
+    }
+    lines = ["# ThemeDeck light theme for btop++",
+             "# background %s | foreground %s | accent %s" % (bg, fg, accent),
+             ""]
+    lines += ['theme[%s]="%s"' % (key, value) for key, value in theme.items()]
+    with open(dst, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--accent", help="preset name from palette.json")
@@ -973,6 +1029,8 @@ def main():
                          light_bg,
                          protect=protect,
                          accent=values.get("accent"))
+        render_btop_light(os.path.join(out, "btop", values["btop"] + ".theme"),
+                          values, light_bg, light_fg)
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
