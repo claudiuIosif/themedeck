@@ -244,11 +244,18 @@ export default class ThemeDeckExtension extends Extension {
             });
 
         // Follow GNOME light/dark: re-render both faces of every palette.
+        this._pendingSchemeApply = false;
         this._styleChangedId = this._styleSettings.connect(
             'changed::color-scheme', () => {
-                if (this._busy || !this._current.terminal)
+                if (!this._current.terminal)
                     return;
                 this._current = readJson(STATE) || this._current;
+                this._lastColorScheme = this._styleSettings?.get_string('color-scheme')
+                    ?? this._lastColorScheme;
+                if (this._busy) {
+                    this._pendingSchemeApply = true;
+                    return;
+                }
                 this._apply(this._current.terminal);
             });
 
@@ -524,10 +531,14 @@ export default class ThemeDeckExtension extends Extension {
             // A manual accent/scheme change during the install needs a reapply.
             const pendingAccent = this._accentSettings?.get_string('accent-color');
             const pendingScheme = this._styleSettings?.get_string('color-scheme');
+            const accentChanged = pendingAccent !== this._expectedAccent;
+            const schemeChanged = this._pendingSchemeApply ||
+                (pendingScheme !== this._lastColorScheme);
+            this._pendingSchemeApply = false;
             if (this._current.terminal && this._indicator &&
-                (pendingAccent !== this._expectedAccent ||
-                 pendingScheme !== this._lastColorScheme)) {
+                (accentChanged || schemeChanged)) {
                 this._expectedAccent = pendingAccent;
+                this._lastColorScheme = pendingScheme ?? this._lastColorScheme;
                 this._apply(this._current.terminal);
             }
         });
