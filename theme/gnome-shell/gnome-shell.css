@@ -119,13 +119,16 @@ stage{font-size:1em;color:#ffffff}#dash .dash-item-container .show-apps,#dash .d
 
 .calendar .calendar-day,
 .calendar .calendar-day-heading,
-.calendar .calendar-month-header .calendar-month-label{background-color:transparent;}
+.calendar .calendar-month-header .calendar-month-label,
+.calendar .calendar-month-header .pager-button{background-color:transparent;box-shadow:none;}
 .calendar .calendar-day:hover,
 .calendar .calendar-day-heading:hover,
-.calendar .calendar-month-header .calendar-month-label:hover{background-color:st-lighten(#2E3439,7%);}
+.calendar .calendar-month-header .calendar-month-label:hover,
+.calendar .calendar-month-header .pager-button:hover{background-color:st-lighten(#2E3439,7%);}
 .calendar .calendar-day:active,
 .calendar .calendar-day-heading:active,
-.calendar .calendar-month-header .calendar-month-label:active{background-color:st-lighten(#2E3439,9%);}
+.calendar .calendar-month-header .calendar-month-label:active,
+.calendar .calendar-month-header .pager-button:active{background-color:st-lighten(#2E3439,9%);}
 .calendar .calendar-day:selected,
 .calendar .calendar-day:checked,
 .calendar .calendar-month-header .calendar-month-label:selected{background-color:-st-accent-color;color:-st-accent-fg-color;}
