@@ -14,6 +14,18 @@ touch "$MANIFEST"
 log()  { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
 
+# Auto-update the repo when applying (safe, non-interactive).
+if [[ "${THEMEDECK_NO_PULL:-0}" != "1" ]] && command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  log "Updating ThemeDeck repo..."
+  _before="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
+  git -C "$ROOT" pull --ff-only --quiet 2>/dev/null || warn "git pull skipped (offline/diverged); continuing with local version"
+  _after="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
+  if [[ -n "$_before" && -n "$_after" && "$_before" != "$_after" && "${THEMEDECK_REEXEC:-0}" != "1" ]]; then
+    log "Repo updated; restarting installer..."
+    exec env THEMEDECK_REEXEC=1 THEMEDECK_NO_PULL=1 bash "$ROOT/install.sh" "$@"
+  fi
+fi
+
 # Preflight: required commands and source files for applying the theme.
 for cmd in python3 gsettings; do
   command -v "$cmd" >/dev/null 2>&1 || { warn "Missing required command: $cmd"; exit 1; }
