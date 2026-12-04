@@ -147,7 +147,8 @@ stage{font-size:1em;color:#ffffff}#dash .dash-item-container .show-apps,#dash .d
 .calendar .calendar-month-header .pager-button:active{background-color:st-lighten(#2E3439,9%) !important;}
 .calendar .calendar-day:selected,
 .calendar .calendar-day:checked,
-.calendar .calendar-month-header .calendar-month-label:selected{background-color:-st-accent-color !important;color:-st-accent-fg-color !important;}
+.calendar .calendar-month-header .calendar-month-label:selected,
+.calendar .calendar-day.calendar-today{background-color:-st-accent-color !important;color:-st-accent-fg-color !important;}
 
 /* Dash to Dock compatibility */
 #dashtodockContainer .dash-background{background-color:#373a40;}
