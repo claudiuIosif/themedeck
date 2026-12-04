@@ -35,51 +35,6 @@ const FEATURED_PALETTES = [
     'Dracula', 'One', 'Everforest', 'Solarized',
 ];
 
-function hexToRgb(hex) {
-    return [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-}
-
-function bestGnomeAccent(paletteName) {
-    let color = ACCENT_HEX.red;
-    try {
-        const path = GLib.build_filenamev([repoPath(), 'palettes', paletteName + '.palette']);
-        const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
-        for (const line of new TextDecoder().decode(bytes).split('\n')) {
-            const text = line.trim();
-            if (text.startsWith('Color1='))
-                color = text.slice(7).trim();
-        }
-    } catch (e) {
-        return 'red';
-    }
-    const [r, g, b] = hexToRgb(color).map(v => v / 255);
-    const max = Math.max(r, g, b), min = Math.min(r, g, b);
-    let h = 0, s = max === 0 ? 0 : (max - min) / max;
-    if (max !== min) {
-        const d = max - min;
-        switch (max) {
-        case r: h = (g - b) / d + (g < b ? 6 : 0); break;
-        case g: h = (b - r) / d + 2; break;
-        default: h = (r - g) / d + 4;
-        }
-        h *= 60;
-    }
-    // Low saturation -> slate
-    if (s < 0.15)
-        return 'slate';
-    const hues = {
-        red: 0, orange: 25, yellow: 45, green: 120,
-        teal: 165, blue: 210, purple: 280, pink: 330, slate: 0,
-    };
-    let best = 'red', bestDist = 360;
-    for (const [name, hh] of Object.entries(hues)) {
-        if (name === 'slate') continue;
-        const dist = Math.min(Math.abs(h - hh), 360 - Math.abs(h - hh));
-        if (dist < bestDist) { bestDist = dist; best = name; }
-    }
-    return best;
-}
-
 function readJson(path) {
     try {
         const file = Gio.File.new_for_path(path);
@@ -340,13 +295,9 @@ export default class GNOMEThemesExtension extends Extension {
         }
         this._styleSettings = null;
         this._installProc = null;
-
-        // When the extension is disabled, restore the default theme/apps state.
-        try {
-            Gio.Subprocess.new([GLib.build_filenamev([repoPath(), 'uninstall.sh'])], Gio.SubprocessFlags.NONE);
-        } catch (e) {
-            /* uninstall best-effort on disable */
-        }
+        // Do NOT uninstall on disable: GNOME calls disable() at logout, which
+        // would wipe the theme/state and break the logout/login reload flow.
+        // Use ./uninstall.sh explicitly to restore defaults.
     }
 
     _buildMenu() {
@@ -462,16 +413,8 @@ export default class GNOMEThemesExtension extends Extension {
             }
         }
 
-        if (autoAccent) {
-            const best = bestGnomeAccent(theme);
-            this._expectedAccent = best;
-            try {
-                this._accentSettings.set_string('accent-color', best);
-            } catch (e) {
-                /* keep current accent if gsettings fails */
-            }
-        }
-
+        // render.py is the single source of truth for the palette's accent;
+        // it also writes the matching GNOME named accent via install.sh.
         const argv = [GLib.build_filenamev([repoPath(), 'install.sh']), '--palette', theme];
         if (!autoAccent) {
             const accentName = this._accentSettings.get_string('accent-color');
