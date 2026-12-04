@@ -2,9 +2,7 @@
 
 > **Work in progress / in development.** This project is still under active development and is **not recommended for daily use for now**. Expect breaking changes, visual bugs, and incomplete GNOME version coverage.
 
-A complete accent-configurable desktop theme for GNOME, built around the Breath Silverfox terminal palette. Currently targets **GNOME 49–51** (GTK 4.16+).
-
-It takes an [Aura One](https://github.com/christopherrissardi/aura-one-theme) dark base, applies a vivid **`#ED1515` red** accent by default, and ships matching configuration for the shell, GTK apps, Firefox, OpenCode, and the Dhruva dock. Any built-in preset or custom hex color can be rendered at install time.
+A modular, accent-aware desktop theme for GNOME (**49–51**, work in progress). It applies the selected palette across GNOME Shell, GTK, Firefox, OpenCode, terminal apps, and optional integrations, following GNOME’s accent and light/dark settings. Built-in presets, custom hex accents, and 244 bundled terminal palettes are supported.
 
 ## Palette
 

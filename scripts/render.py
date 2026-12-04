@@ -375,8 +375,9 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
                     return prop + ": " + fg
                 return m.group(0)
             text_css = re.sub(r'(?<![a-zA-Z-])(color)\s*:\s*(#[0-9A-Fa-f]{6}|rgba?\([^)]+\))', darken_text, text_css)
-            # GTK named foreground colors (@define-color ..._fg_color) are not
-            # caught by the `color:` property fixer above; force readable fg.
+            # GTK named foreground/background colors (@define-color) need explicit
+            # handling: fg isn't caught by the `color:` fixer, and bg should match
+            # the theme's intended light background (not a washed-out remap).
             if name == "gtk.css":
                 def fix_named_fg(m):
                     prefix, col = m.group(1), m.group(2)
@@ -385,7 +386,6 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
                         return m.group(0)
                     rgb = _parse_css_color(col)
                     if rgb is None:
-                        # handle keyword white
                         if col.lower() == 'white':
                             rgb = (255, 255, 255)
                         else:
@@ -395,6 +395,15 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
                     return m.group(0)
                 text_css = re.sub(r'(@define-color\s+\S*fg_color\s+)(#[0-9A-Fa-f]{6}|white)\b',
                                   fix_named_fg, text_css, flags=re.IGNORECASE)
+                main_bg = bg
+                alt_bg = to_hex(mix(bg_rgb, fg_rgb, 0.05))
+                for cname in ('window_bg_color', 'view_bg_color'):
+                    text_css = re.sub(r'(@define-color\s+' + cname + r'\s+)#[0-9A-Fa-f]{6}',
+                                      r'\g<1>' + main_bg, text_css, count=1)
+                for cname in ('headerbar_bg_color', 'sidebar_bg_color', 'secondary_sidebar_bg_color',
+                              'popover_bg_color', 'dialog_bg_color', 'card_bg_color', 'thumbnail_bg_color'):
+                    text_css = re.sub(r'(@define-color\s+' + cname + r'\s+)#[0-9A-Fa-f]{6}',
+                                      r'\g<1>' + alt_bg, text_css, count=1)
 
             # GNOME Shell light mode: use exact palette background for main shell surfaces.
             if "gnome-shell.css" in path:
