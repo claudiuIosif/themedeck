@@ -398,6 +398,24 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
                         pass
                     return m.group(0)
                 text_css = re.sub(r'st-lighten\((#[0-9A-Fa-f]{6}),\s*([0-9.]+)%\)', flip_lighten, text_css)
+
+                # Calendar: keep secondary text dimmed but readable (contrast fixer
+                # makes everything full-strength, which removes weekend/other-month cues).
+                muted_cal = to_hex(mix(fg_rgb, bg_rgb, 0.35))
+                muted_cal2 = to_hex(mix(fg_rgb, bg_rgb, 0.50))
+                text_css = re.sub(r'(\.calendar \.calendar-day\.calendar-weekend\s*\{[^}]*?color:\s*)#[0-9A-Fa-f]{6}',
+                                  r'\g<1>' + muted_cal, text_css, count=1)
+                text_css = re.sub(r'(\.calendar \.calendar-week-number\s*\{[^}]*?color:\s*)#[0-9A-Fa-f]{6}',
+                                  r'\g<1>' + muted_cal, text_css, count=1)
+                text_css = re.sub(r'(\.calendar \.calendar-day\.calendar-other-month\s*\{[^}]*?color:\s*)rgba\([^)]+\)',
+                                  r'\g<1>rgba(%d,%d,%d,0.45)' % fg_rgb, text_css, count=1)
+                text_css = re.sub(r'(\.calendar \.calendar-day\.calendar-other-month\.calendar-weekend\s*\{[^}]*?color:\s*)rgba\([^)]+\)',
+                                  r'\g<1>rgba(%d,%d,%d,0.45)' % fg_rgb, text_css, count=1)
+                # Month label: ensure strong, clean header.
+                text_css = re.sub(r'(\.calendar \.calendar-month-header \.calendar-month-label\s*\{[^}]*?color:\s*)#[0-9A-Fa-f]{6}(?:\s*!important)?',
+                                  r'\g<1>' + fg + ' !important', text_css, count=1)
+                text_css = re.sub(r'(\.calendar \.calendar-day-heading\s*\{[^}]*?color:\s*)#[0-9A-Fa-f]{6}(?:\s*!important)?',
+                                  r'\g<1>' + muted_cal + ' !important', text_css, count=1)
             if text_css != original:
                 with open(path, "w", encoding="utf-8") as handle:
                     handle.write(text_css)
