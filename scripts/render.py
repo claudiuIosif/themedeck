@@ -835,7 +835,51 @@ def generate_icon_theme_from_system(dst, pairs, icon_name):
     return True
 
 
-def render_btop_light(dst, values, bg, fg):
+def semantic_colors(values, term, light):
+    """Shared semantic palette: theme tint + guaranteed readable contrast.
+
+    Every light-mode surface (Shell/GTK, Firefox, btop, OpenCode) derives from
+    this one function, so text never disappears and each theme keeps its hue.
+    Dark mode keeps the palette's own colours untouched.
+    """
+    accent = values["accent"]
+    if not light:
+        bg = to_hex(parse_hex(term["Background"])) if term and term.get("Background") else "#1E2229"
+        fg = to_hex(parse_hex(term["Foreground"])) if term and term.get("Foreground") else "#BBBBBB"
+        return {"bg": bg, "fg": fg, "accent": accent}
+
+    source = None
+    if term:
+        import colorsys
+        best = -1
+        for key in ("Color2", "Color3", "Color4", "Color5", "Color6", "Background"):
+            value = term.get(key)
+            if not value:
+                continue
+            rgb = parse_hex(value)
+            h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+            if 0.15 < v < 0.95 and s > best:
+                best, source = s, rgb
+    if source is None:
+        source = parse_hex(accent)
+    # A light, slightly tinted background; a dark, slightly tinted foreground.
+    bg_rgb = mix((250, 250, 250), source, 0.12)
+    bg = to_hex(bg_rgb)
+    fg_rgb = mix((30, 34, 41), source, 0.08)
+    fg = adjust(to_hex(fg_rgb), bg, 7.0)
+    muted = adjust(to_hex(mix(parse_hex(fg), bg_rgb, 0.34)), bg, 4.5)
+    surface = to_hex(mix(bg_rgb, parse_hex(fg), 0.06))
+    surface2 = to_hex(mix(bg_rgb, parse_hex(fg), 0.11))
+    border = to_hex(mix(bg_rgb, parse_hex(fg), 0.20))
+    accent_text = adjust(accent, bg, 4.5)
+    return {
+        "bg": bg, "fg": fg, "muted": muted,
+        "surface": surface, "surface2": surface2, "border": border,
+        "accent": accent, "accent_text": accent_text,
+    }
+
+
+def render_btop_light(dst, values, colors):
     """Build a readable btop theme for light mode from scratch.
 
     The generic CSS converter turns the dark theme's bright foreground/graph
@@ -843,13 +887,12 @@ def render_btop_light(dst, values, bg, fg):
     Here every key is assigned by its role instead.
     """
     accent = values["accent"]
-    dark_accent = values.get("pressed") or accent
+    bg, fg = colors["bg"], colors["fg"]
+    muted, surface, surface2, border = (colors["muted"], colors["surface"],
+                                        colors["surface2"], colors["border"])
+    dark_accent = colors.get("accent_text") or values.get("pressed") or accent
     ramp = values.get("ramp") or ["#FEEAD9", "#FCD5B2", "#FABA80", "#F99E4C",
                                   accent, accent, accent, accent, accent]
-    muted = to_hex(mix(parse_hex(fg), parse_hex(bg), 0.33))
-    surface = to_hex(mix(parse_hex(bg), parse_hex(fg), 0.06))
-    surface2 = to_hex(mix(parse_hex(bg), parse_hex(fg), 0.11))
-    border = to_hex(mix(parse_hex(bg), parse_hex(fg), 0.22))
     green, blue, purple = "#26A269", "#1A5FB4", "#813D9C"
     cyan, orange, red = "#0E7C8A", "#C64600", "#C01C28"
     theme = {
@@ -1018,19 +1061,17 @@ def main():
             protect_accent=bool(args.accent or args.accent_hex)))
 
     if is_light:
-        # Consistent light base for all themes; keep theme accent identity.
-        light_bg = "#FAFAFA"
-        light_fg = "#2E3436"
+        colors = semantic_colors(values, term, True)
         protect = [values.get("accent"), values.get("hover"),
                    values.get("pressed"), values.get("highlight")]
         if term:
             protect += [term.get("Color7"), term.get("Color15")]
-        lighten_css_tree(out, light_fg, values["accent_fg"],
-                         light_bg,
+        lighten_css_tree(out, colors["fg"], values["accent_fg"],
+                         colors["bg"],
                          protect=protect,
                          accent=values.get("accent"))
         render_btop_light(os.path.join(out, "btop", values["btop"] + ".theme"),
-                          values, light_bg, light_fg)
+                          values, colors)
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
