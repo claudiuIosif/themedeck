@@ -127,7 +127,7 @@ stage{font-size:1em;color:#ffffff}#dash .dash-item-container .show-apps,#dash .d
   background-color:transparent;box-shadow:none;border:none;color:#FFFFFF;font-weight:bold;
 }
 .calendar .calendar-month-header .pager-button{background-color:transparent;box-shadow:none;border:none;color:#FFFFFF;}
-.datemenu-today-button .date-label{color:#FFFFFF;font-weight:bold;}
+.datemenu-today-button .date-label{color:#D4D5D6;font-weight:bold;}
 .datemenu-today-button .day-label{font-weight:bold;}
 .calendar .calendar-day:hover,
 .calendar .calendar-day-heading:hover,

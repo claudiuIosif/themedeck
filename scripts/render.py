@@ -419,7 +419,7 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
 
                 # Date menu today label: keep readable on light background.
                 text_css = re.sub(r'(\.datemenu-today-button \.date-label\s*\{[^}]*?color:\s*)#[0-9A-Fa-f]{6}',
-                                  r'\g<1>' + fg, text_css, count=1)
+                                  r'\g<1>' + muted_cal, text_css, count=1)
                 text_css = re.sub(r'(\.datemenu-today-button \.day-label\s*\{[^}]*?color:\s*)(#[0-9A-Fa-f]{6}|-st-accent-color)',
                                   r'\g<1>-st-accent-color', text_css, count=1)
             if text_css != original:
