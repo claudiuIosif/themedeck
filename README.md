@@ -1,6 +1,8 @@
 # ThemeDeck
 
-A complete accent-configurable desktop theme for GNOME 49 / GTK 4.16+, built around the Breath Silverfox terminal palette.
+> **Work in progress / in development.** This project is still under active development and is **not recommended for daily use for now**. Expect breaking changes, visual bugs, and incomplete GNOME version coverage.
+
+A complete accent-configurable desktop theme for GNOME, built around the Breath Silverfox terminal palette. Currently targets **GNOME 49–51** (GTK 4.16+).
 
 It takes an [Aura One](https://github.com/christopherrissardi/aura-one-theme) dark base, applies a vivid **`#ED1515` red** accent by default, and ships matching configuration for the shell, GTK apps, Firefox, OpenCode, and the Dhruva dock. Any built-in preset or custom hex color can be rendered at install time.
 
@@ -38,7 +40,8 @@ GNOME settings applied: accent `red` (default), GTK theme `ThemeDeck`, shell the
 
 ## Requirements
 
-- GNOME 47+ (tested on 49.5), GTK 4.16+
+- GNOME **49–51** (primary target; older versions may work partially but are not the focus right now)
+- GTK 4.16+
 - GNOME **User Themes** extension (`gnome-shell-extension-user-theme`)
 
 - Python 3
@@ -59,18 +62,20 @@ The installer backs up everything it replaces into `~/.local/share/themedeck/bac
 
 ## Compatibility
 
+> Status: **in development / not recommended for daily use yet**.
+
 The installer checks which schemas and keys exist before writing them, so an older release skips unsupported settings with a warning instead of aborting.
 
-| Component | Full support | Older versions |
-| --- | --- | --- |
-| GNOME Shell theme | 47+ (quick settings) | 43-46: panel, menus and popovers style correctly, newer toggle selectors are ignored; < 43: only generic Shell surfaces |
-| GTK4 CSS | 4.16+ | 4.0-4.15: plain-color stylesheet parses; derived accent shades may be skipped by libadwaita |
-| GTK3 theme | GTK 3 any version | unchanged |
-| Icons | not shipped in this MIT-clean repo | bring your own icon theme |
-| GNOME settings | 47+ (`accent-color`), 42+ (`color-scheme`) | missing keys are skipped with a warning |
-| qBittorrent | v5 plain theme folder | v4 needs a compiled `.qbtheme` instead |
-| Firefox / VS Code | recent releases | unknown variables or color keys are ignored by the app |
-| Flatpak overrides | Flatpak 1.6+ (`xdg-config` shorthand) | override is skipped with a warning |
+| Component | Status |
+| --- | --- |
+| GNOME Shell theme | Targeted at **GNOME 49–51** (work in progress; some widgets may still be off on specific versions) |
+| GTK4 / libadwaita | GTK 4.16+ (best effort) |
+| GTK3 | GTK 3 (best effort) |
+| Icons | Not shipped in this MIT-clean repo; ThemeDeck generates a best-effort folder/icon recolor from the active icon theme |
+| GNOME settings | `accent-color` / `color-scheme` handled when available; missing keys are skipped with a warning |
+| qBittorrent | v5 plain theme folder |
+| Firefox / VS Code | Recent releases (best effort) |
+| Flatpak overrides | Flatpak 1.6+ (`xdg-config` shorthand) |
 
 On non-GNOME desktops the GTK3/GTK4 CSS, btop and app configs still install and work; only the Shell theme and GNOME settings are skipped. Reload on Wayland needs logout/login, on X11 `Alt+F2 → r → Enter`.
 
