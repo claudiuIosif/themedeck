@@ -50,7 +50,7 @@ def contrast(a, b):
     return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 
 
-def adjust(color, bg, target=4.6):
+def adjust(color, bg, target=7.0):
     if not color:
         return color
     rgb = parse_hex(color)
@@ -364,7 +364,7 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
                 if rgb is None:
                     return m.group(0)
                 cr = contrast(rgb, bg_rgb)
-                if cr < 4.5:
+                if cr < 7.0:
                     # preserve alpha if rgba
                     am = re.match(r'rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)', col.strip())
                     if am:
@@ -405,16 +405,16 @@ def ensure_firefox_contrast(out_dir, accent_fg):
             lambda m: m.group(1) + value, text, count=1)
 
     pairs = [
-        ("--toolbar-text-color", "--toolbar-background-color", 4.5),
-        ("--lwt-text-color", "--toolbar-background-color", 4.5),
-        ("--toolbar-color", "--toolbar-background-color", 4.5),
-        ("--toolbar-field-text-color", "--toolbar-field-background-color", 4.5),
-        ("--toolbar-field-text-color-focus", "--toolbar-field-background-color-focus", 4.5),
-        ("--panel-text-color", "--panel-background-color", 4.5),
-        ("--arrowpanel-color", "--arrowpanel-background", 4.5),
-        ("--lwt-tab-text", "--toolbar-background-color", 4.5),
+        ("--toolbar-text-color", "--toolbar-background-color", 7.0),
+        ("--lwt-text-color", "--toolbar-background-color", 7.0),
+        ("--toolbar-color", "--toolbar-background-color", 7.0),
+        ("--toolbar-field-text-color", "--toolbar-field-background-color", 7.0),
+        ("--toolbar-field-text-color-focus", "--toolbar-field-background-color-focus", 7.0),
+        ("--panel-text-color", "--panel-background-color", 7.0),
+        ("--arrowpanel-color", "--arrowpanel-background", 7.0),
+        ("--lwt-tab-text", "--toolbar-background-color", 7.0),
         ("--toolbarbutton-icon-fill", "--toolbar-background-color", 3.0),
-        ("--autocomplete-popup-highlight-color", "--autocomplete-popup-highlight-background", 4.5),
+        ("--autocomplete-popup-highlight-color", "--autocomplete-popup-highlight-background", 7.0),
     ]
     for fg_name, bg_name, target in pairs:
         fg, bg = get_var(fg_name), get_var(bg_name)
@@ -424,8 +424,8 @@ def ensure_firefox_contrast(out_dir, accent_fg):
     # Selected tab text must contrast with selected tab background.
     sel_bg = get_var("--tab-background-color-selected")
     sel_fg = get_var("--tab-selected-textcolor")
-    if sel_bg and sel_fg and contrast(parse_hex(sel_fg), parse_hex(sel_bg)) < 4.5:
-        set_var("--tab-selected-textcolor", accent_fg if contrast(parse_hex(accent_fg), parse_hex(sel_bg)) >= 4.5 else adjust(sel_fg, sel_bg, 4.5))
+    if sel_bg and sel_fg and contrast(parse_hex(sel_fg), parse_hex(sel_bg)) < 7.0:
+        set_var("--tab-selected-textcolor", accent_fg if contrast(parse_hex(accent_fg), parse_hex(sel_bg)) >= 7.0 else adjust(sel_fg, sel_bg, 7.0))
 
     # Also fix explicit tab label color rule if present
     bg_tab = get_var("--toolbar-background-color")
@@ -433,7 +433,7 @@ def ensure_firefox_contrast(out_dir, accent_fg):
         text = re.sub(
             r"(\.tabbrowser-tab:not\(\[selected\]\)\s+\.tab-label,\s*"
             r"\.tabbrowser-tab:not\(\[selected\]\)\s+\.tab-text\s*\{[^}]*?color:\s*)(#[0-9A-Fa-f]{6})",
-            lambda m: m.group(1) + (adjust(m.group(2), bg_tab, 4.5) if contrast(parse_hex(m.group(2)), parse_hex(bg_tab)) < 4.5 else m.group(2)),
+            lambda m: m.group(1) + (adjust(m.group(2), bg_tab, 7.0) if contrast(parse_hex(m.group(2)), parse_hex(bg_tab)) < 7.0 else m.group(2)),
             text, flags=re.S)
 
     if text != original:
@@ -861,12 +861,12 @@ def semantic_colors(values, term, light):
             bg_rgb = tuple(int(c * 255) for c in bg_rgb)
             fg_rgb = tuple(int(c * 255) for c in fg_rgb)
     bg = to_hex(bg_rgb)
-    fg = adjust(to_hex(fg_rgb), bg, 7.0)
-    muted = adjust(to_hex(mix(parse_hex(fg), bg_rgb, 0.34)), bg, 4.5)
+    fg = adjust(to_hex(fg_rgb), bg, 10.0)
+    muted = adjust(to_hex(mix(parse_hex(fg), bg_rgb, 0.34)), bg, 7.0)
     surface = to_hex(mix(bg_rgb, parse_hex(fg), 0.06))
     surface2 = to_hex(mix(bg_rgb, parse_hex(fg), 0.11))
     border = to_hex(mix(bg_rgb, parse_hex(fg), 0.20))
-    accent_text = adjust(accent, bg, 4.5)
+    accent_text = adjust(accent, bg, 7.0)
     return {
         "bg": bg, "fg": fg, "muted": muted,
         "surface": surface, "surface2": surface2, "border": border,
