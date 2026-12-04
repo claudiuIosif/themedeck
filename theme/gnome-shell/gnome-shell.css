@@ -121,7 +121,7 @@ stage{font-size:1em;color:#ffffff}#dash .dash-item-container .show-apps,#dash .d
   background-color:transparent;box-shadow:none;border:none;color:#FFFFFF;
 }
 .calendar .calendar-day-heading{
-  background-color:transparent;box-shadow:none;border:none;color:rgba(255,255,255,0.75);
+  background-color:transparent !important;box-shadow:none !important;border:none !important;color:rgba(255,255,255,0.75);
 }
 .calendar .calendar-month-header .calendar-month-label{
   background-color:transparent;box-shadow:none;border:none;color:#FFFFFF;font-weight:bold;
