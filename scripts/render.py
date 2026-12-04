@@ -848,24 +848,19 @@ def semantic_colors(values, term, light):
         fg = to_hex(parse_hex(term["Foreground"])) if term and term.get("Foreground") else "#BBBBBB"
         return {"bg": bg, "fg": fg, "accent": accent}
 
-    source = None
-    if term:
-        import colorsys
-        best = -1
-        for key in ("Color2", "Color3", "Color4", "Color5", "Color6", "Background"):
-            value = term.get(key)
-            if not value:
-                continue
-            rgb = parse_hex(value)
-            h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
-            if 0.15 < v < 0.95 and s > best:
-                best, source = s, rgb
-    if source is None:
-        source = parse_hex(accent)
-    # A light, slightly tinted background; a dark, slightly tinted foreground.
-    bg_rgb = mix((250, 250, 250), source, 0.12)
+    # Tint comes from the palette's BACKGROUND hue (its identity), never from
+    # the most saturated ANSI colour - that was yellow/orange for every theme.
+    bg_rgb = (250, 250, 250)
+    fg_rgb = (30, 34, 41)
+    if term and term.get("Background"):
+        rgb = parse_hex(term["Background"])
+        h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
+        if s >= 0.04:
+            bg_rgb = colorsys.hls_to_rgb(h, 0.97, min(max(s * 0.5, 0.04), 0.10))
+            fg_rgb = colorsys.hls_to_rgb(h, 0.14, min(max(s * 0.6, 0.05), 0.12))
+            bg_rgb = tuple(int(c * 255) for c in bg_rgb)
+            fg_rgb = tuple(int(c * 255) for c in fg_rgb)
     bg = to_hex(bg_rgb)
-    fg_rgb = mix((30, 34, 41), source, 0.08)
     fg = adjust(to_hex(fg_rgb), bg, 7.0)
     muted = adjust(to_hex(mix(parse_hex(fg), bg_rgb, 0.34)), bg, 4.5)
     surface = to_hex(mix(bg_rgb, parse_hex(fg), 0.06))
@@ -1061,7 +1056,10 @@ def main():
             protect_accent=bool(args.accent or args.accent_hex)))
 
     if is_light:
-        colors = semantic_colors(values, term, True)
+        # Use the dark face for the hue source: light faces are usually white
+        # and carry no theme identity.
+        hue_source = recolor_term if (term and args.palette) else term
+        colors = semantic_colors(values, hue_source, True)
         protect = [values.get("accent"), values.get("hover"),
                    values.get("pressed"), values.get("highlight")]
         if term:
