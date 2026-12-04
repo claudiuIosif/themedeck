@@ -375,6 +375,27 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
                     return prop + ": " + fg
                 return m.group(0)
             text_css = re.sub(r'(?<![a-zA-Z-])(color)\s*:\s*(#[0-9A-Fa-f]{6}|rgba?\([^)]+\))', darken_text, text_css)
+            # GTK named foreground colors (@define-color ..._fg_color) are not
+            # caught by the `color:` property fixer above; force readable fg.
+            if name == "gtk.css":
+                def fix_named_fg(m):
+                    prefix, col = m.group(1), m.group(2)
+                    name_lower = prefix.lower()
+                    if any(k in name_lower for k in ('accent_fg', 'destructive_fg', 'success_fg', 'error_fg', 'warning_fg')):
+                        return m.group(0)
+                    rgb = _parse_css_color(col)
+                    if rgb is None:
+                        # handle keyword white
+                        if col.lower() == 'white':
+                            rgb = (255, 255, 255)
+                        else:
+                            return m.group(0)
+                    if contrast(rgb, bg_rgb) < 7.0:
+                        return prefix + fg
+                    return m.group(0)
+                text_css = re.sub(r'(@define-color\s+\S*fg_color\s+)(#[0-9A-Fa-f]{6}|white)\b',
+                                  fix_named_fg, text_css, flags=re.IGNORECASE)
+
             # GNOME Shell light mode: use exact palette background for main shell surfaces.
             if "gnome-shell.css" in path:
                 for sel in (r'#panel', r'#overviewGroup',
