@@ -382,7 +382,7 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
                             r'\.modal-dialog'):
                     text_css = re.sub(r'(' + sel + r'\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
                                       r'\g<1>' + bg, text_css, count=1)
-                dock_bg = to_hex(mix(bg_rgb, fg_rgb, 0.10))
+                dock_bg = to_hex(mix(bg_rgb, fg_rgb, 0.16))
                 for sel in (r'#dashtodockContainer \.dash-background',
                             r'#dash \.dash-background'):
                     text_css = re.sub(r'(' + sel + r'\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
@@ -908,9 +908,9 @@ def semantic_colors(values, term, light):
     bg = to_hex(bg_rgb)
     fg = adjust(to_hex(fg_rgb), bg, 10.0)
     muted = adjust(to_hex(mix(parse_hex(fg), bg_rgb, 0.34)), bg, 7.0)
-    surface = to_hex(mix(bg_rgb, parse_hex(fg), 0.06))
-    surface2 = to_hex(mix(bg_rgb, parse_hex(fg), 0.11))
-    border = to_hex(mix(bg_rgb, parse_hex(fg), 0.20))
+    surface = to_hex(mix(bg_rgb, parse_hex(fg), 0.10))
+    surface2 = to_hex(mix(bg_rgb, parse_hex(fg), 0.16))
+    border = to_hex(mix(bg_rgb, parse_hex(fg), 0.28))
     accent_text = adjust(accent, bg, 7.0)
     return {
         "bg": bg, "fg": fg, "muted": muted,
