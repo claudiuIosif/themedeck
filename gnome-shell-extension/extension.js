@@ -501,6 +501,12 @@ export default class ThemeDeckExtension extends Extension {
                         if (Gio.File.new_for_path(iconDir).query_exists(null))
                             this._accentSettings.set_string('icon-theme', this._current.icon);
                     }
+                    // The user-theme name never changes between palettes, so
+                    // set it again to force the Shell to reload the new CSS.
+                    const shell = new Gio.Settings({
+                        schema_id: 'org.gnome.shell.extensions.user-theme',
+                    });
+                    shell.set_string('name', this._current.theme);
                 } catch (e) {
                     /* schema missing on this GNOME version */
                 }

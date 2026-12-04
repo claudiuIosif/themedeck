@@ -42,30 +42,31 @@ gsettings_set() {
   warn "skipping $schema $key (not available on this GNOME version)"
 }
 
-# Capture the values in place before any change. A toggle is only needed when
-# re-applying the same theme - when the value actually changes, GTK3/Shell pick
-# up the new CSS on their own, so the extra sleeps were pure delay.
-PREV_GTK_THEME="$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null | sed "s/^'//; s/'\$//")"
-PREV_SHELL_THEME=""
-if gsettings list-schemas 2>/dev/null | grep -qxF 'org.gnome.shell.extensions.user-theme'; then
-  PREV_SHELL_THEME="$(gsettings get org.gnome.shell.extensions.user-theme name 2>/dev/null | sed "s/^'//; s/'\$//")"
-fi
+UT_SCHEMA="org.gnome.shell.extensions.user-theme"
+UT_DIR="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
+      -maxdepth 1 -type d -name 'user-theme@gnome-shell-extensions.gcampax.github.com' 2>/dev/null | head -1 || true)"
 
-# Nudge running GTK apps and the Shell to drop their cached stylesheet.
+# The User Themes schema is shipped by the extension, not always in the global
+# schema list - fall back to its own schemas dir.
+ut_set() {
+  if gsettings list-schemas 2>/dev/null | grep -qxF "$UT_SCHEMA"; then
+    gsettings set "$UT_SCHEMA" "$1" "$2" 2>/dev/null || true
+  elif [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then
+    GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" gsettings set "$UT_SCHEMA" "$1" "$2" 2>/dev/null || true
+  fi
+}
+
+# Force GTK3 and the Shell to drop their cached stylesheet. The theme name is
+# always "ThemeDeck", so a plain set() would not fire a change signal - the
+# toggle is required for live reload.
 reload_themes() {
   local theme="$1"
-  if [[ "$PREV_GTK_THEME" == "$theme" ]]; then
-    gsettings set org.gnome.desktop.interface gtk-theme Adwaita 2>/dev/null || true
-    sleep 0.15
-    gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null || true
-  fi
-  if [[ -n "$PREV_SHELL_THEME" && "$PREV_SHELL_THEME" == "$theme" ]]; then
-    if gsettings list-schemas 2>/dev/null | grep -qxF 'org.gnome.shell.extensions.user-theme'; then
-      gsettings set org.gnome.shell.extensions.user-theme name '' 2>/dev/null || true
-      sleep 0.15
-      gsettings set org.gnome.shell.extensions.user-theme name "$theme" 2>/dev/null || true
-    fi
-  fi
+  gsettings set org.gnome.desktop.interface gtk-theme Adwaita 2>/dev/null || true
+  sleep 0.15
+  gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null || true
+  ut_set name ''
+  sleep 0.15
+  ut_set name "$theme"
 }
 
 # Firefox only reads userChrome.css at startup; OpenCode only reads its CLI
@@ -542,9 +543,6 @@ if [[ -d "$HOME/.local/share/icons/$ICON" ]]; then
 else
   warn "Icon theme $ICON not installed; kept current icon theme"
 fi
-UT_SCHEMA="org.gnome.shell.extensions.user-theme"
-UT_DIR="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
-      -maxdepth 1 -type d -name 'user-theme@gnome-shell-extensions.gcampax.github.com' 2>/dev/null | head -1 || true)"
 if gsettings list-schemas 2>/dev/null | grep -qxF "$UT_SCHEMA"; then
   gsettings_set "$UT_SCHEMA" name "$THEME"
 elif [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then

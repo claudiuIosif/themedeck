@@ -762,23 +762,44 @@ def generate_icon_theme_from_system(dst, pairs, icon_name):
     if os.path.exists(dst):
         shutil.rmtree(dst)
     os.makedirs(dst, exist_ok=True)
+    # Papirus has ~2150 folder variants per size; copying/recoloring all of
+    # them takes seconds and adds nothing. Only the generic folder icons need
+    # the accent tint - everything else is picked up from Inherits below.
+    keep = {
+        "folder.svg", "folder-open.svg", "folder-remote.svg", "folder-locked.svg",
+        "user-home.svg", "user-home-open.svg", "user-desktop.svg",
+        "user-documents.svg", "user-downloads.svg", "user-pictures.svg",
+        "user-music.svg", "user-videos.svg",
+    }
     sizes = ["16x16", "22x22", "24x24", "32x32", "48x48", "64x64", "scalable"]
     dirs = []
+    kept_any = False
     for s in sizes:
         for scaled in (s, s + "@2x") if s != "scalable" else (s,):
             src_places = os.path.join(base, scaled, "places")
             if not os.path.isdir(src_places):
                 continue
+            files = [f for f in os.listdir(src_places) if f in keep]
+            if not files:
+                continue
             dst_places = os.path.join(dst, scaled, "places")
-            shutil.copytree(src_places, dst_places, symlinks=True)
+            os.makedirs(dst_places, exist_ok=True)
+            for f in files:
+                src_file = os.path.join(src_places, f)
+                dst_file = os.path.join(dst_places, f)
+                # copy2 follows symlinks and writes the real SVG under the
+                # canonical name, so the recoloring pass can find its colours.
+                shutil.copy2(src_file, dst_file)
             dirs.append(f"{scaled}/places")
-    if not dirs:
-        # fallback: try to find any places dir
-        for folder, subdirs, _files in os.walk(base):
-            if os.path.basename(folder) == "places":
-                rel = os.path.relpath(folder, base)
-                shutil.copytree(folder, os.path.join(dst, rel), symlinks=True)
-                dirs.append(rel)
+            kept_any = True
+    if not kept_any:
+        # Unknown theme layout: fall back to copying its whole places dirs.
+        for folder, _subdirs, files in os.walk(base):
+            if os.path.basename(folder) != "places" or not files:
+                continue
+            rel = os.path.relpath(folder, base)
+            shutil.copytree(folder, os.path.join(dst, rel), symlinks=True)
+            dirs.append(rel)
     if not dirs:
         shutil.rmtree(dst, ignore_errors=True)
         return False
@@ -805,7 +826,7 @@ def generate_icon_theme_from_system(dst, pairs, icon_name):
             index.append("MaxSize=512")
             index.append("Type=Scalable")
         else:
-            index.append(f"Size={size_part}")
+            index.append("Size=%d" % int(size_part.split("x")[0]))
             if "@2x" in d:
                 index.append("Scale=2")
             index.append("Type=Fixed")
