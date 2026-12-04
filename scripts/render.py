@@ -648,8 +648,14 @@ def render_opencode(src, dst, values):
         "codeBlock": "$hue.neutral.800",
     }
     light["@dialog"] = json.loads(json.dumps(data["base"].get("@dialog", {})))
-    if "background" in light["@dialog"]:
-        light["@dialog"]["background"] = "$hue.neutral.100"
+    # @dialog.background is a token group, not a colour string. Assigning a
+    # bare "$hue.neutral.100" here makes OpenCode reject the whole theme with
+    # '"$hue.neutral.100" is an invalid value'.
+    dialog_bg = light["@dialog"].get("background")
+    if isinstance(dialog_bg, dict):
+        dialog_bg["base"] = "$hue.neutral.100"
+    else:
+        light["@dialog"]["background"] = {"base": "$hue.neutral.100"}
     light["scrollbar"] = {
         "base": "$hue.neutral.400",
     }
@@ -673,10 +679,15 @@ def render_opencode(src, dst, values):
     parsed = json.loads(text)
     steps = {str((i + 1) * 100) for i in range(9)}
     for mode in ("light", "dark"):
-        for name, value in parsed.get(mode, {}).get("hue", {}).items():
+        mode_data = parsed.get(mode, {})
+        for name, value in mode_data.get("hue", {}).items():
             if isinstance(value, dict) and set(value) != steps:
                 raise ValueError("OpenCode %s hue %s must use keys 100-900" %
                                  (mode, name))
+        dialog = mode_data.get("@dialog", {})
+        if isinstance(dialog, dict) and "background" in dialog:
+            if not isinstance(dialog["background"], dict):
+                raise ValueError("OpenCode %s @dialog.background must be a token group" % mode)
     with open(dst, "w", encoding="utf-8") as handle:
         handle.write(text + "\n")
 
