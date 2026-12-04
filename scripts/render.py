@@ -1090,10 +1090,19 @@ def main():
     with open(os.path.join(out, "palette.json"), "w", encoding="utf-8") as handle:
         json.dump(values, handle, indent=2)
 
-    # Follow GNOME color-scheme: in light mode, invert dark neutrals to light.
+    # Follow GNOME color-scheme. Explicit prefer-light/dark wins; "default"
+    # follows the palette's own tone so Shell matches the selected theme.
     is_light = (luminance(parse_hex(term["Background"])) > 0.5) if term else False
-    if not gnome_dark():
+    try:
+        scheme = subprocess.check_output(
+            ['gsettings', 'get', 'org.gnome.desktop.interface', 'color-scheme'],
+            text=True).strip().strip("'")
+    except Exception:
+        scheme = ''
+    if scheme == 'prefer-light':
         is_light = True
+    elif scheme == 'prefer-dark':
+        is_light = False
 
     if term:
         recolor_term = term
