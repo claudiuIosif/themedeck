@@ -31,45 +31,41 @@ done
 # releases simply skip the setting instead of aborting the whole install.
 gsettings_set() {
   local schema="$1" key="$2" value="$3" try
-  for try in 1 2 3; do
+  for try in 1 2; do
     if gsettings list-keys "$schema" 2>/dev/null | grep -qxF "$key"; then
       gsettings set "$schema" "$key" "$value" 2>/dev/null && return 0
       warn "could not set $schema $key"
       return 0
     fi
-    sleep 0.2
+    [[ $try -eq 1 ]] && sleep 0.1
   done
   warn "skipping $schema $key (not available on this GNOME version)"
 }
 
+# Capture the values in place before any change. A toggle is only needed when
+# re-applying the same theme - when the value actually changes, GTK3/Shell pick
+# up the new CSS on their own, so the extra sleeps were pure delay.
+PREV_GTK_THEME="$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null | sed "s/^'//; s/'\$//")"
+PREV_SHELL_THEME=""
+if gsettings list-schemas 2>/dev/null | grep -qxF 'org.gnome.shell.extensions.user-theme'; then
+  PREV_SHELL_THEME="$(gsettings get org.gnome.shell.extensions.user-theme name 2>/dev/null | sed "s/^'//; s/'\$//")"
+fi
+
 # Nudge running GTK apps and the Shell to drop their cached stylesheet.
 reload_themes() {
-  local theme="$1" try
-  # Always end on the selected theme, even if a toggle is interrupted.
-  trap 'gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null || true;
-        gsettings set org.gnome.shell.extensions.user-theme name "$theme" 2>/dev/null || true' EXIT
-
-  # GTK3 apps and the Shell reload their CSS when these keys change. GTK4 and
-  # Firefox read their user CSS only at startup, so they cannot be refreshed
-  # from here without restarting the app. Do NOT toggle icon-theme: a global
-  # icon change makes every running app rescan the whole icon theme and can
-  # freeze the desktop for seconds.
-  gsettings set org.gnome.desktop.interface gtk-theme Adwaita 2>/dev/null || true
-  sleep 0.3
-  for try in 1 2 3; do
-    gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null && break
-    sleep 0.2
-  done
-
-  if gsettings list-schemas 2>/dev/null | grep -qx 'org.gnome.shell.extensions.user-theme'; then
-    gsettings set org.gnome.shell.extensions.user-theme name '' 2>/dev/null || true
-    sleep 0.3
-    for try in 1 2 3; do
-      gsettings set org.gnome.shell.extensions.user-theme name "$theme" 2>/dev/null && break
-      sleep 0.2
-    done
+  local theme="$1"
+  if [[ "$PREV_GTK_THEME" == "$theme" ]]; then
+    gsettings set org.gnome.desktop.interface gtk-theme Adwaita 2>/dev/null || true
+    sleep 0.15
+    gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null || true
   fi
-  trap - EXIT
+  if [[ -n "$PREV_SHELL_THEME" && "$PREV_SHELL_THEME" == "$theme" ]]; then
+    if gsettings list-schemas 2>/dev/null | grep -qxF 'org.gnome.shell.extensions.user-theme'; then
+      gsettings set org.gnome.shell.extensions.user-theme name '' 2>/dev/null || true
+      sleep 0.15
+      gsettings set org.gnome.shell.extensions.user-theme name "$theme" 2>/dev/null || true
+    fi
+  fi
 }
 
 # Firefox only reads userChrome.css at startup; OpenCode only reads its CLI
@@ -761,12 +757,18 @@ fi
 if [[ $WITH_EXTENSION -eq 1 ]]; then
   log "15/16  GNOME Shell picker extension"
   EXT_DST="$HOME/.local/share/gnome-shell/extensions/themedeck@local"
-  backup "$EXT_DST"
-  rm -rf "$EXT_DST"
-  mkdir -p "$EXT_DST"
-  cp -a "$ROOT/gnome-shell-extension/." "$EXT_DST/"
-  gnome-extensions enable themedeck@local 2>/dev/null || \
-    warn "could not enable themedeck@local - enable it in GNOME Extensions"
+  if [[ -d "$EXT_DST" ]] && diff -qr "$ROOT/gnome-shell-extension" "$EXT_DST" >/dev/null 2>&1; then
+    log "15/16  GNOME Shell picker extension (already up to date)"
+  else
+    backup "$EXT_DST"
+    rm -rf "$EXT_DST"
+    mkdir -p "$EXT_DST"
+    cp -a "$ROOT/gnome-shell-extension/." "$EXT_DST/"
+  fi
+  if ! gsettings get org.gnome.shell enabled-extensions 2>/dev/null | grep -q 'themedeck@local'; then
+    gnome-extensions enable themedeck@local 2>/dev/null || \
+      warn "could not enable themedeck@local - enable it in GNOME Extensions"
+  fi
 fi
 
 ###############################################################################
