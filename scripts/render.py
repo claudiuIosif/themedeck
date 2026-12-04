@@ -377,10 +377,22 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
             text_css = re.sub(r'(?<![a-zA-Z-])(color)\s*:\s*(#[0-9A-Fa-f]{6}|rgba?\([^)]+\))', darken_text, text_css)
             # GNOME Shell light mode: use exact palette background for main shell surfaces.
             if "gnome-shell.css" in path:
-                text_css = re.sub(r'(#panel\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
-                                  r'\g<1>' + bg, text_css, count=1)
-                text_css = re.sub(r'(#overviewGroup\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
-                                  r'\g<1>' + bg, text_css, count=1)
+                for sel in (r'#panel', r'#overviewGroup',
+                            r'\.popup-menu-content,\.candidate-popup-content',
+                            r'\.modal-dialog', r'#dashtodockContainer \.dash-background'):
+                    text_css = re.sub(r'(' + sel + r'\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
+                                      r'\g<1>' + bg, text_css, count=1)
+                # Hover on light surfaces: st-lighten(light, x%) washes out; darken instead.
+                def flip_lighten(m):
+                    col = m.group(1)
+                    pct = m.group(2)
+                    try:
+                        if luminance(parse_hex(col)) > 0.6:
+                            return "st-darken(%s,%s%%)" % (col, pct)
+                    except ValueError:
+                        pass
+                    return m.group(0)
+                text_css = re.sub(r'st-lighten\((#[0-9A-Fa-f]{6}),\s*([0-9.]+)%\)', flip_lighten, text_css)
             if text_css != original:
                 with open(path, "w", encoding="utf-8") as handle:
                     handle.write(text_css)
