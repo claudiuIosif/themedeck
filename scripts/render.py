@@ -311,11 +311,24 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
             text_css = accent_decl.sub(lambda m: m.group(1) + sentinel, text_css)
             if bg:
                 text_css = re.sub(re.escape(bg), bg_sentinel, text_css, flags=re.IGNORECASE)
-            # White text in dark theme -> dark fg in light theme
-            text_css = text_css.replace("#ffffff", fg).replace("#FFFFFF", fg)
-            text_css = re.sub(r"\bwhite\b", fg, text_css, flags=re.IGNORECASE)
-            text_css = re.sub(r"255\s*,\s*255\s*,\s*255", "%d, %d, %d" % (fg_rgb[0], fg_rgb[1], fg_rgb[2]), text_css)
-            text_css = re.sub(r"250\s*,\s*250\s*,\s*251", "%d, %d, %d" % (fg_rgb[0], fg_rgb[1], fg_rgb[2]), text_css)
+            # White TEXT in the dark theme must become dark foreground, but a
+            # white SURFACE must stay light. The generic transform below cannot
+            # tell them apart, so split them by CSS property first.
+            surface_rgb = tuple(int(bg_rgb[i] * 0.94 + fg_rgb[i] * 0.06) for i in range(3))
+            surface = to_hex(surface_rgb)
+            light_sentinel = "__GNOME_THEMES_LIGHT_SURFACE__"
+            text_css = re.sub(r'(?<![-\w])(color)\s*:\s*#[fF]{6}',
+                              lambda m: m.group(1) + ': ' + fg, text_css)
+            text_css = re.sub(r'(?<![-\w])(color)\s*:\s*rgba\(\s*255\s*,\s*255\s*,\s*255',
+                              lambda m: m.group(1) + ': rgba(%d, %d, %d' % fg_rgb, text_css)
+            text_css = re.sub(r'(?<![-\w])(color)\s*:\s*white\b',
+                              lambda m: m.group(1) + ': ' + fg, text_css, flags=re.IGNORECASE)
+            text_css = re.sub(r'#[fF]{6}', light_sentinel, text_css)
+            text_css = re.sub(r"255\s*,\s*255\s*,\s*255",
+                              "%d, %d, %d" % surface_rgb, text_css)
+            text_css = re.sub(r"250\s*,\s*250\s*,\s*251",
+                              "%d, %d, %d" % surface_rgb, text_css)
+            text_css = re.sub(r"\bwhite\b", surface, text_css, flags=re.IGNORECASE)
             if fg:
                 text_css = re.sub(re.escape(fg), fg_sentinel, text_css, flags=re.IGNORECASE)
             prot_sentinels = []
@@ -327,6 +340,7 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
             text_css = re.sub(r"#[0-9A-Fa-f]{6}", lambda m: transform_hex(m.group(0)), text_css)
             # Restore sentinels
             text_css = text_css.replace(sentinel, accent_fg)
+            text_css = text_css.replace(light_sentinel, surface)
             if bg:
                 text_css = text_css.replace(bg_sentinel, bg)
             if fg:

@@ -1,6 +1,7 @@
 /* ThemeDeck - GNOME Shell theme picker
  * Applies the local ThemeDeck installer with the selected palette.
  */
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
@@ -280,11 +281,21 @@ export default class ThemeDeckExtension extends Extension {
             y_expand: true,
             style: 'max-height:75vh; background-color:transparent; border:none; box-shadow:none;',
         });
-        const wrapper = new St.BoxLayout({
-            x_expand: true,
-            vertical: true,
-            style_class: 'popup-menu-content themedeck-wrapper',
-        });
+        // GNOME 51 removed St.BoxLayout:vertical in favour of :orientation.
+        let wrapper;
+        try {
+            wrapper = new St.BoxLayout({
+                x_expand: true,
+                orientation: Clutter.Orientation.VERTICAL,
+                style_class: 'popup-menu-content themedeck-wrapper',
+            });
+        } catch (e) {
+            wrapper = new St.BoxLayout({
+                x_expand: true,
+                vertical: true,
+                style_class: 'popup-menu-content themedeck-wrapper',
+            });
+        }
         const box = menu.box;
         box.add_style_class_name('themedeck-inner-box');
         bin.remove_child(box);
@@ -355,7 +366,11 @@ export default class ThemeDeckExtension extends Extension {
         });
         searchBox.add_child(this._searchEntry);
         if (menu._themeWrapper && menu._themeScroll) {
-            menu._themeWrapper.insert_child_at_index(searchBox, 0);
+            try {
+                menu._themeWrapper.insert_child_at_index(searchBox, 0);
+            } catch (e) {
+                menu._themeWrapper.add_child(searchBox);
+            }
         } else {
             const searchItem = new PopupMenu.PopupBaseMenuItem({ reactive: false });
             searchItem.add_child(searchBox);
