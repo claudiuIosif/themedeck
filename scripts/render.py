@@ -901,14 +901,14 @@ def semantic_colors(values, term, light):
         h = ha if sa >= 0.08 else hbg
         sat = sa if sa >= 0.08 else sbg
         if sat >= 0.04:
-            bg_rgb = colorsys.hls_to_rgb(h, 0.965, min(max(sat * 0.25, 0.12), 0.28))
+            bg_rgb = colorsys.hls_to_rgb(h, 0.955, min(max(sat * 0.45, 0.20), 0.42))
             fg_rgb = colorsys.hls_to_rgb(h, 0.14, min(max(sat * 0.15, 0.05), 0.12))
             bg_rgb = tuple(int(c * 255) for c in bg_rgb)
             fg_rgb = tuple(int(c * 255) for c in fg_rgb)
     else:
         ha, la, sa = colorsys.rgb_to_hls(*(c / 255 for c in parse_hex(accent)))
         if sa >= 0.04:
-            bg_rgb = colorsys.hls_to_rgb(ha, 0.965, min(max(sa * 0.25, 0.12), 0.28))
+            bg_rgb = colorsys.hls_to_rgb(ha, 0.955, min(max(sa * 0.45, 0.20), 0.42))
             fg_rgb = tuple(int(c * 255) for c in colorsys.hls_to_rgb(ha, 0.14, 0.08))
             bg_rgb = tuple(int(c * 255) for c in bg_rgb)
     bg = to_hex(bg_rgb)
