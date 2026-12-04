@@ -293,6 +293,8 @@ export default class ThemeDeckExtension extends Extension {
                 this._current = readJson(STATE) || this._current;
                 this._lastColorScheme = this._styleSettings?.get_string('color-scheme')
                     ?? this._lastColorScheme;
+                // Refresh list colors immediately for the new mode.
+                this._buildMenu();
                 if (this._busy) {
                     this._pendingSchemeApply = true;
                     return;
