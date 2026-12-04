@@ -124,9 +124,9 @@ stage{font-size:1em;color:#ffffff}#dash .dash-item-container .show-apps,#dash .d
   background-color:transparent !important;box-shadow:none !important;border:none !important;color:rgba(255,255,255,0.75);
 }
 .calendar .calendar-month-header .calendar-month-label{
-  background-color:transparent;box-shadow:none;border:none;color:#FFFFFF;font-weight:bold;
+  background-color:transparent !important;box-shadow:none !important;border:none !important;color:#FFFFFF;font-weight:bold;
 }
-.calendar .calendar-month-header .pager-button{background-color:transparent;box-shadow:none;border:none;color:#FFFFFF;}
+.calendar .calendar-month-header .pager-button{background-color:transparent !important;box-shadow:none !important;border:none !important;color:#FFFFFF;}
 .datemenu-today-button .date-label{color:#D4D5D6;font-weight:bold;}
 .datemenu-today-button .day-label{font-weight:bold;}
 .calendar .calendar-day:hover,
