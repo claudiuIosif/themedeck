@@ -884,8 +884,8 @@ def generate_icon_theme_from_system(dst, pairs, icon_name):
         size_part = d.split("/")[0].replace("@2x", "")
         index.append(f"[{d}]")
         index.append("Context=Places")
-        if size_part == "scalable":
-            index.append("MinSize=16")
+        if size_part == "scalable" or size_part == "symbolic" or not size_part.split("x")[0].isdigit():
+            index.append("MinSize=8")
             index.append("MaxSize=512")
             index.append("Type=Scalable")
         else:
