@@ -175,10 +175,51 @@ function themeColors(name, light, cache) {
         const data = dual && light
             ? sections['Light']
             : (sections['Dark'] || sections['Palette']);
-        const bg = data['Background'] || fallback.bg;
+        let bg = data['Background'] || fallback.bg;
+        let fg = data['Foreground'] || fallback.fg;
+        // In light mode, tint the row background from the theme's dark bg hue
+        // so the list looks colored (not plain white) while staying readable.
+        if (light) {
+            const darkBg = (sections['Dark'] || sections['Palette'] || {})['Background'];
+            if (darkBg) {
+                const rgb = [1,3,5].map(i => parseInt(darkBg.slice(i,i+2),16)/255);
+                const max = Math.max(...rgb), min = Math.min(...rgb);
+                let h = 0, ss = 0;
+                const l = (max + min) / 2;
+                if (max !== min) {
+                    const d = max - min;
+                    ss = l > 0.5 ? d / (2-max-min) : d/(max+min);
+                    switch (max) {
+                    case rgb[0]: h = (rgb[1]-rgb[2])/d + (rgb[1]<rgb[2]?6:0); break;
+                    case rgb[1]: h = (rgb[2]-rgb[0])/d + 2; break;
+                    default: h = (rgb[0]-rgb[1])/d + 4;
+                    }
+                    h /= 6;
+                }
+                if (ss >= 0.04) {
+                    const sat = Math.min(Math.max(ss * 1.8, 0.18), 0.40);
+                    const nl = 0.955;
+                    const hue2rgb = (p,q,t) => {
+                        if (t<0) t+=1; if (t>1) t-=1;
+                        if (t<1/6) return p+(q-p)*6*t;
+                        if (t<1/2) return q;
+                        if (t<2/3) return p+(q-p)*(2/3-t)*6;
+                        return p;
+                    };
+                    const q = nl < 0.5 ? nl*(1+sat) : nl+sat-nl*sat;
+                    const p = 2*nl-q;
+                    const rr = hue2rgb(p,q,h+1/3), gg = hue2rgb(p,q,h), bb = hue2rgb(p,q,h-1/3);
+                    bg = '#' + [rr,gg,bb].map(v => Math.round(v*255).toString(16).padStart(2,'0')).join('');
+                    fg = '#1e2229';
+                } else {
+                    bg = '#FAFAFA';
+                    fg = '#1e2229';
+                }
+            }
+        }
         const result = {
             bg,
-            fg: ensureReadable(data['Foreground'] || fallback.fg, bg),
+            fg: ensureReadable(fg, bg),
         };
         cache?.set(name, result);
         return result;
