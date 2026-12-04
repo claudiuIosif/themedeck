@@ -914,18 +914,28 @@ def semantic_colors(values, term, light):
     bg_rgb = (250, 250, 250)
     fg_rgb = (30, 34, 41)
     if term and term.get("Background"):
-        hbg, lbg, sbg = colorsys.rgb_to_hls(*(c / 255 for c in parse_hex(term["Background"])))
-        # Boost saturation so dark/desaturated theme backgrounds still read as colored.
-        sat = sbg if sbg >= 0.04 else 0.0
-        if sat > 0:
-            bg_rgb = colorsys.hls_to_rgb(hbg, 0.955, min(max(sat * 1.8, 0.18), 0.40))
-            fg_rgb = colorsys.hls_to_rgb(hbg, 0.14, min(max(sat * 0.6, 0.05), 0.12))
-            bg_rgb = tuple(int(c * 255) for c in bg_rgb)
-            fg_rgb = tuple(int(c * 255) for c in fg_rgb)
+        src_bg = parse_hex(term["Background"])
+        hbg, lbg, sbg = colorsys.rgb_to_hls(*(c / 255 for c in src_bg))
+        if lbg > 0.6:
+            # Palette is already light (e.g. Man Page, Solarized Light): preserve
+            # its actual background/foreground identity instead of washing it out.
+            bg_rgb = src_bg
+            if term.get("Foreground"):
+                fg_rgb = parse_hex(term["Foreground"])
+            else:
+                fg_rgb = (30, 34, 41)
         else:
-            # Neutral background (e.g. Gruvbox light bg): keep neutral.
-            bg_rgb = (250, 250, 250)
-            fg_rgb = (30, 34, 41)
+            # Dark palette: create a light tinted surface from its hue.
+            sat = sbg if sbg >= 0.04 else 0.0
+            if sat > 0:
+                bg_rgb = colorsys.hls_to_rgb(hbg, 0.955, min(max(sat * 1.8, 0.18), 0.40))
+                fg_rgb = colorsys.hls_to_rgb(hbg, 0.14, min(max(sat * 0.6, 0.05), 0.12))
+                bg_rgb = tuple(int(c * 255) for c in bg_rgb)
+                fg_rgb = tuple(int(c * 255) for c in fg_rgb)
+            else:
+                # Neutral dark background: keep neutral light.
+                bg_rgb = (250, 250, 250)
+                fg_rgb = (30, 34, 41)
     bg = to_hex(bg_rgb)
     fg = adjust(to_hex(fg_rgb), bg, 10.0)
     muted = adjust(to_hex(mix(parse_hex(fg), bg_rgb, 0.34)), bg, 7.0)
@@ -1131,9 +1141,12 @@ def main():
             protect_accent=bool(args.accent or args.accent_hex)))
 
     if is_light:
-        # Use the dark face for the hue source: light faces are usually white
-        # and carry no theme identity.
-        hue_source = recolor_term if (term and args.palette) else term
+        # If the selected palette face is already light, preserve its identity.
+        # Otherwise derive a light tint from the dark palette's hue.
+        if term and term.get("Background") and luminance(parse_hex(term["Background"])) > 0.5:
+            hue_source = term
+        else:
+            hue_source = recolor_term if (term and args.palette) else term
         colors = semantic_colors(values, hue_source, True)
         protect = [values.get("accent"), values.get("hover"),
                    values.get("pressed"), values.get("highlight")]
