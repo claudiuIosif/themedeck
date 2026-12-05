@@ -11,8 +11,51 @@ STAGE="$STATE/stage"
 mkdir -p "$STATE"
 touch "$MANIFEST"
 
+# Remember the user's original accent/scheme so uninstall restores them
+# instead of resetting to defaults. Saved once, before the first install.
+GPREV="$STATE/gsettings-prev.txt"
+if [[ ! -f "$GPREV" ]]; then
+  : > "$GPREV"
+  for _key in accent-color color-scheme; do
+    _val="$(gsettings get org.gnome.desktop.interface "$_key" 2>/dev/null || true)"
+    [[ -n "$_val" ]] && printf '%s|%s\n' "$_key" "$_val" >> "$GPREV"
+  done
+fi
+
 log()  { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
+
+list_palettes() {
+  python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE"
+}
+
+print_help() {
+  echo "Usage: ./install.sh [--accent NAME] [--accent-hex '#RRGGBB'] [--palette NAME] [--name LABEL]"
+  echo "Accent presets:"
+  python3 - "$ROOT/palette.json" <<'PY'
+import json, sys
+p = json.load(open(sys.argv[1]))
+for key, value in p["presets"].items():
+    print("  %-8s %s" % (key, value["accent"]))
+print("  (default: %s)" % p["default"])
+PY
+  echo "Terminal palettes: $(list_palettes | wc -l) available"
+  echo "  ./install.sh --list-palettes         list them all"
+  echo "  ./install.sh --palette 'Tokyo Night'  use a Ptyxis palette"
+  echo "  ./install.sh --no-extension          skip the Shell picker extension (installed by default)"
+  echo "  ./install.sh --restart-apps          opt in to restarting Firefox/OpenCode after applying"
+  echo "  ./install.sh --yes-all               apply to all detected optional apps without prompting (alias: -y, --skip-questions)"
+  echo "  ./install.sh --ask-none              skip all optional app integrations"
+  echo "  Running without options in a terminal prompts for choices."
+}
+
+# Informational flags must not mutate the repo or trigger a pull.
+for _arg in "$@"; do
+  case "$_arg" in
+    -h|--help) print_help; exit 0 ;;
+    --list-palettes) list_palettes; exit 0 ;;
+  esac
+done
 
 # Auto-update the repo when applying (safe, non-interactive).
 if [[ "${THEMEDECK_NO_PULL:-0}" != "1" ]] && command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -25,6 +68,8 @@ if [[ "${THEMEDECK_NO_PULL:-0}" != "1" ]] && command -v git >/dev/null 2>&1 && g
     exec env THEMEDECK_REEXEC=1 THEMEDECK_NO_PULL=1 bash "$ROOT/install.sh" "$@"
   fi
 fi
+
+CHANGED=0  # set when any theme/icon/CSS file actually changes
 
 # Preflight: required commands and source files for applying the theme.
 for cmd in python3 gsettings; do
@@ -39,12 +84,25 @@ for f in \
   [[ -e "$f" ]] || { warn "Missing required file/directory: $f"; exit 1; }
 done
 
+# Cache schema/key discovery: gsettings spawns a process per call and the
+# installer touches many keys. Non-empty results are cached; empty ones are
+# retried (a just-installed schema may not be visible immediately).
+declare -A GS_KEYS_CACHE=()
+schema_has_key() {
+  local schema="$1" key="$2" keys
+  if [[ -z "${GS_KEYS_CACHE[$schema]+x}" || -z "${GS_KEYS_CACHE[$schema]}" ]]; then
+    keys="$(gsettings list-keys "$schema" 2>/dev/null | tr '\n' ' ')"
+    [[ -n "$keys" ]] && GS_KEYS_CACHE[$schema]=" $keys "
+  fi
+  [[ -n "${GS_KEYS_CACHE[$schema]}" && "${GS_KEYS_CACHE[$schema]}" == *" $key "* ]]
+}
+
 # Only set a gsettings key when this GNOME version actually has it. Older
 # releases simply skip the setting instead of aborting the whole install.
 gsettings_set() {
   local schema="$1" key="$2" value="$3" try
   for try in 1 2; do
-    if gsettings list-keys "$schema" 2>/dev/null | grep -qxF "$key"; then
+    if schema_has_key "$schema" "$key"; then
       gsettings set "$schema" "$key" "$value" 2>/dev/null && return 0
       warn "could not set $schema $key"
       return 0
@@ -57,11 +115,19 @@ gsettings_set() {
 UT_SCHEMA="org.gnome.shell.extensions.user-theme"
 UT_DIR="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
       -maxdepth 1 -type d -name 'user-theme@gnome-shell-extensions.gcampax.github.com' 2>/dev/null | head -1 || true)"
+UT_SCHEMA_GLOBAL=""
 
 # The User Themes schema is shipped by the extension, not always in the global
 # schema list - fall back to its own schemas dir.
 ut_set() {
-  if gsettings list-schemas 2>/dev/null | grep -qxF "$UT_SCHEMA"; then
+  if [[ -z "$UT_SCHEMA_GLOBAL" ]]; then
+    if gsettings list-schemas 2>/dev/null | grep -qxF "$UT_SCHEMA"; then
+      UT_SCHEMA_GLOBAL=1
+    else
+      UT_SCHEMA_GLOBAL=0
+    fi
+  fi
+  if [[ "$UT_SCHEMA_GLOBAL" == 1 ]]; then
     gsettings set "$UT_SCHEMA" "$1" "$2" 2>/dev/null || true
   elif [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then
     GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" gsettings set "$UT_SCHEMA" "$1" "$2" 2>/dev/null || true
@@ -91,9 +157,9 @@ restart_apps() {
     log "Restarting Firefox (Flatpak) to apply the theme"
     read -r -a firefox_pids <<< "$pids"
     kill -TERM "${firefox_pids[@]}" 2>/dev/null || true
-    for _ in $(seq 1 15); do
+    for _ in $(seq 1 50); do
       pgrep -x firefox >/dev/null 2>&1 || break
-      sleep 1
+      sleep 0.2
     done
     find "$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox" \
       -maxdepth 2 \( -name lock -o -name .parentlock \) -delete 2>/dev/null || true
@@ -108,7 +174,10 @@ restart_apps() {
   if [[ -n "${pids// /}" ]]; then
     read -r -a desktop_pids <<< "$pids"
     kill -TERM "${desktop_pids[@]}" 2>/dev/null || true
-    sleep 4
+    for _ in $(seq 1 20); do
+      pgrep -f '^/opt/OpenCode/ai\.opencode' >/dev/null 2>&1 || break
+      sleep 0.2
+    done
   fi
   if [[ -x /opt/OpenCode/ai.opencode ]]; then
     (/opt/OpenCode/ai.opencode >/dev/null 2>&1 &) || true
@@ -198,28 +267,8 @@ while [[ $# -gt 0 ]]; do
     --no-restart-apps) RESTART_APPS=0; shift ;;
     --yes-all|-y|--yes|--skip-questions)  ASK_ALL=1; shift ;;
     --ask-none)        ASK_NONE=1; shift ;;
-    --list-palettes)
-      python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE"
-      exit 0 ;;
-    -h|--help)
-      echo "Usage: ./install.sh [--accent NAME] [--accent-hex '#RRGGBB'] [--palette NAME] [--name LABEL]"
-      echo "Accent presets:"
-      python3 - "$ROOT/palette.json" <<'PY'
-import json, sys
-p = json.load(open(sys.argv[1]))
-for key, value in p["presets"].items():
-    print("  %-8s %s" % (key, value["accent"]))
-print("  (default: %s)" % p["default"])
-PY
-      echo "Terminal palettes: $(python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE" | wc -l) available"
-      echo "  ./install.sh --list-palettes       list them all"
-      echo "  ./install.sh --palette 'Tokyo Night'  use a Ptyxis palette"
-      echo "  ./install.sh --no-extension        skip the Shell picker extension (installed by default)"
-      echo "  ./install.sh --restart-apps        opt in to restarting Firefox/OpenCode after applying"
-      echo "  ./install.sh --yes-all             apply to all detected optional apps without prompting (alias: -y, --skip-questions)"
-      echo "  ./install.sh --ask-none            skip all optional app integrations"
-      echo "  Running without options in a terminal prompts for choices."
-      exit 0 ;;
+    --list-palettes) list_palettes; exit 0 ;;
+    -h|--help) print_help; exit 0 ;;
     *) warn "ignoring unknown option: $1"; shift ;;
   esac
 done
@@ -262,6 +311,11 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -n "$ACCENT_HEX" ]] && RENDER_ARGS+=(--accent-hex "$ACCENT_HEX")
 [[ -n "$NAME" ]] && RENDER_ARGS+=(--name "$NAME")
 [[ -n "$PALETTE" ]] && RENDER_ARGS+=(--palette "$PALETTE")
+
+# Read the GNOME colour scheme once and share it with the renderer and the
+# embedded Python blocks instead of spawning gsettings repeatedly.
+GS_SCHEME="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'")"
+export THEMEDECK_COLOR_SCHEME="$GS_SCHEME"
 
 log "1/16  Rendering accent"
 python3 "$ROOT/scripts/render.py" "${RENDER_ARGS[@]}"
@@ -311,37 +365,62 @@ fi
 ###############################################################################
 log "2/16  GNOME Shell + GTK3 theme ($THEME)"
 THEME_DIR="$HOME/.local/share/themes/$THEME"
-backup "$THEME_DIR"
-rm -rf "$THEME_DIR"
-mkdir -p "$THEME_DIR/gnome-shell" "$THEME_DIR/gtk-3.0"
-cp -a "$STAGE/theme/gnome-shell/gnome-shell.css" "$THEME_DIR/gnome-shell/gnome-shell.css"
-cp -a "$STAGE/theme/index.theme" "$THEME_DIR/index.theme"
-cp -a "$STAGE/theme/gtk-3.0/." "$THEME_DIR/gtk-3.0/"
+if [[ -d "$THEME_DIR" ]] && diff -qr "$STAGE/theme" "$THEME_DIR" >/dev/null 2>&1; then
+  log "2/16  GNOME Shell + GTK3 theme ($THEME) - already up to date"
+else
+  CHANGED=1
+  backup "$THEME_DIR"
+  rm -rf "$THEME_DIR"
+  mkdir -p "$THEME_DIR/gnome-shell" "$THEME_DIR/gtk-3.0"
+  cp -a "$STAGE/theme/gnome-shell/gnome-shell.css" "$THEME_DIR/gnome-shell/gnome-shell.css"
+  cp -a "$STAGE/theme/index.theme" "$THEME_DIR/index.theme"
+  cp -a "$STAGE/theme/gtk-3.0/." "$THEME_DIR/gtk-3.0/"
+fi
 
 ###############################################################################
 log "3/16  GTK4 / GTK3 CSS"
 mkdir -p "$HOME/.config/gtk-4.0" "$HOME/.config/gtk-3.0"
-backup "$HOME/.config/gtk-4.0/gtk.css"
-cp -a "$STAGE/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"
-backup "$HOME/.config/gtk-4.0/gtk-dark.css"
+if ! cmp -s "$STAGE/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"; then
+  CHANGED=1
+  backup "$HOME/.config/gtk-4.0/gtk.css"
+  cp -a "$STAGE/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"
+fi
+if [[ ! -L "$HOME/.config/gtk-4.0/gtk-dark.css" ]]; then
+  CHANGED=1
+  backup "$HOME/.config/gtk-4.0/gtk-dark.css"
+fi
 ln -sfn "$HOME/.config/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk-dark.css"
-backup "$HOME/.config/gtk-3.0/gtk.css"
-cp -a "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"
+if ! cmp -s "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"; then
+  CHANGED=1
+  backup "$HOME/.config/gtk-3.0/gtk.css"
+  cp -a "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"
+fi
 
 # The Aura daemon regenerates the CSS and overwrites the custom accent; disable it
+# and remember it so uninstall can put it back.
 if systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
-  systemctl --user disable --now aura-theme-daemon.service >/dev/null 2>&1 || true
+  if systemctl --user is-enabled --quiet aura-theme-daemon.service 2>/dev/null; then
+    : > "$STATE/aura-daemon-disabled"
+    systemctl --user disable --now aura-theme-daemon.service >/dev/null 2>&1 || true
+  fi
 fi
 
 ###############################################################################
 log "4/16  Papirus icons ($ICON)"
 ICON_DIR="$HOME/.local/share/icons/$ICON"
 if [[ -d "$STAGE/icons/$ICON" ]]; then
-  backup "$ICON_DIR"
-  rm -rf "$ICON_DIR"
-  mkdir -p "$HOME/.local/share/icons"
-  cp -a "$STAGE/icons/$ICON" "$ICON_DIR"
-  gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
+  # icon-theme.cache is generated locally after install; ignore it when
+  # deciding whether the icon files themselves changed.
+  if [[ -d "$ICON_DIR" ]] && diff -qr --exclude=icon-theme.cache "$STAGE/icons/$ICON" "$ICON_DIR" >/dev/null 2>&1; then
+    log "4/16  Papirus icons ($ICON) - already up to date"
+  else
+    CHANGED=1
+    backup "$ICON_DIR"
+    rm -rf "$ICON_DIR"
+    mkdir -p "$HOME/.local/share/icons"
+    cp -a "$STAGE/icons/$ICON" "$ICON_DIR"
+    gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
+  fi
 else
   warn "Icon theme source not present in stage; skipped icon install"
 fi
@@ -355,7 +434,7 @@ if command -v opencode >/dev/null 2>&1 || [[ -d "$HOME/.config/opencode" ]]; the
     cp -a "$STAGE/opencode/themes/$OC.json" "$HOME/.config/opencode/themes/$OC.json"
     backup "$HOME/.config/opencode/cli.json"
     OC_MODE="dark"
-    case "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'")" in
+    case "$GS_SCHEME" in
       prefer-dark) OC_MODE="dark" ;;
       *) OC_MODE="light" ;;
     esac
@@ -585,7 +664,8 @@ fi
 # uninstall can put them back.
 PTYXIS_BIN="$(command -v ptyxis 2>/dev/null || true)"
 ptyxis_has_palette() {
-  [[ -n "$PTYXIS_BIN" ]] && strings "$PTYXIS_BIN" 2>/dev/null | grep -Fx "(uuay)$1.palette" >/dev/null
+  # Binary grep with early exit: no `strings` over the whole executable.
+  [[ -n "$PTYXIS_BIN" ]] && grep -a -m1 -F "(uuay)$1.palette" "$PTYXIS_BIN" >/dev/null 2>&1
 }
 PTYXIS_NAME="${TERMINAL:-}"
 if [[ -n "$TERMINAL" && -n "$PTYXIS_BIN" ]]; then
@@ -680,7 +760,7 @@ if command -v code >/dev/null 2>&1 || command -v code-oss >/dev/null 2>&1 || com
     log "13/16  VS Code colors"
     if [[ -f "$VS" ]]; then
       backup "$VS"
-      python3 - "$VS" "$STAGE/vscode/colors.json" <<'PY' || warn "could not update VS Code settings"
+      python3 - "$VS" "$STAGE/vscode/colors.json" "$GS_SCHEME" <<'PY' || warn "could not update VS Code settings"
 import json, os, re, sys
 p, colors_path = sys.argv[1], sys.argv[2]
 raw = open(p).read() if os.path.exists(p) else ""
@@ -695,7 +775,7 @@ try:
 except Exception as e:
     print("settings.json is not valid JSONC:", e, file=sys.stderr)
     sys.exit(1)
-scheme = os.popen("gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null").read().strip().strip("'")
+scheme = sys.argv[3]
 light = scheme != "prefer-dark"
 d["workbench.colorTheme"] = "Default Light Modern" if light else "Dark Modern"
 d["workbench.preferredLightColorTheme"] = "Default Light Modern"
@@ -796,7 +876,11 @@ PY
 
 # Make running GTK3 apps and the Shell pick up the new CSS. GTK4 apps,
 # Firefox and icon caches still need their own restart/refresh.
-reload_themes "$THEME"
+if [[ $CHANGED -eq 1 ]]; then
+  reload_themes "$THEME"
+else
+  log "Stylesheets unchanged - skipping Shell/GTK reload"
+fi
 [[ $RESTART_APPS -eq 1 ]] && restart_apps
 
 log "16/16  Done"

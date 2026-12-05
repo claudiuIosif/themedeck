@@ -8,6 +8,7 @@ outside --out is modified.
 """
 import argparse
 import colorsys
+import copy
 import json
 import os
 import re
@@ -54,13 +55,14 @@ def adjust(color, bg, target=7.0):
     if not color:
         return color
     rgb = parse_hex(color)
-    bg_lum = luminance(parse_hex(bg) if isinstance(bg, str) else bg)
+    bg_rgb = parse_hex(bg) if isinstance(bg, str) else bg
+    bg_lum = luminance(bg_rgb)
     toward_white = bg_lum < 0.22
     other = (255, 255, 255) if toward_white else (0, 0, 0)
     for step in range(101):
-        candidate = to_hex(mix(rgb, other, step / 100))
-        if contrast(parse_hex(candidate), parse_hex(bg) if isinstance(bg, str) else bg) >= target:
-            return candidate
+        candidate = mix(rgb, other, step / 100)
+        if contrast(candidate, bg_rgb) >= target:
+            return to_hex(candidate)
     return to_hex(other)
 
 
@@ -126,15 +128,23 @@ def list_ptyxis_palettes():
                   os.listdir(PALETTES_DIR) if p.endswith(".palette"))
 
 
-def gnome_dark():
-    """GNOME's colour scheme decides which face of a dual-scheme palette to use."""
+def current_scheme():
+    """GNOME colour scheme, shared with install.sh via env when available."""
+    env = os.environ.get('THEMEDECK_COLOR_SCHEME')
+    if env is not None:
+        return env.strip().strip("'")
     try:
-        value = subprocess.check_output(
+        return subprocess.check_output(
             ['gsettings', 'get', 'org.gnome.desktop.interface', 'color-scheme'],
             text=True).strip().strip("'")
-        return value == 'prefer-dark'
     except Exception:
-        return True
+        return ''
+
+
+def gnome_dark():
+    """GNOME's colour scheme decides which face of a dual-scheme palette to use."""
+    scheme = current_scheme()
+    return scheme == 'prefer-dark' if scheme else True
 
 
 def load_ptyxis_palette(name, dark=None):
@@ -222,7 +232,69 @@ def palette_replacements(term, accent, protect_accent=False):
     return mapping
 
 
-def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None):
+def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
+    """Shell-specific light-mode overrides: surfaces, hover and calendar.
+
+    Kept separate from the generic CSS converter so each rule group can be
+    reasoned about on its own; all values still derive from one colour source.
+    """
+    # Main shell surfaces use the exact palette background.
+    for sel in (r'#panel', r'#overviewGroup',
+                r'\.popup-menu-content,\.candidate-popup-content',
+                r'\.modal-dialog'):
+        text_css = re.sub(r'(' + sel + r'\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
+                          r'\g<1>' + bg, text_css, count=1)
+
+    # Dock sits on the overview but needs its own surface to stay visible.
+    dock_bg = to_hex(mix(bg_rgb, fg_rgb, 0.16))
+    for sel in (r'#dashtodockContainer \.dash-background',
+                r'#dash \.dash-background'):
+        text_css = re.sub(r'(' + sel + r'\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
+                          r'\g<1>' + dock_bg, text_css, count=1)
+
+    # Hover on light surfaces: st-lighten(light, x%) washes out; darken instead.
+    def flip_lighten(m):
+        col = m.group(1)
+        pct = m.group(2)
+        try:
+            if luminance(parse_hex(col)) > 0.6:
+                return "st-darken(%s,%s%%)" % (col, pct)
+        except ValueError:
+            pass
+        return m.group(0)
+    text_css = re.sub(r'st-lighten\((#[0-9A-Fa-f]{6}),\s*([0-9.]+)%\)',
+                      flip_lighten, text_css)
+
+    # Calendar: keep secondary text dimmed but readable (the generic contrast
+    # fixer makes everything full-strength, removing weekend/other-month cues).
+    muted_cal = to_hex(mix(fg_rgb, bg_rgb, 0.35))
+    muted_rules = (
+        (r'\.calendar \.calendar-day\.calendar-weekend', r'#[0-9A-Fa-f]{6}',
+         muted_cal),
+        (r'\.calendar \.calendar-week-number', r'#[0-9A-Fa-f]{6}',
+         muted_cal),
+        (r'\.calendar \.calendar-day\.calendar-other-month\.calendar-weekend',
+         r'rgba\([^)]+\)', 'rgba(%d,%d,%d,0.45)' % fg_rgb),
+        (r'\.calendar \.calendar-day\.calendar-other-month',
+         r'rgba\([^)]+\)', 'rgba(%d,%d,%d,0.45)' % fg_rgb),
+        (r'\.calendar \.calendar-month-header \.calendar-month-label',
+         r'#[0-9A-Fa-f]{6}(?:\s*!important)?', fg + ' !important'),
+        (r'\.calendar \.calendar-day-heading',
+         r'#[0-9A-Fa-f]{6}(?:\s*!important)?', muted_cal + ' !important'),
+    )
+    for sel, pattern, value in muted_rules:
+        text_css = re.sub(r'(' + sel + r'\s*\{[^}]*?color:\s*)' + pattern,
+                          lambda m, v=value: m.group(1) + v, text_css, count=1)
+
+    # Date menu today label: readable, but not full-strength black.
+    text_css = re.sub(r'(\.datemenu-today-button \.date-label\s*\{[^}]*?color:\s*)#[0-9A-Fa-f]{6}',
+                      r'\g<1>' + muted_cal, text_css, count=1)
+    text_css = re.sub(r'(\.datemenu-today-button \.day-label\s*\{[^}]*?color:\s*)(#[0-9A-Fa-f]{6}|-st-accent-color)',
+                      r'\g<1>-st-accent-color', text_css, count=1)
+    return text_css
+
+
+def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None):
     """Simple dark->light conversion: neutrals inverted, colored hues lightened slightly."""
     sentinel = "__GNOME_THEMES_ACCENT_FG__"
     bg_sentinel = "__GNOME_THEMES_BG__"
@@ -405,53 +477,10 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None, accent=None)
                     text_css = re.sub(r'(@define-color\s+' + cname + r'\s+)#[0-9A-Fa-f]{6}',
                                       r'\g<1>' + alt_bg, text_css, count=1)
 
-            # GNOME Shell light mode: use exact palette background for main shell surfaces.
+            # GNOME Shell has its own set of light-mode surface/calendar rules.
             if "gnome-shell.css" in path:
-                for sel in (r'#panel', r'#overviewGroup',
-                            r'\.popup-menu-content,\.candidate-popup-content',
-                            r'\.modal-dialog'):
-                    text_css = re.sub(r'(' + sel + r'\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
-                                      r'\g<1>' + bg, text_css, count=1)
-                dock_bg = to_hex(mix(bg_rgb, fg_rgb, 0.16))
-                for sel in (r'#dashtodockContainer \.dash-background',
-                            r'#dash \.dash-background'):
-                    text_css = re.sub(r'(' + sel + r'\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
-                                      r'\g<1>' + dock_bg, text_css, count=1)
-                # Hover on light surfaces: st-lighten(light, x%) washes out; darken instead.
-                def flip_lighten(m):
-                    col = m.group(1)
-                    pct = m.group(2)
-                    try:
-                        if luminance(parse_hex(col)) > 0.6:
-                            return "st-darken(%s,%s%%)" % (col, pct)
-                    except ValueError:
-                        pass
-                    return m.group(0)
-                text_css = re.sub(r'st-lighten\((#[0-9A-Fa-f]{6}),\s*([0-9.]+)%\)', flip_lighten, text_css)
-
-                # Calendar: keep secondary text dimmed but readable (contrast fixer
-                # makes everything full-strength, which removes weekend/other-month cues).
-                muted_cal = to_hex(mix(fg_rgb, bg_rgb, 0.35))
-                muted_cal2 = to_hex(mix(fg_rgb, bg_rgb, 0.50))
-                text_css = re.sub(r'(\.calendar \.calendar-day\.calendar-weekend\s*\{[^}]*?color:\s*)#[0-9A-Fa-f]{6}',
-                                  r'\g<1>' + muted_cal, text_css, count=1)
-                text_css = re.sub(r'(\.calendar \.calendar-week-number\s*\{[^}]*?color:\s*)#[0-9A-Fa-f]{6}',
-                                  r'\g<1>' + muted_cal, text_css, count=1)
-                text_css = re.sub(r'(\.calendar \.calendar-day\.calendar-other-month\s*\{[^}]*?color:\s*)rgba\([^)]+\)',
-                                  r'\g<1>rgba(%d,%d,%d,0.45)' % fg_rgb, text_css, count=1)
-                text_css = re.sub(r'(\.calendar \.calendar-day\.calendar-other-month\.calendar-weekend\s*\{[^}]*?color:\s*)rgba\([^)]+\)',
-                                  r'\g<1>rgba(%d,%d,%d,0.45)' % fg_rgb, text_css, count=1)
-                # Month label: ensure strong, clean header.
-                text_css = re.sub(r'(\.calendar \.calendar-month-header \.calendar-month-label\s*\{[^}]*?color:\s*)#[0-9A-Fa-f]{6}(?:\s*!important)?',
-                                  r'\g<1>' + fg + ' !important', text_css, count=1)
-                text_css = re.sub(r'(\.calendar \.calendar-day-heading\s*\{[^}]*?color:\s*)#[0-9A-Fa-f]{6}(?:\s*!important)?',
-                                  r'\g<1>' + muted_cal + ' !important', text_css, count=1)
-
-                # Date menu today label: keep readable on light background.
-                text_css = re.sub(r'(\.datemenu-today-button \.date-label\s*\{[^}]*?color:\s*)#[0-9A-Fa-f]{6}',
-                                  r'\g<1>' + muted_cal, text_css, count=1)
-                text_css = re.sub(r'(\.datemenu-today-button \.day-label\s*\{[^}]*?color:\s*)(#[0-9A-Fa-f]{6}|-st-accent-color)',
-                                  r'\g<1>-st-accent-color', text_css, count=1)
+                text_css = apply_shell_light_overrides(
+                    text_css, fg, bg, fg_rgb, bg_rgb)
             if text_css != original:
                 with open(path, "w", encoding="utf-8") as handle:
                     handle.write(text_css)
@@ -516,7 +545,9 @@ def recolor_tree(out_dir, mapping):
     def sub(match):
         return mapping.get(match.group(0).upper(), match.group(0))
 
-    skip = {"desktop-theme.cjs", "gui-experimental.cjs"}
+    # palette.json is authoritative state (read by install.sh/extension);
+    # never rewrite its hex values with canonical theme mappings.
+    skip = {"desktop-theme.cjs", "gui-experimental.cjs", "palette.json"}
     for folder, _dirs, files in os.walk(out_dir):
         for name in files:
             if name in skip:
@@ -584,8 +615,8 @@ def derive(preset, label, custom_hex=None):
 def replacement_map(v):
     """Longest tokens first so shorter ones cannot partially match."""
     pairs = [
-        ("ThemeDeck", v["theme"]),
         ("Papirus-ThemeDeck", v["icon"]),
+        ("ThemeDeck", v["theme"]),
         ("themedeck", v["opencode"]),
         ("#ED1515", v["accent"]),
         ("#ed1515", v["accent_lower"]),
@@ -618,7 +649,10 @@ def replacement_map(v):
 
 def render_text(text, pairs):
     for token, value in pairs:
-        text = text.replace(token, value)
+        # Identity pairs are no-ops for the default preset; skip the full
+        # string pass (the Shell CSS alone is 161 KB).
+        if token != value:
+            text = text.replace(token, value)
     return text
 
 
@@ -647,7 +681,7 @@ def render_opencode(src, dst, values):
     ramp = {str((i + 1) * 100): color for i, color in enumerate(values["ramp"])}
     data.setdefault("dark", {}).setdefault("hue", {})["accent"] = ramp
     # Light mode needs its own surface/text mapping; the dark base is unreadable.
-    light = json.loads(json.dumps(data["base"]))
+    light = copy.deepcopy(data["base"])
     light["text"]["base"] = "$hue.neutral.800"
     light["text"]["muted"] = "$hue.neutral.600"
     light["text"]["faint"] = "$hue.neutral.500"
@@ -724,7 +758,7 @@ def render_opencode(src, dst, values):
         "imageText": "$hue.accent.600",
         "codeBlock": "$hue.neutral.800",
     }
-    light["@dialog"] = json.loads(json.dumps(data["base"].get("@dialog", {})))
+    light["@dialog"] = copy.deepcopy(data["base"].get("@dialog", {}))
     # @dialog.background is a token group, not a colour string. Assigning a
     # bare "$hue.neutral.100" here makes OpenCode reject the whole theme with
     # '"$hue.neutral.100" is an invalid value'.
@@ -737,13 +771,13 @@ def render_opencode(src, dst, values):
         "base": "$hue.neutral.400",
     }
     for mode in ("dark", "light"):
-        hue = json.loads(json.dumps(data.get("dark", {}).get("hue", {})))
+        hue = copy.deepcopy(data.get("dark", {}).get("hue", {}))
         hue["accent"] = ramp
         # Keep full ramps so $hue.neutral.NNN references resolve in OpenCode.
         if isinstance(hue.get("gray"), dict):
-            hue["neutral"] = json.loads(json.dumps(hue["gray"]))
+            hue["neutral"] = copy.deepcopy(hue["gray"])
         if isinstance(hue.get("cyan"), dict):
-            hue["interactive"] = json.loads(json.dumps(hue["cyan"]))
+            hue["interactive"] = copy.deepcopy(hue["cyan"])
         if mode == "light":
             data["light"] = {"hue": hue, **light}
         else:
@@ -1127,12 +1161,7 @@ def main():
     # Follow GNOME color-scheme. Explicit prefer-light/dark wins; "default"
     # follows the palette's own tone so Shell matches the selected theme.
     is_light = (luminance(parse_hex(term["Background"])) > 0.5) if term else False
-    try:
-        scheme = subprocess.check_output(
-            ['gsettings', 'get', 'org.gnome.desktop.interface', 'color-scheme'],
-            text=True).strip().strip("'")
-    except Exception:
-        scheme = ''
+    scheme = current_scheme()
     if scheme == 'prefer-light':
         is_light = True
     elif scheme == 'prefer-dark':
@@ -1162,9 +1191,7 @@ def main():
         if term:
             protect += [term.get("Color7"), term.get("Color15")]
         lighten_css_tree(out, colors["fg"], values["accent_fg"],
-                         colors["bg"],
-                         protect=protect,
-                         accent=values.get("accent"))
+                         colors["bg"], protect=protect)
         render_btop_light(os.path.join(out, "btop", values["btop"] + ".theme"),
                           values, colors)
 

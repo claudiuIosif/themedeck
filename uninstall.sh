@@ -46,7 +46,6 @@ fi
 # Older installers did not record whole directories, so clean up any of our
 # artifacts that are still present and were not restored from a backup.
 for f in "$THEME_DIR" "$ICON_DIR" \
-         "$HOME/.local/share/icons/Papirus-Aura-Red" \
          "$HOME/.local/share/icons/Papirus-ThemeDeck"; do
   [[ -e "$f" || -L "$f" ]] || continue
   if ! grep -qF -- "$f|" "$MANIFEST" 2>/dev/null; then
@@ -108,8 +107,22 @@ gnome-extensions disable themedeck@local 2>/dev/null || true
 rm -rf "$HOME/.local/share/gnome-shell/extensions/themedeck@local" \
        "$HOME/.config/opencode/plugins/themedeck-desktop"
 rm -f "$HOME/.config/opencode/themes/themedeck.json"
-gsettings reset org.gnome.desktop.interface color-scheme 2>/dev/null || true
-gsettings reset org.gnome.desktop.interface accent-color 2>/dev/null || true
+# Restore the accent/scheme the user had before ThemeDeck (not a blind reset).
+if [[ -f "$STATE/gsettings-prev.txt" ]]; then
+  while IFS='|' read -r key value; do
+    [[ -z "$key" ]] && continue
+    gsettings set org.gnome.desktop.interface "$key" "$value" 2>/dev/null || \
+      gsettings reset org.gnome.desktop.interface "$key" 2>/dev/null || true
+  done < "$STATE/gsettings-prev.txt"
+else
+  gsettings reset org.gnome.desktop.interface color-scheme 2>/dev/null || true
+  gsettings reset org.gnome.desktop.interface accent-color 2>/dev/null || true
+fi
+# Re-enable the Aura daemon only if ThemeDeck disabled it.
+if [[ -f "$STATE/aura-daemon-disabled" ]] && \
+   systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
+  systemctl --user enable --now aura-theme-daemon.service >/dev/null 2>&1 || true
+fi
 gsettings reset org.gnome.desktop.interface gtk-theme 2>/dev/null || true
 gsettings reset org.gnome.desktop.interface icon-theme 2>/dev/null || true
 gsettings reset org.gnome.shell.extensions.user-theme name 2>/dev/null || true

@@ -23,7 +23,7 @@ Based on the **Breath Silverfox** terminal colors:
 | --- | --- |
 | GNOME Shell | `ThemeDeck` theme: quick-settings toggles and arrows use `#ED1515`, with distinct hover/pressed/focus states |
 | GTK4 / libadwaita | full CSS override in `~/.config/gtk-4.0/gtk.css` (and `gtk-dark.css` linked to it) |
-| GTK3 | `~/.config/gtk-3.0/gtk.css` with red switches and Aura surfaces |
+| GTK3 | `~/.config/gtk-3.0/gtk.css` with palette-derived surfaces |
 | Icons | Not shipped in this MIT-clean repo (Papirus-derived assets removed for now) |
 | Firefox | `userChrome.css` + `color.css` for the active Flatpak profile; signed Kit theme kept, mascot recolored inside the CSS |
 | OpenCode | `themedeck` theme selected in `cli.json` |
@@ -34,7 +34,7 @@ Based on the **Breath Silverfox** terminal colors:
 | Dhruva dock | dark surfaces `#2E3439` / `#3A4049`, red indicators |
 | Flatpak | read-only access to theme/config dirs, `GTK_THEME` unset |
 
-GNOME settings applied: accent `red` (default), GTK theme `ThemeDeck`, shell theme `ThemeDeck`. Color scheme follows GNOME Settings (light/dark). Icon theme is not set by default in this MIT-clean repo.
+GNOME settings applied: accent `red` (default), GTK theme `ThemeDeck`, shell theme `ThemeDeck`. Colour scheme follows GNOME Settings: `prefer-dark` / `prefer-light` are explicit, while `default` follows the selected palette's own tone. Icon theme is not set by default in this MIT-clean repo.
 
 ## Requirements
 
@@ -54,9 +54,9 @@ chmod +x install.sh uninstall.sh
 ./install.sh
 ```
 
-The installer reloads GTK/Shell stylesheets. Firefox and OpenCode are **not** restarted by default — add `--restart-apps` if you want that. A logout/login is only needed for a newly installed GNOME Shell extension on Wayland.
+The installer reloads GTK/Shell stylesheets. Firefox and OpenCode are **not** restarted by default — add `--restart-apps` if you want that. On Wayland, a logout/login is needed after installing or updating the GNOME Shell extension (Shell caches its JavaScript).
 
-The installer backs up everything it replaces into `~/.local/share/themedeck/backups.txt` and disables the Aura sync daemon so it cannot overwrite the custom accent.
+The installer backs up everything it replaces into `~/.local/share/themedeck/backups.txt`, saves your original accent/scheme for uninstall, and disables the Aura sync daemon so it cannot overwrite the custom accent (uninstall re-enables it if ThemeDeck disabled it).
 
 ## Compatibility
 
@@ -101,7 +101,7 @@ Text drawn on top of the accent is chosen by real WCAG contrast (white or dark),
 
 ## GNOME Shell picker extension
 
-Installed by default: `./install.sh` puts `themedeck@local` into `~/.local/share/gnome-shell/extensions/` and enables it. Use `--no-extension` to skip it. It adds a panel button with a single scrollable **Theme** menu containing all 244 Ptyxis themes. There is no accent selector in the extension: the accent comes from **GNOME Settings → Appearance → Accent Color** and changing it re-applies the current theme automatically. Selecting a theme runs the installer asynchronously, marks the current choice and reloads GTK/Shell stylesheets, then asks for a logout/login. The source lives in `gnome-shell-extension/`. On Wayland a freshly installed extension is only discovered by GNOME Shell at the next login (there is no live Shell restart).
+Installed by default: `./install.sh` puts `themedeck@local` into `~/.local/share/gnome-shell/extensions/` and enables it. Use `--no-extension` to skip it. It adds a panel button with a single scrollable **Theme** menu containing all 244 Ptyxis themes. There is no accent selector in the extension: the accent comes from **GNOME Settings → Appearance → Accent Color** and changing it re-applies the current theme automatically. Selecting a theme runs the installer asynchronously, marks the current choice and reloads GTK/Shell stylesheets, then asks for a logout/login. The source lives in `gnome-shell-extension/`. On Wayland a freshly installed or updated extension is only discovered by GNOME Shell at the next login (there is no live Shell restart).
 
 ## Uninstall
 

@@ -180,8 +180,10 @@ function themeColors(name, light, cache) {
         // In light mode, keep already-light palettes as-is; tint dark palettes.
         if (light) {
             const srcRgb = [1,3,5].map(i => parseInt((data['Background'] || fallback.bg).slice(i,i+2),16)/255);
-            const srcLum = 0.2126*srcRgb[0] + 0.7152*srcRgb[1] + 0.0722*srcRgb[2];
-            if (srcLum > 0.6) {
+            // Same HSL lightness test as render.py: already-light palettes keep
+            // their own identity instead of being re-tinted toward white.
+            const srcLightness = (Math.max(...srcRgb) + Math.min(...srcRgb)) / 2;
+            if (srcLightness > 0.6) {
                 bg = data['Background'] || fallback.bg;
                 fg = data['Foreground'] || fallback.fg;
             } else {
@@ -299,8 +301,8 @@ export default class ThemeDeckExtension extends Extension {
                 this._current = readJson(STATE) || this._current;
                 this._lastColorScheme = this._styleSettings?.get_string('color-scheme')
                     ?? this._lastColorScheme;
-                // Refresh list colors immediately for the new mode.
-                this._buildMenu();
+                // Refresh list colors in place: no need to recreate 244 items.
+                this._refreshThemeColors();
                 if (this._busy) {
                     this._pendingSchemeApply = true;
                     return;
@@ -375,7 +377,9 @@ export default class ThemeDeckExtension extends Extension {
             this._accentSettings?.disconnect(this._accentChangedId);
             this._accentChangedId = 0;
         }
-        if (this._styleChangedId && this._styleSettings !== this._accentSettings) {
+        // _styleSettings is the same object as _accentSettings, so the old
+        // inequality guard never fired and the callback stayed connected.
+        if (this._styleChangedId) {
             this._styleSettings?.disconnect(this._styleChangedId);
         }
         this._styleChangedId = 0;
@@ -388,6 +392,22 @@ export default class ThemeDeckExtension extends Extension {
         invalidateRepoCache();
         // No uninstall on disable: GNOME calls disable() at logout, which would
         // wipe the theme/state. Use ./uninstall.sh explicitly to restore.
+    }
+
+    _refreshThemeColors() {
+        if (!this._indicator || !this._themeItems?.length)
+            return;
+        const light = isLightMode(this._accentSettings);
+        this._lastColorScheme = this._accentSettings?.get_string('color-scheme');
+        this._paletteColorCacheKey = light ? '1' : '0';
+        this._paletteColorCache = new Map();
+        for (const entry of this._themeItems) {
+            const c = themeColors(entry.name, light, this._paletteColorCache);
+            entry.c = c;
+            entry.hoverBg = previewHex(c.bg, c.fg, 0.07);
+            entry.activeBg = previewHex(c.bg, c.fg, 0.11);
+            this._styleItem(entry);
+        }
     }
 
     _buildMenu() {
@@ -405,8 +425,10 @@ export default class ThemeDeckExtension extends Extension {
 
         if (this._fixedSearchItem) {
             this._fixedSearchItem.get_parent()?.remove_child(this._fixedSearchItem);
+            this._fixedSearchItem.destroy();
             this._fixedSearchItem = null;
         }
+        this._searchEntry = null;
 
         this._searchEntry = new St.Entry({
             hint_text: 'Search themes...',
