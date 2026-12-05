@@ -316,10 +316,17 @@ export default class ThemeDeckExtension extends Extension {
 
         // Wallpaper-driven mode: watch both the light and dark wallpaper keys.
         this._wallpaperMode = readJson(WALLPAPER_STATE)?.enabled === true;
-        this._wallpaperChangedId = this._accentSettings.connect(
+        // Wallpaper keys live in org.gnome.desktop.background, NOT interface.
+        this._backgroundSettings = new Gio.Settings({
+            schema_id: 'org.gnome.desktop.background',
+        });
+        this._wallpaperChangedId = this._backgroundSettings.connect(
             'changed::picture-uri', () => this._onWallpaperChanged());
-        this._wallpaperDarkChangedId = this._accentSettings.connect(
-            'changed::picture-uri-dark', () => this._onWallpaperChanged());
+        this._wallpaperDarkChangedId =
+            this._backgroundSettings.settings_schema.has_key('picture-uri-dark')
+                ? this._backgroundSettings.connect('changed::picture-uri-dark',
+                    () => this._onWallpaperChanged())
+                : 0;
 
         this._buildMenu();
         this._menuOpenId = this._indicator.menu.connect(
@@ -394,9 +401,11 @@ export default class ThemeDeckExtension extends Extension {
             this._styleSettings?.disconnect(this._styleChangedId);
         }
         if (this._wallpaperChangedId) {
-            this._accentSettings?.disconnect(this._wallpaperChangedId);
-            this._accentSettings?.disconnect(this._wallpaperDarkChangedId);
+            this._backgroundSettings?.disconnect(this._wallpaperChangedId);
+            if (this._wallpaperDarkChangedId)
+                this._backgroundSettings?.disconnect(this._wallpaperDarkChangedId);
         }
+        this._backgroundSettings = null;
         if (this._wallpaperTimer) {
             GLib.source_remove(this._wallpaperTimer);
             this._wallpaperTimer = 0;
@@ -453,7 +462,7 @@ export default class ThemeDeckExtension extends Extension {
                 { style_class: 'themedeck-wallpaper-switch' });
             this._wallpaperSwitch.connect('toggled', (_, on) => this._setWallpaperMode(on));
         } else {
-            this._wallpaperSwitch.setToggleState(this._wallpaperMode === true);
+            this._wallpaperSwitch.state = this._wallpaperMode === true;
         }
         const switchActor = this._wallpaperSwitch.actor;
         switchActor.get_parent()?.remove_child(switchActor);
@@ -584,15 +593,15 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _currentWallpaperUri() {
-        if (!this._accentSettings)
+        if (!this._backgroundSettings || !this._accentSettings)
             return '';
         const scheme = this._accentSettings.get_string('color-scheme');
-        if (scheme === 'prefer-dark') {
-            const dark = this._accentSettings.get_string('picture-uri-dark');
-            if (dark)
-                return dark;
+        if (scheme === 'prefer-dark' &&
+            this._backgroundSettings.settings_schema.has_key('picture-uri-dark') &&
+            this._backgroundSettings.get_string('picture-uri-dark')) {
+            return this._backgroundSettings.get_string('picture-uri-dark');
         }
-        return this._accentSettings.get_string('picture-uri');
+        return this._backgroundSettings.get_string('picture-uri');
     }
 
     _onWallpaperChanged() {
@@ -608,6 +617,10 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _setWallpaperMode(on) {
+        // setToggleState() emits 'toggled' too; without this guard the
+        // rebuild below re-enters this handler forever.
+        if (on === this._wallpaperMode)
+            return;
         const state = readJson(WALLPAPER_STATE) || {};
         if (on && !state.lastTheme) {
             const current = readJson(STATE) || {};
@@ -621,7 +634,13 @@ export default class ThemeDeckExtension extends Extension {
             logError(e);
         }
         this._wallpaperMode = on;
-        this._buildMenu();
+        // Defer the rebuild so it does not run inside the switch's 'toggled'
+        // signal (which would fight the user's click).
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            if (this._indicator)
+                this._buildMenu();
+            return GLib.SOURCE_REMOVE;
+        });
         if (on)
             this._applyWallpaper();
         else if (state.lastTheme)
@@ -635,7 +654,7 @@ export default class ThemeDeckExtension extends Extension {
             return;
         }
         this._runInstall(
-            [GLib.build_filenamev([repoPath(), 'install.sh']), '--wallpaper', uri],
+            [GLib.build_filenamev([repoPath(), 'install.sh']), '-y', '--wallpaper', uri],
             'Wallpaper');
     }
 
