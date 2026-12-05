@@ -13,6 +13,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const HOME = GLib.get_home_dir();
 const STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'installed.json']);
+const WALLPAPER_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
 const DEFAULT_REPO = GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
 
 // The repo path comes from installed.json. Cache it: themeColors()/allPalettes()
@@ -283,7 +284,7 @@ export default class ThemeDeckExtension extends Extension {
         // re-apply when the user changes the accent from GNOME Settings.
         this._accentChangedId = this._accentSettings.connect(
             'changed::accent-color', () => {
-                if (this._busy || !this._current.terminal)
+                if (this._busy || this._wallpaperMode || !this._current.terminal)
                     return;
                 const accent = this._accentSettings.get_string('accent-color');
                 if (accent === this._expectedAccent)
@@ -307,8 +308,18 @@ export default class ThemeDeckExtension extends Extension {
                     this._pendingSchemeApply = true;
                     return;
                 }
-                this._apply(this._current.terminal);
+                if (this._wallpaperMode)
+                    this._applyWallpaper();
+                else
+                    this._apply(this._current.terminal);
             });
+
+        // Wallpaper-driven mode: watch both the light and dark wallpaper keys.
+        this._wallpaperMode = readJson(WALLPAPER_STATE)?.enabled === true;
+        this._wallpaperChangedId = this._accentSettings.connect(
+            'changed::picture-uri', () => this._onWallpaperChanged());
+        this._wallpaperDarkChangedId = this._accentSettings.connect(
+            'changed::picture-uri-dark', () => this._onWallpaperChanged());
 
         this._buildMenu();
         this._menuOpenId = this._indicator.menu.connect(
@@ -382,7 +393,19 @@ export default class ThemeDeckExtension extends Extension {
         if (this._styleChangedId) {
             this._styleSettings?.disconnect(this._styleChangedId);
         }
+        if (this._wallpaperChangedId) {
+            this._accentSettings?.disconnect(this._wallpaperChangedId);
+            this._accentSettings?.disconnect(this._wallpaperDarkChangedId);
+        }
+        if (this._wallpaperTimer) {
+            GLib.source_remove(this._wallpaperTimer);
+            this._wallpaperTimer = 0;
+        }
+        this._wallpaperSwitch?.destroy();
+        this._wallpaperSwitch = null;
         this._styleChangedId = 0;
+        this._wallpaperChangedId = 0;
+        this._wallpaperDarkChangedId = 0;
         this._accentSettings = null;
         this._styleSettings = null;
         this._installProc = null;
@@ -422,6 +445,26 @@ export default class ThemeDeckExtension extends Extension {
         const heading = new PopupMenu.PopupMenuItem('Theme', { reactive: false });
         heading.style_class = 'themedeck-heading';
         menu.addMenuItem(heading);
+
+        // Wallpaper mode toggle: fixed above the search box, outside the scroll view.
+        if (!this._wallpaperSwitch) {
+            this._wallpaperSwitch = new PopupMenu.PopupSwitchMenuItem(
+                'Generate from wallpaper', this._wallpaperMode === true,
+                { style_class: 'themedeck-wallpaper-switch' });
+            this._wallpaperSwitch.connect('toggled', (_, on) => this._setWallpaperMode(on));
+        } else {
+            this._wallpaperSwitch.setToggleState(this._wallpaperMode === true);
+        }
+        const switchActor = this._wallpaperSwitch.actor;
+        switchActor.get_parent()?.remove_child(switchActor);
+        if (menu._themeWrapper)
+            menu._themeWrapper.insert_child_at_index(switchActor, 0);
+
+        if (this._wallpaperMode) {
+            const generated = new PopupMenu.PopupMenuItem('From wallpaper', { reactive: false });
+            generated.setOrnament(PopupMenu.Ornament.CHECK);
+            menu.addMenuItem(generated);
+        }
 
         if (this._fixedSearchItem) {
             this._fixedSearchItem.get_parent()?.remove_child(this._fixedSearchItem);
@@ -537,6 +580,66 @@ export default class ThemeDeckExtension extends Extension {
             if (accentHex)
                 argv.push('--accent-hex', accentHex, '--name', 'GNOME');
         }
+        this._runInstall(argv, theme);
+    }
+
+    _currentWallpaperUri() {
+        if (!this._accentSettings)
+            return '';
+        const scheme = this._accentSettings.get_string('color-scheme');
+        if (scheme === 'prefer-dark') {
+            const dark = this._accentSettings.get_string('picture-uri-dark');
+            if (dark)
+                return dark;
+        }
+        return this._accentSettings.get_string('picture-uri');
+    }
+
+    _onWallpaperChanged() {
+        if (!this._wallpaperMode || this._busy || !this._indicator)
+            return;
+        if (this._wallpaperTimer)
+            GLib.source_remove(this._wallpaperTimer);
+        this._wallpaperTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 350, () => {
+            this._wallpaperTimer = 0;
+            this._applyWallpaper();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _setWallpaperMode(on) {
+        const state = readJson(WALLPAPER_STATE) || {};
+        if (on && !state.lastTheme) {
+            const current = readJson(STATE) || {};
+            state.lastTheme = current.terminal && current.terminal !== 'Wallpaper'
+                ? current.terminal : 'Breath Silverfox';
+        }
+        state.enabled = on;
+        try {
+            GLib.file_set_contents(WALLPAPER_STATE, JSON.stringify(state));
+        } catch (e) {
+            logError(e);
+        }
+        this._wallpaperMode = on;
+        this._buildMenu();
+        if (on)
+            this._applyWallpaper();
+        else if (state.lastTheme)
+            this._apply(state.lastTheme);
+    }
+
+    _applyWallpaper() {
+        const uri = this._currentWallpaperUri();
+        if (!uri || !this._indicator) {
+            Main.notify('ThemeDeck', 'No wallpaper is set.');
+            return;
+        }
+        this._runInstall(
+            [GLib.build_filenamev([repoPath(), 'install.sh']), '--wallpaper', uri],
+            'Wallpaper');
+    }
+
+    _runInstall(argv, label) {
         this._busy = true;
 
         let proc;
@@ -593,7 +696,7 @@ export default class ThemeDeckExtension extends Extension {
             if (this._indicator) {
                 this._updateCurrent();
                 Main.notify('ThemeDeck', ok
-                    ? theme + ' applied. GTK4/Firefox need a restart.'
+                    ? label + ' applied. GTK4/Firefox need a restart.'
                     : 'Install failed: ' + output.slice(-200));
             }
             this._busy = false;
@@ -610,7 +713,10 @@ export default class ThemeDeckExtension extends Extension {
                 (accentChanged || schemeChanged)) {
                 this._expectedAccent = pendingAccent;
                 this._lastColorScheme = pendingScheme ?? this._lastColorScheme;
-                this._apply(this._current.terminal);
+                if (this._wallpaperMode)
+                    this._applyWallpaper();
+                else
+                    this._apply(this._current.terminal);
             }
         });
     }

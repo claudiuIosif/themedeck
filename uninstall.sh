@@ -133,5 +133,5 @@ if command -v flatpak >/dev/null 2>&1; then
   echo "  flatpak override --user --reset"
 fi
 
-rm -rf "$STATE"
+rm -rf "$STATE"   # includes wallpaper.json and saved original settings
 echo "Done. Log out/in to apply."

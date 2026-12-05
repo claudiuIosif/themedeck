@@ -103,6 +103,19 @@ Text drawn on top of the accent is chosen by real WCAG contrast (white or dark),
 
 Installed by default: `./install.sh` puts `themedeck@local` into `~/.local/share/gnome-shell/extensions/` and enables it. Use `--no-extension` to skip it. It adds a panel button with a single scrollable **Theme** menu containing all 244 Ptyxis themes. There is no accent selector in the extension: the accent comes from **GNOME Settings → Appearance → Accent Color** and changing it re-applies the current theme automatically. Selecting a theme runs the installer asynchronously, marks the current choice and reloads GTK/Shell stylesheets, then asks for a logout/login. The source lives in `gnome-shell-extension/`. On Wayland a freshly installed or updated extension is only discovered by GNOME Shell at the next login (there is no live Shell restart).
 
+## Wallpaper-driven theme
+
+The picker has a **Generate from wallpaper** switch above the search box. When enabled, ThemeDeck extracts the dominant colours from the current wallpaper and renders a full theme from them (Shell, GTK, Firefox, btop, OpenCode, icons). Changing the wallpaper re-generates the theme automatically; switching it off restores the last manually selected palette.
+
+From the command line:
+
+```bash
+./install.sh -y --wallpaper 'file:///path/to/wallpaper.jpg'
+./install.sh -y --wallpaper ~/Pictures/wallpaper.png
+```
+
+Colour extraction uses GdkPixbuf (`python3-gi`), which ships with GNOME; no Pillow or ImageMagick is needed. The extracted palette is also installed as a Ptyxis palette named `Wallpaper`, so the terminal follows the same colours. Wallpaper mode state lives in `~/.local/share/themedeck/wallpaper.json` and is removed by `./uninstall.sh`.
+
 ## Uninstall
 
 ```bash

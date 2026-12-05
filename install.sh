@@ -42,6 +42,7 @@ PY
   echo "Terminal palettes: $(list_palettes | wc -l) available"
   echo "  ./install.sh --list-palettes         list them all"
   echo "  ./install.sh --palette 'Tokyo Night'  use a Ptyxis palette"
+  echo "  ./install.sh --wallpaper PATH|URI    derive colors from a wallpaper image"
   echo "  ./install.sh --no-extension          skip the Shell picker extension (installed by default)"
   echo "  ./install.sh --restart-apps          opt in to restarting Firefox/OpenCode after applying"
   echo "  ./install.sh --yes-all               apply to all detected optional apps without prompting (alias: -y, --skip-questions)"
@@ -251,6 +252,7 @@ ACCENT=""
 ACCENT_HEX=""
 NAME=""
 PALETTE=""
+WALLPAPER=""
 WITH_EXTENSION=1
 RESTART_APPS=0
 ASK_ALL=0
@@ -261,6 +263,7 @@ while [[ $# -gt 0 ]]; do
     --accent-hex)   ACCENT_HEX="${2:-}"; shift 2 ;;
     --name)         NAME="${2:-}"; shift 2 ;;
     --palette)      PALETTE="${2:-}"; shift 2 ;;
+    --wallpaper)    WALLPAPER="${2:-}"; shift 2 ;;
     --with-extension) WITH_EXTENSION=1; shift ;;
     --no-extension)   WITH_EXTENSION=0; shift ;;
     --restart-apps)    RESTART_APPS=1; shift ;;
@@ -294,7 +297,7 @@ if [[ -t 0 && -z "$ACCENT$ACCENT_HEX$NAME$PALETTE" ]]; then
 fi
 
 # Remember the last theme for plain `./install.sh` runs too.
-if [[ -z "$PALETTE" && -f "$STATE/theme.json" ]]; then
+if [[ -z "$PALETTE" && -z "$WALLPAPER" && -f "$STATE/theme.json" ]]; then
   PALETTE="$(python3 - "$STATE/theme.json" <<'PY' 2>/dev/null
 import json, sys
 try:
@@ -311,6 +314,7 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -n "$ACCENT_HEX" ]] && RENDER_ARGS+=(--accent-hex "$ACCENT_HEX")
 [[ -n "$NAME" ]] && RENDER_ARGS+=(--name "$NAME")
 [[ -n "$PALETTE" ]] && RENDER_ARGS+=(--palette "$PALETTE")
+[[ -n "$WALLPAPER" ]] && RENDER_ARGS+=(--wallpaper "$WALLPAPER")
 
 # Read the GNOME colour scheme once and share it with the renderer and the
 # embedded Python blocks instead of spawning gsettings repeatedly.
@@ -673,6 +677,7 @@ if [[ -n "$TERMINAL" && -n "$PTYXIS_BIN" ]]; then
     log "11/16  Ptyxis palette ($TERMINAL)"
     PDIR="$HOME/.local/share/org.gnome.Ptyxis/palettes"
     PSRC="$ROOT/palettes/$TERMINAL.palette"
+    [[ -f "$STAGE/palettes/$TERMINAL.palette" ]] && PSRC="$STAGE/palettes/$TERMINAL.palette"
     PTYXIS_NAME="$TERMINAL"
     # Remove previously copied palettes so only the active one remains.
     if [[ -f "$STATE/ptyxis-copied.txt" ]]; then

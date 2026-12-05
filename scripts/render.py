@@ -16,6 +16,8 @@ import shutil
 import subprocess
 import sys
 
+from wallpaper_colors import extract_colors, palette_text
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PALETTES_DIR = os.path.join(ROOT, "palettes")
 
@@ -550,7 +552,7 @@ def recolor_tree(out_dir, mapping):
     skip = {"desktop-theme.cjs", "gui-experimental.cjs", "palette.json"}
     for folder, _dirs, files in os.walk(out_dir):
         for name in files:
-            if name in skip:
+            if name in skip or name.endswith('.palette'):
                 continue
             path = os.path.join(folder, name)
             if os.path.islink(path):
@@ -1062,6 +1064,7 @@ def main():
     parser.add_argument("--accent-hex", help="custom accent as #RRGGBB")
     parser.add_argument("--name", help="theme label for a custom accent")
     parser.add_argument("--palette", help="Ptyxis palette name (see --list-palettes)")
+    parser.add_argument("--wallpaper", help="wallpaper path or file:// URI; derive the palette from its colors")
     parser.add_argument("--list-palettes", action="store_true",
                         help="print all available Ptyxis palettes and exit")
     parser.add_argument("--out", required=True, help="staging directory")
@@ -1070,11 +1073,20 @@ def main():
     if args.list_palettes:
         print("\n".join(list_ptyxis_palettes()))
         return
+    if args.wallpaper and args.palette:
+        sys.exit("render.py: --wallpaper and --palette are mutually exclusive")
 
     with open(os.path.join(ROOT, "palette.json"), encoding="utf-8") as handle:
         palette = json.load(handle)
 
-    term = load_ptyxis_palette(args.palette) if args.palette else None
+    wallpaper_colors = None
+    if args.wallpaper:
+        wallpaper_colors = extract_colors(args.wallpaper)
+        args.accent_hex = wallpaper_colors['accent']
+        args.name = 'Wallpaper'
+        args.accent = None
+
+    term = load_ptyxis_palette(args.palette) if args.palette else wallpaper_colors
     if not args.accent and not args.accent_hex and not args.name:
         if args.palette:
             # Pick the closest GNOME named accent so Shell/GTK4/libadwaita match.
@@ -1116,13 +1128,22 @@ def main():
         values = derive({}, label, palette_accent(term))
         values["preset"] = "ptyxis:" + args.palette
     if term:
-        values["terminal"] = args.palette
+        values["terminal"] = args.palette or ("Wallpaper" if args.wallpaper else None)
+    if args.wallpaper:
+        values["preset"] = "wallpaper"
+        values["terminal"] = "Wallpaper"
 
     pairs = replacement_map(values)
     out = os.path.abspath(args.out)
     if os.path.exists(out):
         shutil.rmtree(out)
     os.makedirs(out)
+    if args.wallpaper:
+        # Ship a Ptyxis palette with the same colours so the terminal matches.
+        os.makedirs(os.path.join(out, "palettes"), exist_ok=True)
+        with open(os.path.join(out, "palettes", "Wallpaper.palette"), "w",
+                  encoding="utf-8") as handle:
+            handle.write(palette_text(wallpaper_colors))
 
     def place(src, dst):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
