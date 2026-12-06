@@ -11,6 +11,8 @@ import os
 import sys
 from urllib.parse import unquote, urlparse
 
+from color_utils import adjust, contrast, luminance, parse_hex, to_hex
+
 
 def image_path(uri):
     if uri.startswith('file://'):
@@ -18,16 +20,32 @@ def image_path(uri):
     return os.path.expanduser(uri)
 
 
-def luminance(rgb):
-    def channel(v):
-        v /= 255.0
-        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-    r, g, b = (channel(v) for v in rgb)
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-
 def saturation(rgb):
     return colorsys.rgb_to_hsv(*(v / 255 for v in rgb))[1]
+
+
+def with_luminance(rgb, target):
+    """Change lightness only, keeping the extracted hue and saturation."""
+    h, l, s = colorsys.rgb_to_hls(*(v / 255 for v in rgb))
+    target = min(0.995, max(0.005, target))
+    lo, hi = 0.0, 1.0
+    for _ in range(28):
+        mid = (lo + hi) / 2
+        candidate = colorsys.hls_to_rgb(h, mid, s)
+        # colorsys returns 0..1; luminance() expects 0..255 channels.
+        if luminance(tuple(v * 255 for v in candidate)) < target:
+            lo = mid
+        else:
+            hi = mid
+    return tuple(int(round(v * 255))
+                 for v in colorsys.hls_to_rgb(h, hi, s))
+
+
+def readable(rgb, bg, target=8.0):
+    """Same contrast rule as render.py: lift toward white or black as needed."""
+    if contrast(rgb, bg) >= target:
+        return rgb
+    return parse_hex(adjust(to_hex(rgb), to_hex(bg), target))
 
 
 def dist2(a, b):
@@ -121,19 +139,28 @@ def extract_colors(uri):
     dark = avg_lum < 0.5
 
     bg = closest(clusters, 0.12 if dark else 0.90)
-    fg = closest(clusters, 0.88 if dark else 0.12)
+    # Wallpapers seldom contain a deep black or a pure white. Force the
+    # background into the range the rest of ThemeDeck assumes, preserving hue.
+    bg = with_luminance(bg, 0.015 if dark else 0.94)
+    fg = readable(closest(clusters, 0.88 if dark else 0.12), bg, 10.0)
     accent_cluster = max(
         (c for c, _ in clusters if 0.15 < luminance(c) < 0.85),
         key=saturation, default=max((c for c, _ in clusters), key=saturation))
-    accent = tuple(int(v) for v in accent_cluster)
-    muted = tuple(int(bg[i] * 0.55 + fg[i] * 0.45) for i in range(3))
+    accent = readable(tuple(int(v) for v in accent_cluster), bg, 4.5)
+    muted = readable(tuple(int(bg[i] * 0.55 + fg[i] * 0.45) for i in range(3)),
+                     bg, 4.5)
 
-    ansi = [bg, to_rgb('#CC0000'), to_rgb('#00A600'), to_rgb('#F67400'),
-            to_rgb('#1D99F3'), to_rgb('#9B59B6'), to_rgb('#1ABC9C'), fg]
+    # Same ANSI base as the bundled palettes, but contrast-adjusted so syntax
+    # colours are never invisible on the generated background.
+    ansi = [bg] + [readable(to_rgb(value), bg, 3.0) for value in
+                   ('#CC0000', '#00A600', '#F67400', '#1D99F3',
+                    '#9B59B6', '#1ABC9C')] + [fg]
     for idx in range(8):
-        ansi.append(shifted(ansi[idx], value_scale=1.15) if idx not in (0, 7)
+        ansi.append(shifted(ansi[idx], value_scale=1.15 if dark else 0.82)
+                    if idx not in (0, 7)
                     else (muted if idx == 0 else
-                          tuple(min(255, int(v * 1.1)) for v in fg)))
+                          readable(tuple(min(255, int(v * 1.1)) for v in fg),
+                                   bg, 10.0)))
 
     result = {
         'Background': to_hex(bg),

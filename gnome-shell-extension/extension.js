@@ -578,6 +578,10 @@ export default class ThemeDeckExtension extends Extension {
             Main.notify('ThemeDeck', 'An install is already running.');
             return;
         }
+        // Selecting a theme in the picker means the user wants that palette,
+        // so wallpaper mode switches itself off automatically.
+        if (fromPicker && this._wallpaperMode)
+            this._setWallpaperMode(false, false, theme);
 
         // render.py picks the closest GNOME accent for the palette and writes
         // it through install.sh. Only pass an explicit hex when the user has
@@ -616,7 +620,7 @@ export default class ThemeDeckExtension extends Extension {
         });
     }
 
-    _setWallpaperMode(on) {
+    _setWallpaperMode(on, restore = true, lastTheme = null) {
         // setToggleState() emits 'toggled' too; without this guard the
         // rebuild below re-enters this handler forever.
         if (on === this._wallpaperMode)
@@ -627,6 +631,9 @@ export default class ThemeDeckExtension extends Extension {
             state.lastTheme = current.terminal && current.terminal !== 'Wallpaper'
                 ? current.terminal : 'Breath Silverfox';
         }
+        // Remember the manually picked theme so toggling back on can restore it.
+        if (!on && lastTheme)
+            state.lastTheme = lastTheme;
         state.enabled = on;
         try {
             GLib.file_set_contents(WALLPAPER_STATE, JSON.stringify(state));
@@ -634,8 +641,10 @@ export default class ThemeDeckExtension extends Extension {
             logError(e);
         }
         this._wallpaperMode = on;
-        // Defer the rebuild so it does not run inside the switch's 'toggled'
-        // signal (which would fight the user's click).
+        // Update the switch immediately; rebuild the menu out of the
+        // 'toggled' signal so it cannot fight the user's click.
+        if (this._wallpaperSwitch)
+            this._wallpaperSwitch.state = on;
         GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
             if (this._indicator)
                 this._buildMenu();
@@ -643,7 +652,7 @@ export default class ThemeDeckExtension extends Extension {
         });
         if (on)
             this._applyWallpaper();
-        else if (state.lastTheme)
+        else if (restore && state.lastTheme)
             this._apply(state.lastTheme);
     }
 

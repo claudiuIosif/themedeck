@@ -105,7 +105,7 @@ Installed by default: `./install.sh` puts `themedeck@local` into `~/.local/share
 
 ## Wallpaper-driven theme
 
-The picker has a **Generate from wallpaper** switch above the search box. When enabled, ThemeDeck extracts the dominant colours from the current wallpaper and renders a full theme from them (Shell, GTK, Firefox, btop, OpenCode, icons). Changing the wallpaper re-generates the theme automatically; switching it off restores the last manually selected palette.
+The picker has a **Generate from wallpaper** switch above the search box. When enabled, ThemeDeck extracts the dominant colours from the current wallpaper and renders a full theme from them (Shell, GTK, Firefox, btop, OpenCode, icons). Changing the wallpaper re-generates the theme automatically; selecting any theme from the list switches it off and applies that palette, while switching it off manually restores the last manually selected palette. Extracted background/foreground/accent colours are contrast-adjusted (using the same contrast functions as the renderer) so text stays readable even when the wallpaper has no very dark or very light pixels.
 
 From the command line:
 
