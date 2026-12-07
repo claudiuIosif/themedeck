@@ -270,9 +270,9 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
         return to_hex(tuple(int(round(v*255)) for v in _cs.hls_to_rgb(_h,nl,ns)))
     # light mode (l>0.5): darker surfaces; dark mode would be lighter
     if _l > 0.5:
-        card_bg = _tone(-0.14, 0.03)
-        card_bg_hover = _tone(-0.18, 0.03)
-        container_bg = _tone(-0.06, 0.01)
+        card_bg = _tone(-0.10, 0.02)
+        card_bg_hover = _tone(-0.14, 0.03)
+        container_bg = _tone(-0.05, 0.01)
     else:
         card_bg = _tone(0.10, 0.0)
         card_bg_hover = _tone(0.14, 0.0)
@@ -294,12 +294,14 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     text_css = re.sub(
         r'(\.quick-toggle:not\(:checked\):hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:hover\s*\{[^}]*background-color:\s*)[^;!]+',
         r'\g<1>' + card_bg_hover, text_css, count=1)
+    active_bg = _tone(-0.16, 0.03) if _l > 0.5 else to_hex(mix(bg_rgb, fg_rgb, 0.24))
+    active_hover_bg = _tone(-0.20, 0.03) if _l > 0.5 else to_hex(mix(bg_rgb, fg_rgb, 0.28))
     text_css = re.sub(
         r'(\.quick-toggle:not\(:checked\):active,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:active,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:active\s*\{[^}]*background-color:\s*)[^;!]+',
-        r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.24)), text_css, count=1)
+        r'\g<1>' + active_bg, text_css, count=1)
     text_css = re.sub(
         r'(\.quick-toggle:not\(:checked\):active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:active:hover\s*\{[^}]*background-color:\s*)[^;!]+',
-        r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.28)), text_css, count=1)
+        r'\g<1>' + active_hover_bg, text_css, count=1)
 
     # Keep borders stock (no forced border).
 
