@@ -1148,6 +1148,7 @@ def main():
 
     wallpaper_colors = None
     wallpaper_light_source = False
+    wallpaper_term = None
     if args.wallpaper:
         # Always extract a dark-tinted source; the lighten pipeline converts
         # it for light/default mode (one conversion, no double-lighten).
@@ -1155,6 +1156,9 @@ def main():
         args.accent_hex = wallpaper_colors['accent']
         args.name = 'Wallpaper'
         args.accent = None
+        scheme = current_scheme()
+        want_light = scheme != 'prefer-dark'
+        wallpaper_term = extract_colors(args.wallpaper, dark=not want_light)
 
     term = load_ptyxis_palette(args.palette) if args.palette else wallpaper_colors
     if not args.accent and not args.accent_hex and not args.name:
@@ -1213,7 +1217,7 @@ def main():
         os.makedirs(os.path.join(out, "palettes"), exist_ok=True)
         with open(os.path.join(out, "palettes", "Wallpaper.palette"), "w",
                   encoding="utf-8") as handle:
-            handle.write(palette_text(wallpaper_colors))
+            handle.write(palette_text(wallpaper_term or wallpaper_colors))
 
     def place(src, dst):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
