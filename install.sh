@@ -233,14 +233,14 @@ should_apply() {
   fi
   local ans
   while true; do
-    printf 'Apply theme to %s? [Y/n/a=all/s=skip-all]: ' "$label"
+    printf 'Apply theme to %s? [A/y/n/s=skip-all]: ' "$label"
     read -r ans || { echo; return 0; }
     case "${ans,,}" in
-      ""|y|yes) return 0 ;;
+      ""|a|all) ASK_ALL=1; return 0 ;;
+      y|yes) return 0 ;;
       n|no) return 1 ;;
-      a|all) ASK_ALL=1; return 0 ;;
       s|skip|skip-all|none) ASK_NONE=1; return 1 ;;
-      *) echo "  Please answer y, n, a (all), or s (skip all)." ;;
+      *) echo "  Please answer a (all, default), y, n, or s (skip all)." ;;
     esac
   done
 }
