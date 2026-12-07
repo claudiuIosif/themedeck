@@ -302,12 +302,12 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
         r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.28)), text_css, count=1)
 
     # Broad fallback for GNOME 49 selector variants.
+    def _qt_bg(m):
+        return m.group(1) + card_bg + ' !important'
+    # Catch any quick-toggle background rule that is not :checked
     text_css = re.sub(
-        r'(\.quick-toggle\.button:not\(:checked\)[^{}]*\{[^}]*background-color:\s*)[^;!]+',
-        r'\g<1>' + card_bg + ' !important', text_css, count=1)
-    text_css = re.sub(
-        r'(\.quick-menu-toggle \.quick-toggle:not\(:checked\)[^{}]*\{[^}]*background-color:\s*)[^;!]+',
-        r'\g<1>' + card_bg + ' !important', text_css, count=1)
+        r'(\.quick-toggle(?![^{}]*:checked)[^{}]*\{[^}]*background-color:\s*)(#[0-9A-Fa-f]{6}|st-[^;]+)',
+        _qt_bg, text_css)
 
     # Visible borders for quick settings in light mode.
     border_col = to_hex(mix(bg_rgb, fg_rgb, 0.22))
