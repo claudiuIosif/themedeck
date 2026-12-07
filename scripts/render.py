@@ -1210,10 +1210,8 @@ def main():
     elif scheme == 'prefer-dark':
         is_light = False
     elif args.wallpaper and wallpaper_colors:
-        # For wallpaper mode, "default" means light/white with tint unless the
-        # wallpaper is very dark AND the user has no light preference. Safer to
-        # prefer a white tinted result, which matches the requested behavior.
-        is_light = True
+        # For wallpaper mode, "default" follows the wallpaper's tone.
+        is_light = not wallpaper_colors.get('wallpaper_dark', True)
 
     if term:
         recolor_term = term
