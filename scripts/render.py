@@ -1230,12 +1230,7 @@ def main():
     if os.path.exists(out):
         shutil.rmtree(out)
     os.makedirs(out)
-    if args.wallpaper:
-        # Ship a Ptyxis palette with the same colours so the terminal matches.
-        os.makedirs(os.path.join(out, "palettes"), exist_ok=True)
-        with open(os.path.join(out, "palettes", "Wallpaper.palette"), "w",
-                  encoding="utf-8") as handle:
-            handle.write(palette_text(wallpaper_term or wallpaper_colors))
+    # Wallpaper terminal palette is written after final colors are known.
 
     def place(src, dst):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -1330,6 +1325,39 @@ def main():
                          colors["bg"], protect=protect)
         render_btop_light(os.path.join(out, "btop", values["btop"] + ".theme"),
                           values, colors)
+
+    if args.wallpaper:
+        os.makedirs(os.path.join(out, "palettes"), exist_ok=True)
+        wp_term = dict(wallpaper_term or wallpaper_colors)
+        if is_light:
+            term_bg = colors["bg"]
+            term_fg = colors["fg"]
+        else:
+            term_bg = term["Background"]
+            term_fg = term["Foreground"]
+            # Prefer the actual rendered shell background when available.
+            try:
+                _css = open(os.path.join(out, "theme", "gnome-shell", "gnome-shell.css")).read()
+                _m = re.search(r'#panel\s*\{[^}]*background-color:\s*(#[0-9A-Fa-f]{6})', _css)
+                if _m:
+                    term_bg = _m.group(1)
+            except Exception:
+                pass
+        wp_term["Background"] = term_bg
+        wp_term["Foreground"] = term_fg
+        wp_term["Cursor"] = term_fg
+        wp_term["Color0"] = term_bg
+        wp_term["Color7"] = term_fg
+        wp_term["Color8"] = adjust(term_fg, term_bg, 2.0)
+        wp_term["Color15"] = to_hex(tuple(min(255, int(v * 1.1)) for v in parse_hex(term_fg)))
+        # Re-adjust ANSI colors for the final background.
+        for i in range(1, 7):
+            key = 'Color%d' % i
+            c = wp_term.get(key, term_fg)
+            wp_term[key] = adjust(c, term_bg, 3.0) if contrast(parse_hex(c), parse_hex(term_bg)) < 3.0 else c
+        with open(os.path.join(out, "palettes", "Wallpaper.palette"), "w",
+                  encoding="utf-8") as handle:
+            handle.write(palette_text(wp_term))
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
