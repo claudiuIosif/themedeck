@@ -75,61 +75,94 @@ def load_pixels(uri, size=96):
     return pixels
 
 
-def quantize(pixels, k=6, iterations=12):
-    """Tiny deterministic k-means: enough to find dominant wallpaper hues."""
-    by_lum = sorted(pixels, key=luminance)
-    seeds = [by_lum[0], by_lum[-1]]
-    for candidate in sorted(pixels, key=lambda c: -saturation(c)):
-        if all(dist2(candidate, seed) > 70 * 70 for seed in seeds):
-            seeds.append(candidate)
-            if len(seeds) == k:
-                break
-    while len(seeds) < k:
-        seeds.append(by_lum[len(seeds) * len(by_lum) // k])
+def quantize(pixels, levels=32):
+    """Quantize pixels into RGB bins (Material-You-like pre-quantization step).
 
-    clusters = seeds[:]
-    for _ in range(iterations):
-        buckets = [[] for _ in clusters]
-        for pixel in pixels:
-            idx = min(range(len(clusters)), key=lambda i: dist2(pixel, clusters[i]))
-            buckets[idx].append(pixel)
-        for i, bucket in enumerate(buckets):
-            if not bucket:
-                continue
-            clusters[i] = tuple(sum(c[ch] for c in bucket) // len(bucket)
-                                for ch in range(3))
-    counts = [0 for _ in clusters]
-    for pixel in pixels:
-        idx = min(range(len(clusters)), key=lambda i: dist2(pixel, clusters[i]))
-        counts[idx] += 1
-    return [(center, count) for center, count in zip(clusters, counts) if count]
-
-
-def to_hex(rgb):
-    return '#%02X%02X%02X' % tuple(int(max(0, min(255, v))) for v in rgb)
-
-
-def closest(clusters, target_lum, prefer_saturation=False):
-    def score(item):
-        center, count = item
-        l = luminance(center)
-        s = saturation(center)
-        value = -abs(l - target_lum) * 4
-        if prefer_saturation:
-            value += s
+    Returns [(rgb_mean, count), ...] sorted by count desc.
+    """
+    buckets = {}
+    scale = 256 / levels
+    for r, g, b in pixels:
+        key = (int(r // scale), int(g // scale), int(b // scale))
+        item = buckets.get(key)
+        if item is None:
+            buckets[key] = [r, g, b, 1]
         else:
-            value -= s * 0.5
-        value += min(count, 1000) / 4000
-        return value
-    return max(clusters, key=score)[0]
+            item[0] += r
+            item[1] += g
+            item[2] += b
+            item[3] += 1
+    out = []
+    for sr, sg, sb, n in buckets.values():
+        out.append(((sr // n, sg // n, sb // n), n))
+    out.sort(key=lambda x: -x[1])
+    return out
 
 
-def shifted(rgb, hue_steps=0, sat_scale=1.0, value_scale=1.0):
-    h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
-    h = (h + hue_steps / 6.0) % 1.0
-    s = min(1.0, max(0.0, s * sat_scale))
-    v = min(1.0, max(0.0, v * value_scale))
-    return tuple(int(c * 255) for c in colorsys.hsv_to_rgb(h, s, v))
+def _hue_deg(rgb):
+    h = colorsys.rgb_to_hsv(*(v / 255 for v in rgb))[0]
+    return h * 360.0
+
+
+def _hue_dist(a, b):
+    d = abs(a - b)
+    return min(d, 360.0 - d)
+
+
+def score_colors(colors, total):
+    """Score quantized colors (Material You score-inspired).
+
+    Prefers colors that are: reasonably prominent, sufficiently chromatic,
+    and not too dark/light. Returns [(score, rgb, count), ...] desc.
+    """
+    scored = []
+    if not colors:
+        return scored
+    max_count = colors[0][1]
+    for rgb, count in colors:
+        h, l, s = colorsys.rgb_to_hls(*(v / 255 for v in rgb))
+        population = count / total
+        proportion = count / max_count
+        # Chroma/saturation: reward vivid colors, but not neon extremes.
+        chroma = s
+        chroma_score = 1.0 - abs(chroma - 0.62)
+        # Lightness: prefer usable accent range.
+        light_score = 1.0 - abs(l - 0.50)
+        # Penalize near-gray and near-black/white.
+        gray_penalty = 0.0 if chroma >= 0.12 else (0.12 - chroma) * 4.0
+        extreme_penalty = 0.0
+        if l < 0.08 or l > 0.95:
+            extreme_penalty = 0.6
+        score = (population * 120.0) + (proportion * 40.0) + (chroma_score * 55.0) + (light_score * 20.0)
+        score -= gray_penalty * 30.0
+        score -= extreme_penalty * 40.0
+        scored.append((score, rgb, count))
+    scored.sort(key=lambda x: -x[0])
+    return scored
+
+
+def pick_accent(scored, fallback):
+    """Pick the best accent, ensuring it has some color."""
+    for score, rgb, _count in scored:
+        _h, l, s = colorsys.rgb_to_hls(*(v / 255 for v in rgb))
+        if s >= 0.10 and 0.12 < l < 0.90:
+            return rgb
+    return fallback
+
+
+def pick_hue_source(scored, colors, total):
+    """Pick a representative hue source for tinting (can be less vivid)."""
+    # Prefer a prominent, somewhat colored bucket.
+    for score, rgb, count in scored:
+        h, l, s = colorsys.rgb_to_hls(*(v / 255 for v in rgb))
+        if count / total >= 0.01 and 0.08 < l < 0.94 and s >= 0.04:
+            return rgb
+    # fallback: most prominent non-extreme
+    for rgb, count in colors:
+        h, l, s = colorsys.rgb_to_hls(*(v / 255 for v in rgb))
+        if 0.05 < l < 0.95:
+            return rgb
+    return colors[0][0]
 
 
 def _tinted_base(hue_rgb, dark):
@@ -146,6 +179,19 @@ def _tinted_base(hue_rgb, dark):
     return bg, fg
 
 
+def shifted(rgb, hue_steps=0, sat_scale=1.0, value_scale=1.0):
+    h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+    h = (h + hue_steps / 6.0) % 1.0
+    s = min(1.0, max(0.0, s * sat_scale))
+    v = min(1.0, max(0.0, v * value_scale))
+    return tuple(int(c * 255) for c in colorsys.hsv_to_rgb(h, s, v))
+
+
+def to_rgb(value):
+    value = value.lstrip('#')
+    return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
+
+
 def extract_colors(uri, dark=None):
     """Return a Ptyxis-style palette dict plus an accent key.
 
@@ -153,25 +199,22 @@ def extract_colors(uri, dark=None):
     wallpaper average tone. In both explicit modes the base is tinted with the
     dominant wallpaper hue.
     """
-    clusters = quantize(load_pixels(uri))
-    avg_lum = sum(luminance(c) * n for c, n in clusters) / sum(n for _, n in clusters)
+    pixels = load_pixels(uri)
+    colors = quantize(pixels)
+    total = sum(n for _, n in colors)
+    avg_lum = sum(luminance(c) * n for c, n in colors) / total
     if dark is None:
         dark = avg_lum < 0.5
 
-    # Pick the hue source from wallpaper colours (prefer a vivid, mid-tone one).
-    hue_source = max(
-        (c for c, _ in clusters if 0.08 < luminance(c) < 0.92),
-        key=lambda c: saturation(c) * (0.4 + min(luminance(c), 1 - luminance(c))),
-        default=closest(clusters, 0.5))
-
+    scored = score_colors(colors, total)
+    hue_source = pick_hue_source(scored, colors, total)
     bg, fg = _tinted_base(hue_source, dark)
     # Keep the base in a sane range and make sure text is readable.
     bg = with_luminance(bg, 0.015 if dark else 0.955)
     fg = readable(fg, bg, 10.0)
-    accent_cluster = max(
-        (c for c, _ in clusters if 0.15 < luminance(c) < 0.85),
-        key=saturation, default=max((c for c, _ in clusters), key=saturation))
-    accent = readable(tuple(int(v) for v in accent_cluster), bg, 4.5)
+
+    accent_raw = pick_accent(scored, hue_source)
+    accent = readable(tuple(int(v) for v in accent_raw), bg, 4.5)
     muted = readable(tuple(int(bg[i] * 0.55 + fg[i] * 0.45) for i in range(3)),
                      bg, 4.5)
 
@@ -198,11 +241,6 @@ def extract_colors(uri, dark=None):
     for idx, color in enumerate(ansi):
         result['Color%d' % idx] = to_hex(color)
     return result
-
-
-def to_rgb(value):
-    value = value.lstrip('#')
-    return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
 
 
 def palette_text(colors, name='Wallpaper'):
