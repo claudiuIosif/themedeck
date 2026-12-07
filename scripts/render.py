@@ -1149,20 +1149,18 @@ def render_btop_dark(dst, values, term):
     bg = term["Background"]
     fg = term["Foreground"]
     muted = adjust(fg, bg, 2.5)
-    box = adjust(accent, bg, 1.6)
-    div = adjust(accent, bg, 1.4)
+    box = adjust(fg, bg, 1.5)
+    div = adjust(fg, bg, 1.2)
     green, blue, purple = "#26A269", "#1D99F3", "#9B59B6"
-    cyan, orange, red = "#1ABC9C", "#F67400", "#E01B24"
+    cyan, orange = "#1ABC9C", "#F67400"
     accent2 = values.get("hover") or accent
-    ramp = values.get("ramp") or [accent] * 9
-    mid = ramp[4] if len(ramp) > 4 else accent
     theme = {
         "main_bg": bg,
         "main_fg": fg,
-        "title": accent,
+        "title": "#FFFFFF",
         "hi_fg": accent2,
-        "selected_bg": adjust(accent, bg, 1.8),
-        "selected_fg": "#FFFFFF",
+        "selected_bg": "#FFFFFF",
+        "selected_fg": bg,
         "inactive_fg": muted,
         "proc_misc": accent,
         "cpu_box": box,
@@ -1171,11 +1169,11 @@ def render_btop_dark(dst, values, term):
         "proc_box": box,
         "div_line": div,
         "temp_start": cyan,
-        "temp_mid": mid,
-        "temp_end": accent2,
+        "temp_mid": orange,
+        "temp_end": "#FFFFFF",
         "cpu_start": cyan,
-        "cpu_mid": mid,
-        "cpu_end": accent2,
+        "cpu_mid": blue,
+        "cpu_end": "#FFFFFF",
         "free_start": green,
         "free_mid": cyan,
         "free_end": blue,
@@ -1186,14 +1184,14 @@ def render_btop_dark(dst, values, term):
         "available_mid": "#55A649",
         "available_end": cyan,
         "used_start": orange,
-        "used_mid": mid,
-        "used_end": accent2,
+        "used_mid": cyan,
+        "used_end": "#FFFFFF",
         "download_start": blue,
         "download_mid": cyan,
         "download_end": green,
         "upload_start": orange,
         "upload_mid": accent2,
-        "upload_end": accent,
+        "upload_end": "#FFFFFF",
     }
     lines = ["# ThemeDeck dark theme for btop++",
              "# background %s | foreground %s | accent %s" % (bg, fg, accent),
