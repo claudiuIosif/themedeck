@@ -273,7 +273,20 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     for sel in (r'\.quick-toggle-menu\b', r'\.quick-settings\b'):
         text_css = re.sub(r'(' + sel + r'[^{}]*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
                           r'\g<1>' + container_bg, text_css, count=1)
-    # Quick toggle colors: keep the theme/gnome formula (do not force hex).
+    # Quick toggle colors: keep formula in dark mode; in light mode ensure
+    # the inactive toggle is visibly distinct from the quick-settings background.
+    text_css = re.sub(
+        r'(\.quick-toggle:not\(:checked\),\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button\s*\{[^}]*background-color:\s*)[^;!]+',
+        r'\g<1>' + card_bg, text_css, count=1)
+    text_css = re.sub(
+        r'(\.quick-toggle:not\(:checked\):hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:hover\s*\{[^}]*background-color:\s*)[^;!]+',
+        r'\g<1>' + card_bg_hover, text_css, count=1)
+    text_css = re.sub(
+        r'(\.quick-toggle:not\(:checked\):active,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:active,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:active\s*\{[^}]*background-color:\s*)[^;!]+',
+        r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.18)), text_css, count=1)
+    text_css = re.sub(
+        r'(\.quick-toggle:not\(:checked\):active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:active:hover\s*\{[^}]*background-color:\s*)[^;!]+',
+        r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.22)), text_css, count=1)
 
     # Visible borders for quick settings in light mode.
     border_col = to_hex(mix(bg_rgb, fg_rgb, 0.22))
