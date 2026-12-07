@@ -290,7 +290,7 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     # the inactive toggle is visibly distinct from the quick-settings background.
     text_css = re.sub(
         r'(\.quick-toggle:not\(:checked\),\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button\s*\{[^}]*background-color:\s*)[^;!]+',
-        r'\g<1>' + card_bg, text_css, count=1)
+        r'\g<1>' + card_bg + ' !important', text_css, count=1)
     text_css = re.sub(
         r'(\.quick-toggle:not\(:checked\):hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:hover\s*\{[^}]*background-color:\s*)[^;!]+',
         r'\g<1>' + card_bg_hover, text_css, count=1)
