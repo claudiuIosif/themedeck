@@ -647,15 +647,6 @@ export default class ThemeDeckExtension extends Extension {
             logError(e);
         }
         this._wallpaperMode = on;
-        // Update the switch immediately; rebuild the menu out of the
-        // 'toggled' signal so it cannot fight the user's click.
-        if (this._wallpaperSwitch)
-            this._wallpaperSwitch.state = on;
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            if (this._indicator)
-                this._buildMenu();
-            return GLib.SOURCE_REMOVE;
-        });
         if (on)
             this._applyWallpaper();
         else if (restore && state.lastTheme)
