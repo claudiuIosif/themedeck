@@ -270,9 +270,9 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
         return to_hex(tuple(int(round(v*255)) for v in _cs.hls_to_rgb(_h,nl,ns)))
     # light mode (l>0.5): darker surfaces; dark mode would be lighter
     if _l > 0.5:
-        card_bg = _tone(-0.10, 0.02)
-        card_bg_hover = _tone(-0.14, 0.02)
-        container_bg = _tone(-0.05, 0.01)
+        card_bg = _tone(-0.14, 0.03)
+        card_bg_hover = _tone(-0.18, 0.03)
+        container_bg = _tone(-0.06, 0.01)
     else:
         card_bg = _tone(0.10, 0.0)
         card_bg_hover = _tone(0.14, 0.0)
