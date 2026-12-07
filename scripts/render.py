@@ -261,9 +261,9 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
                       r'\g<1>-st-accent-color', text_css, count=1)
 
     # Overview search / quick settings: give cards a visible surface against bg.
-    card_bg = to_hex(mix(bg_rgb, fg_rgb, 0.16))
-    card_bg_hover = to_hex(mix(bg_rgb, fg_rgb, 0.22))
-    container_bg = to_hex(mix(bg_rgb, fg_rgb, 0.08))
+    card_bg = to_hex(mix(bg_rgb, fg_rgb, 0.22))
+    card_bg_hover = to_hex(mix(bg_rgb, fg_rgb, 0.28))
+    container_bg = to_hex(mix(bg_rgb, fg_rgb, 0.10))
     for sel in (r'\.search-section-content',
                 r'\.quick-toggle(?!-menu)(?!-arrow)',
                 r'\.quick-menu-toggle \.quick-toggle'):
