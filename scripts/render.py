@@ -1099,10 +1099,10 @@ def main():
         palette = json.load(handle)
 
     wallpaper_colors = None
+    wallpaper_light_source = False
     if args.wallpaper:
-        # Always extract a dark-tinted source palette. The normal light-mode
-        # pipeline converts it when GNOME is in light mode, so both modes keep
-        # the wallpaper hue but get the right background brightness.
+        # Always extract a dark-tinted source; the lighten pipeline converts
+        # it for light/default mode (one conversion, no double-lighten).
         wallpaper_colors = extract_colors(args.wallpaper, dark=True)
         args.accent_hex = wallpaper_colors['accent']
         args.name = 'Wallpaper'
@@ -1210,8 +1210,8 @@ def main():
     elif scheme == 'prefer-dark':
         is_light = False
     elif args.wallpaper and wallpaper_colors:
-        # For wallpaper mode, "default" follows the wallpaper's tone.
-        is_light = not wallpaper_colors.get('wallpaper_dark', True)
+        # Wallpaper mode defaults to a white+tinted theme; prefer-dark forces dark.
+        is_light = True
 
     if term:
         recolor_term = term
@@ -1236,6 +1236,22 @@ def main():
         else:
             hue_source = recolor_term if (term and args.palette) else term
         colors = semantic_colors(values, hue_source, True)
+        if args.wallpaper:
+            # Make the wallpaper tint clearly visible while staying light/white.
+            bg = parse_hex(colors["bg"])
+            h, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in bg))
+            sat = min(max(sat, 0.16), 0.28)
+            l = min(l, 0.935)
+            bg = tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, l, sat))
+            fg = parse_hex(colors["fg"])
+            fh, fl, fs = colorsys.rgb_to_hls(*(c / 255 for c in fg))
+            fg = tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, max(fl, 0.16), min(max(fs, 0.04), 0.10)))
+            colors["bg"] = to_hex(bg)
+            colors["fg"] = adjust(to_hex(fg), colors["bg"], 10.0)
+            colors["muted"] = adjust(to_hex(mix(parse_hex(colors["fg"]), bg, 0.34)), colors["bg"], 7.0)
+            colors["surface"] = to_hex(mix(bg, parse_hex(colors["fg"]), 0.10))
+            colors["surface2"] = to_hex(mix(bg, parse_hex(colors["fg"]), 0.16))
+            colors["border"] = to_hex(mix(bg, parse_hex(colors["fg"]), 0.28))
         protect = [values.get("accent"), values.get("hover"),
                    values.get("pressed"), values.get("highlight")]
         if term:
