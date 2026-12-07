@@ -47,7 +47,7 @@ PY
   echo "  ./install.sh --restart-apps          opt in to restarting Firefox/OpenCode after applying"
   echo "  ./install.sh --yes-all               apply to all detected optional apps without prompting (alias: -y, --skip-questions)"
   echo "  ./install.sh --ask-none              skip all optional app integrations"
-  echo "  Running without options in a terminal prompts for choices."
+  echo "  Running without options in a terminal defaults to generating from the current wallpaper."
 }
 
 # Informational flags must not mutate the repo or trigger a pull.
@@ -277,23 +277,26 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Interactive selection when launched from a terminal without choices.
-if [[ -t 0 && -z "$ACCENT$ACCENT_HEX$NAME$PALETTE" ]]; then
-  ACCENTS=(red blue green purple orange cyan)
-  echo "Select accent preset:"
-  for i in "${!ACCENTS[@]}"; do echo "  $((i+1))) ${ACCENTS[$i]}"; done
-  printf 'Choice [1 = %s]: ' "${ACCENTS[0]}"
+if [[ -t 0 && $ASK_ALL -eq 0 && $ASK_NONE -eq 0 && -z "$ACCENT$ACCENT_HEX$NAME$PALETTE$WALLPAPER" ]]; then
+  printf 'Generate theme from current wallpaper? [Y/n]: '
   read -r choice || true
-  if [[ -n "$choice" && "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#ACCENTS[@]} )); then
-    ACCENT="${ACCENTS[$((choice-1))]}"
-  fi
-  printf "Terminal palette (Enter = Breath Silverfox, 'l' = list all, or a name): "
-  read -r choice || true
-  if [[ "$choice" == "l" ]]; then
-    python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE"
-    printf "Palette name: "
+  if [[ -z "$choice" || "$choice" =~ ^[Yy]$ ]]; then
+    SCHEME="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'")"
+    if [[ "$SCHEME" == "prefer-dark" ]]; then
+      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'")"
+    fi
+    [[ -z "$WALLPAPER" || "$WALLPAPER" == "none" ]] && \
+      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'")"
+  else
+    printf "Terminal palette (Enter = Breath Silverfox, 'l' = list all, or a name): "
     read -r choice || true
+    if [[ "$choice" == "l" ]]; then
+      python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE"
+      printf "Palette name: "
+      read -r choice || true
+    fi
+    [[ -n "$choice" ]] && PALETTE="$choice"
   fi
-  [[ -n "$choice" ]] && PALETTE="$choice"
 fi
 
 # Remember the last theme for plain `./install.sh` runs too.
