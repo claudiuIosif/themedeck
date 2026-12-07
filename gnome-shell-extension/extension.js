@@ -284,13 +284,19 @@ export default class ThemeDeckExtension extends Extension {
         // re-apply when the user changes the accent from GNOME Settings.
         this._accentChangedId = this._accentSettings.connect(
             'changed::accent-color', () => {
-                if (this._busy || this._wallpaperMode || !this._current.terminal)
+                if (this._busy)
                     return;
                 const accent = this._accentSettings.get_string('accent-color');
                 if (accent === this._expectedAccent)
                     return;
                 this._current = readJson(STATE) || this._current;
-                this._apply(this._current.terminal);
+                if (this._wallpaperMode) {
+                    this._applyWallpaper();
+                } else {
+                    if (!this._current.terminal)
+                        return;
+                    this._apply(this._current.terminal);
+                }
             });
 
         // Follow GNOME light/dark: re-render both faces of every palette.
