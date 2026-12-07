@@ -8,17 +8,23 @@ INSTALLED="$STATE/installed.json"
 # Legacy defaults; installed.json overrides them for non-red accents.
 THEME="ThemeDeck"
 ICON="Papirus-ThemeDeck"
+BTOP_NAME="themedeck"
+OC_NAME="themedeck"
 if [[ -f "$INSTALLED" ]]; then
   mapfile -t CURRENT < <(python3 - "$INSTALLED" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-for key in ("theme", "icon"):
+for key in ("theme", "icon", "btop", "opencode"):
     print(d.get(key, ""))
 PY
   )
   [[ ${#CURRENT[@]} -ge 2 ]] && {
     [[ -n "${CURRENT[0]}" ]] && THEME="${CURRENT[0]}"
     [[ -n "${CURRENT[1]}" ]] && ICON="${CURRENT[1]}"
+  }
+  [[ ${#CURRENT[@]} -ge 4 ]] && {
+    [[ -n "${CURRENT[2]}" ]] && BTOP_NAME="${CURRENT[2]}"
+    [[ -n "${CURRENT[3]}" ]] && OC_NAME="${CURRENT[3]}"
   }
 fi
 THEME_DIR="$HOME/.local/share/themes/$THEME"
@@ -67,11 +73,11 @@ fi
 # Reset btop theme if it points to a ThemeDeck artifact.
 BTOP_CONF="$HOME/.config/btop/btop.conf"
 if [[ -f "$BTOP_CONF" ]] && ! grep -qF -- "$BTOP_CONF|" "$MANIFEST" 2>/dev/null; then
-  if grep -qE 'color_theme *= *"(themedeck)"' "$BTOP_CONF" 2>/dev/null; then
+  if grep -qE "color_theme *= *\"(${BTOP_NAME}|themedeck)\"" "$BTOP_CONF" 2>/dev/null; then
     sed -i 's/^color_theme *= *.*/color_theme = "Default"/' "$BTOP_CONF" || true
   fi
 fi
-for f in "$HOME/.config/btop/themes/themedeck.theme"; do
+for f in "$HOME/.config/btop/themes/$BTOP_NAME.theme" "$HOME/.config/btop/themes/themedeck.theme"; do
   [[ -e "$f" || -L "$f" ]] || continue
   grep -qF -- "$f|" "$MANIFEST" 2>/dev/null || rm -f "$f"
 done
@@ -106,13 +112,15 @@ fi
 gnome-extensions disable themedeck@local 2>/dev/null || true
 rm -rf "$HOME/.local/share/gnome-shell/extensions/themedeck@local" \
        "$HOME/.config/opencode/plugins/themedeck-desktop"
-rm -f "$HOME/.config/opencode/themes/themedeck.json"
-# Restore the accent/scheme the user had before ThemeDeck (not a blind reset).
+rm -f "$HOME/.config/opencode/themes/$OC_NAME.json" "$HOME/.config/opencode/themes/themedeck.json"
+# Restore the settings the user had before ThemeDeck (not a blind reset).
+RESTORED_KEYS=" "
 if [[ -f "$STATE/gsettings-prev.txt" ]]; then
   while IFS='|' read -r key value; do
     [[ -z "$key" ]] && continue
     gsettings set org.gnome.desktop.interface "$key" "$value" 2>/dev/null || \
       gsettings reset org.gnome.desktop.interface "$key" 2>/dev/null || true
+    RESTORED_KEYS+="$key "
   done < "$STATE/gsettings-prev.txt"
 else
   gsettings reset org.gnome.desktop.interface color-scheme 2>/dev/null || true
@@ -123,14 +131,40 @@ if [[ -f "$STATE/aura-daemon-disabled" ]] && \
    systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
   systemctl --user enable --now aura-theme-daemon.service >/dev/null 2>&1 || true
 fi
-gsettings reset org.gnome.desktop.interface gtk-theme 2>/dev/null || true
-gsettings reset org.gnome.desktop.interface icon-theme 2>/dev/null || true
+if [[ "$RESTORED_KEYS" != *" gtk-theme "* ]]; then
+  gsettings reset org.gnome.desktop.interface gtk-theme 2>/dev/null || true
+fi
+if [[ "$RESTORED_KEYS" != *" icon-theme "* ]]; then
+  gsettings reset org.gnome.desktop.interface icon-theme 2>/dev/null || true
+fi
 gsettings reset org.gnome.shell.extensions.user-theme name 2>/dev/null || true
+UT_DIR="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
+      -maxdepth 1 -type d -name 'user-theme@gnome-shell-extensions.gcampax.github.com' 2>/dev/null | head -1 || true)"
+if [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then
+  GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" gsettings reset org.gnome.shell.extensions.user-theme name 2>/dev/null || true
+fi
 
-log "3/3  Flatpak (optional)"
+# Ptyxis interface-style (install sets it to 'system')
+gsettings reset org.gnome.Ptyxis interface-style 2>/dev/null || true
+
+# Dhruva dock settings (install sets these when Dhruva is present)
+DS="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
+      -maxdepth 1 -type d -name 'dhruva@narkagni' 2>/dev/null | head -1 || true)"
+if [[ -n "$DS" && -d "$DS/schemas" ]]; then
+  for _dk in background-color background-gradient-color indicator-color-mode indicator-color; do
+    GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings reset org.gnome.shell.extensions.dhruva "$_dk" 2>/dev/null || true
+  done
+fi
+
+log "3/3  Flatpak overrides"
 if command -v flatpak >/dev/null 2>&1; then
-  echo "To remove all user Flatpak overrides, run:"
-  echo "  flatpak override --user --reset"
+  flatpak override --user \
+    --nofilesystem=xdg-config/gtk-4.0 \
+    --nofilesystem=xdg-config/gtk-3.0 \
+    --nofilesystem=xdg-data/icons \
+    --nofilesystem=xdg-data/themes \
+    --nofilesystem="$HOME/.themes" >/dev/null 2>&1 || true
+  flatpak override --user --reset >/dev/null 2>&1 || true
 fi
 
 rm -rf "$STATE"   # includes wallpaper.json and saved original settings
