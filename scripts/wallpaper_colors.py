@@ -193,6 +193,7 @@ def extract_colors(uri, dark=None):
         'Cursor': to_hex(fg),
         'accent': to_hex(accent),
         'dark': dark,
+        'wallpaper_dark': avg_lum < 0.5,
     }
     for idx, color in enumerate(ansi):
         result['Color%d' % idx] = to_hex(color)
