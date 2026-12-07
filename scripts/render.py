@@ -1231,7 +1231,8 @@ def main():
         # Always extract a dark-tinted source; the lighten pipeline converts
         # it for light/default mode (one conversion, no double-lighten).
         wallpaper_colors = extract_colors(args.wallpaper, dark=True)
-        args.accent_hex = wallpaper_colors['accent']
+        if not args.accent_hex:
+            args.accent_hex = wallpaper_colors['accent']
         args.name = 'Wallpaper'
         args.accent = None
         scheme = current_scheme()

@@ -662,9 +662,12 @@ export default class ThemeDeckExtension extends Extension {
             Main.notify('ThemeDeck', 'No wallpaper is set.');
             return;
         }
-        this._runInstall(
-            [GLib.build_filenamev([repoPath(), 'install.sh']), '-y', '--wallpaper', uri],
-            'Wallpaper');
+        const argv = [GLib.build_filenamev([repoPath(), 'install.sh']), '-y', '--wallpaper', uri];
+        const accentName = this._accentSettings?.get_string('accent-color');
+        const accentHex = accentName ? ACCENT_HEX[accentName] : null;
+        if (accentHex)
+            argv.push('--accent-hex', accentHex, '--name', 'GNOME');
+        this._runInstall(argv, 'Wallpaper');
     }
 
     _runInstall(argv, label) {
