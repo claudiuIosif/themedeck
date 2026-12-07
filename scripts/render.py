@@ -1100,7 +1100,9 @@ def main():
 
     wallpaper_colors = None
     if args.wallpaper:
-        wallpaper_colors = extract_colors(args.wallpaper)
+        scheme = current_scheme()
+        dark = None if scheme in ('', 'default') else (scheme == 'prefer-dark')
+        wallpaper_colors = extract_colors(args.wallpaper, dark=dark)
         args.accent_hex = wallpaper_colors['accent']
         args.name = 'Wallpaper'
         args.accent = None

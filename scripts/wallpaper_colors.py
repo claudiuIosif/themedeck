@@ -132,17 +132,42 @@ def shifted(rgb, hue_steps=0, sat_scale=1.0, value_scale=1.0):
     return tuple(int(c * 255) for c in colorsys.hsv_to_rgb(h, s, v))
 
 
-def extract_colors(uri):
-    """Return a Ptyxis-style palette dict plus an 'accent' key."""
+def _tinted_base(hue_rgb, dark):
+    """A dark or light base carrying a visible but readable wallpaper tint."""
+    h, _l, s = colorsys.rgb_to_hls(*(v / 255 for v in hue_rgb))
+    if dark:
+        sat = 0.10 if s < 0.08 else min(max(s * 0.45, 0.10), 0.28)
+        bg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.08, sat))
+        fg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.93, min(sat * 0.25, 0.05)))
+    else:
+        sat = 0.06 if s < 0.08 else min(max(s * 0.35, 0.08), 0.18)
+        bg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.965, sat))
+        fg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.13, min(sat * 0.35, 0.06)))
+    return bg, fg
+
+
+def extract_colors(uri, dark=None):
+    """Return a Ptyxis-style palette dict plus an accent key.
+
+    dark=True gives a dark base, dark=False a light base, dark=None follows the
+    wallpaper average tone. In both explicit modes the base is tinted with the
+    dominant wallpaper hue.
+    """
     clusters = quantize(load_pixels(uri))
     avg_lum = sum(luminance(c) * n for c, n in clusters) / sum(n for _, n in clusters)
-    dark = avg_lum < 0.5
+    if dark is None:
+        dark = avg_lum < 0.5
 
-    bg = closest(clusters, 0.12 if dark else 0.90)
-    # Wallpapers seldom contain a deep black or a pure white. Force the
-    # background into the range the rest of ThemeDeck assumes, preserving hue.
-    bg = with_luminance(bg, 0.015 if dark else 0.94)
-    fg = readable(closest(clusters, 0.88 if dark else 0.12), bg, 10.0)
+    # Pick the hue source from wallpaper colours (prefer a vivid, mid-tone one).
+    hue_source = max(
+        (c for c, _ in clusters if 0.08 < luminance(c) < 0.92),
+        key=lambda c: saturation(c) * (0.4 + min(luminance(c), 1 - luminance(c))),
+        default=closest(clusters, 0.5))
+
+    bg, fg = _tinted_base(hue_source, dark)
+    # Keep the base in a sane range and make sure text is readable.
+    bg = with_luminance(bg, 0.015 if dark else 0.955)
+    fg = readable(fg, bg, 10.0)
     accent_cluster = max(
         (c for c, _ in clusters if 0.15 < luminance(c) < 0.85),
         key=saturation, default=max((c for c, _ in clusters), key=saturation))
