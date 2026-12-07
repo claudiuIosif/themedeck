@@ -1100,9 +1100,10 @@ def main():
 
     wallpaper_colors = None
     if args.wallpaper:
-        scheme = current_scheme()
-        dark = None if scheme in ('', 'default') else (scheme == 'prefer-dark')
-        wallpaper_colors = extract_colors(args.wallpaper, dark=dark)
+        # Always extract a dark-tinted source palette. The normal light-mode
+        # pipeline converts it when GNOME is in light mode, so both modes keep
+        # the wallpaper hue but get the right background brightness.
+        wallpaper_colors = extract_colors(args.wallpaper, dark=True)
         args.accent_hex = wallpaper_colors['accent']
         args.name = 'Wallpaper'
         args.accent = None
