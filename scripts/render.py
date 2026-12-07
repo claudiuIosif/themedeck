@@ -112,6 +112,17 @@ def load_ptyxis_palette(name, dark=None):
     """
     path = os.path.join(PALETTES_DIR, name + ".palette")
     if not os.path.exists(path):
+        # Wallpaper mode generates Wallpaper.palette into the stage/state, not
+        # into the bundled palettes directory.
+        home = os.environ.get("HOME", "")
+        for candidate in (
+            os.path.join(home, ".local", "share", "themedeck", "stage", "palettes", name + ".palette"),
+            os.path.join(home, ".local", "share", "themedeck", "palettes", name + ".palette"),
+        ):
+            if os.path.exists(candidate):
+                path = candidate
+                break
+    if not os.path.exists(path):
         raise ValueError("unknown palette %r (use --list-palettes)" % name)
     sections = {}
     current = sections.setdefault("Palette", {})

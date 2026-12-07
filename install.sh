@@ -309,6 +309,22 @@ PY
 )"
 fi
 
+# "Wallpaper" is a generated palette (not bundled). If wallpaper mode is
+# active, re-derive from the current wallpaper; otherwise fall back to the
+# default palette instead of failing on a missing bundled file.
+if [[ "$PALETTE" == "Wallpaper" && -z "$WALLPAPER" ]]; then
+  if [[ -f "$STATE/wallpaper.json" ]] && python3 - "$STATE/wallpaper.json" <<'PY' >/dev/null 2>&1
+import json, sys
+sys.exit(0 if json.load(open(sys.argv[1])).get('enabled') else 1)
+PY
+  then
+    WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'")"
+    PALETTE=""
+  else
+    PALETTE=""
+  fi
+fi
+
 RENDER_ARGS=(--out "$STAGE")
 [[ -n "$ACCENT" ]] && RENDER_ARGS+=(--accent "$ACCENT")
 [[ -n "$ACCENT_HEX" ]] && RENDER_ARGS+=(--accent-hex "$ACCENT_HEX")
@@ -323,6 +339,11 @@ export THEMEDECK_COLOR_SCHEME="$GS_SCHEME"
 
 log "1/16  Rendering accent"
 python3 "$ROOT/scripts/render.py" "${RENDER_ARGS[@]}"
+# Keep a durable copy of a generated Wallpaper palette (stage is ephemeral).
+if [[ -f "$STAGE/palettes/Wallpaper.palette" ]]; then
+  mkdir -p "$STATE/palettes"
+  cp -f "$STAGE/palettes/Wallpaper.palette" "$STATE/palettes/Wallpaper.palette"
+fi
 
 mapfile -t META < <(STAGE="$STAGE" python3 -c '
 import json, os
@@ -678,6 +699,7 @@ if [[ -n "$TERMINAL" && -n "$PTYXIS_BIN" ]]; then
     PDIR="$HOME/.local/share/org.gnome.Ptyxis/palettes"
     PSRC="$ROOT/palettes/$TERMINAL.palette"
     [[ -f "$STAGE/palettes/$TERMINAL.palette" ]] && PSRC="$STAGE/palettes/$TERMINAL.palette"
+    [[ -f "$STATE/palettes/$TERMINAL.palette" ]] && PSRC="$STATE/palettes/$TERMINAL.palette"
     PTYXIS_NAME="$TERMINAL"
     # Remove previously copied palettes so only the active one remains.
     if [[ -f "$STATE/ptyxis-copied.txt" ]]; then
