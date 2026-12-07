@@ -261,9 +261,9 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
                       r'\g<1>-st-accent-color', text_css, count=1)
 
     # Overview search / quick settings: give cards a visible surface against bg.
-    card_bg = to_hex(mix(bg_rgb, fg_rgb, 0.10))
-    card_bg_hover = to_hex(mix(bg_rgb, fg_rgb, 0.15))
-    container_bg = to_hex(mix(bg_rgb, fg_rgb, 0.06))
+    card_bg = to_hex(mix(bg_rgb, fg_rgb, 0.16))
+    card_bg_hover = to_hex(mix(bg_rgb, fg_rgb, 0.22))
+    container_bg = to_hex(mix(bg_rgb, fg_rgb, 0.08))
     for sel in (r'\.search-section-content',
                 r'\.quick-toggle(?!-menu)(?!-arrow)',
                 r'\.quick-menu-toggle \.quick-toggle'):
@@ -283,10 +283,10 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
         r'\g<1>' + card_bg_hover, text_css, count=1)
     text_css = re.sub(
         r'(\.quick-toggle:not\(:checked\):active,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:active,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:active\s*\{[^}]*background-color:\s*)[^;!]+',
-        r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.18)), text_css, count=1)
+        r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.24)), text_css, count=1)
     text_css = re.sub(
         r'(\.quick-toggle:not\(:checked\):active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:active:hover\s*\{[^}]*background-color:\s*)[^;!]+',
-        r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.22)), text_css, count=1)
+        r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.28)), text_css, count=1)
 
     # Visible borders for quick settings in light mode.
     border_col = to_hex(mix(bg_rgb, fg_rgb, 0.22))
