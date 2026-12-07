@@ -324,14 +324,18 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     # Final hard override appended at end for GNOME 49 quick settings.
     text_css += (
         "\n/* ThemeDeck light quick-toggle fix */\n"
-        ".quick-toggle:not(:checked), .quick-toggle.button:not(:checked),"
-        ".quick-menu-toggle .quick-toggle:not(:checked),"
-        ".quick-toggle-has-menu .quick-toggle:not(:checked),"
-        ".quick-toggle-has-menu .quick-toggle-menu-button:not(:checked){"
+        ".quick-toggle, .quick-toggle.button, .quick-menu-toggle .quick-toggle,"
+        ".quick-toggle-has-menu .quick-toggle, .quick-toggle-has-menu .quick-toggle-menu-button{"
         "background-color:%s !important;color:%s !important;border:1px solid %s !important;}\n"
-        ".quick-toggle:not(:checked):hover,.quick-toggle.button:not(:checked):hover,"
-        ".quick-menu-toggle .quick-toggle:not(:checked):hover{"
+        ".quick-toggle:hover, .quick-toggle.button:hover, .quick-menu-toggle .quick-toggle:hover,"
+        ".quick-toggle-has-menu .quick-toggle-menu-button:hover{"
         "background-color:%s !important;}\n"
+        ".quick-toggle:checked, .quick-toggle.button:checked, .quick-toggle-has-menu .quick-toggle:checked,"
+        ".quick-toggle-has-menu .quick-toggle-menu-button:checked{"
+        "background-color:-st-accent-color !important;color:-st-accent-fg-color !important;}\n"
+        ".quick-toggle:checked:hover, .quick-toggle-has-menu .quick-toggle:checked:hover,"
+        ".quick-toggle-has-menu .quick-toggle-menu-button:checked:hover{"
+        "background-color:st-lighten(-st-accent-color,6%%) !important;color:-st-accent-fg-color !important;}\n"
     ) % (card_bg, fg, border_col, card_bg_hover)
     return text_css
 
