@@ -475,11 +475,6 @@ export default class ThemeDeckExtension extends Extension {
         if (menu._themeWrapper)
             menu._themeWrapper.insert_child_at_index(switchActor, 0);
 
-        if (this._wallpaperMode) {
-            const generated = new PopupMenu.PopupMenuItem('From wallpaper', { reactive: false });
-            generated.setOrnament(PopupMenu.Ornament.CHECK);
-            menu.addMenuItem(generated);
-        }
 
         if (this._fixedSearchItem) {
             this._fixedSearchItem.get_parent()?.remove_child(this._fixedSearchItem);
