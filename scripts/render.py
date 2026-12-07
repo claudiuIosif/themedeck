@@ -1027,6 +1027,16 @@ def generate_icon_theme_from_system(dst, pairs, icon_name):
     return True
 
 
+def current_gnome_accent_name():
+    try:
+        out = subprocess.check_output(
+            ["gsettings", "get", "org.gnome.desktop.interface", "accent-color"],
+            text=True).strip().strip("'")
+    except Exception:
+        out = ""
+    return out
+
+
 def semantic_colors(values, term, light):
     """Shared semantic palette: theme tint + guaranteed readable contrast.
 
@@ -1229,6 +1239,10 @@ def main():
         # Always extract a dark-tinted source; the lighten pipeline converts
         # it for light/default mode (one conversion, no double-lighten).
         wallpaper_colors = extract_colors(args.wallpaper, dark=True)
+        if not args.accent_hex and not args.accent:
+            gnome = current_gnome_accent_name()
+            if gnome in GNOME_ACCENTS:
+                args.accent_hex = GNOME_ACCENTS[gnome]
         if not args.accent_hex:
             args.accent_hex = wallpaper_colors['accent']
         args.name = 'Wallpaper'
