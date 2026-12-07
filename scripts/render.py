@@ -261,9 +261,22 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
                       r'\g<1>-st-accent-color', text_css, count=1)
 
     # Overview search / quick settings: give cards a visible surface against bg.
-    card_bg = to_hex(mix(bg_rgb, fg_rgb, 0.32))
-    card_bg_hover = to_hex(mix(bg_rgb, fg_rgb, 0.38))
-    container_bg = to_hex(mix(bg_rgb, fg_rgb, 0.14))
+    # Tinted surface (keep hue), not gray: darken/lighten bg slightly.
+    import colorsys as _cs
+    _h,_l,_s=_cs.rgb_to_hls(*(v/255 for v in bg_rgb))
+    def _tone(dl, ds=0):
+        nl = min(1,max(0,_l + dl))
+        ns = min(1,max(0,_s + ds))
+        return to_hex(tuple(int(round(v*255)) for v in _cs.hls_to_rgb(_h,nl,ns)))
+    # light mode (l>0.5): darker surfaces; dark mode would be lighter
+    if _l > 0.5:
+        card_bg = _tone(-0.10, 0.02)
+        card_bg_hover = _tone(-0.14, 0.02)
+        container_bg = _tone(-0.05, 0.01)
+    else:
+        card_bg = _tone(0.10, 0.0)
+        card_bg_hover = _tone(0.14, 0.0)
+        container_bg = _tone(0.05, 0.0)
     for sel in (r'\.search-section-content',
                 r'\.quick-toggle(?!-menu)(?!-arrow)',
                 r'\.quick-menu-toggle \.quick-toggle'):
