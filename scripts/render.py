@@ -283,6 +283,26 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     text_css = re.sub(
         r'(\.quick-toggle:active,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:active\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}(\s*!important)',
         r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.18)) + r'\2', text_css, count=1)
+
+    # Visible borders for quick settings in light mode.
+    border_col = to_hex(mix(bg_rgb, fg_rgb, 0.22))
+    text_css = re.sub(
+        r'(\.quick-toggle-menu\b[^{]*\{[^}]*border:\s*1px solid\s*)transparent',
+        r'\g<1>' + border_col, text_css, count=1)
+    text_css = re.sub(
+        r'(\.quick-toggle-menu\b[^{]*\{[^}]*box-shadow:\s*0 1px 2px 0\s*)transparent',
+        r'\g<1>rgba(%d,%d,%d,0.10)' % fg_rgb, text_css, count=1)
+    # Add border to quick toggle pills if they have no border.
+    text_css = re.sub(
+        r'(\.quick-toggle,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button\s*\{)',
+        r'\1border: 1px solid ' + border_col + ' !important;', text_css, count=1)
+    # Ensure quick-toggle-menu and quick-settings have visible border.
+    text_css = re.sub(
+        r'(\.quick-toggle-menu\s*\{)(?![^}]*border-color:)',
+        r'\1border: 1px solid ' + border_col + ';', text_css, count=1)
+    text_css = re.sub(
+        r'(\.quick-settings\s*\{)(?![^}]*border-color:)',
+        r'\1border: 1px solid ' + border_col + ';', text_css, count=1)
     return text_css
 
 
