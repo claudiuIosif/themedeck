@@ -1149,8 +1149,8 @@ def render_btop_dark(dst, values, term):
     bg = term["Background"]
     fg = term["Foreground"]
     muted = adjust(fg, bg, 2.5)
-    box = adjust(fg, bg, 1.5)
-    div = adjust(fg, bg, 1.2)
+    box = adjust(accent, bg, 1.6)
+    div = adjust(accent, bg, 1.4)
     green, blue, purple = "#26A269", "#1D99F3", "#9B59B6"
     cyan, orange, red = "#1ABC9C", "#F67400", "#E01B24"
     accent2 = values.get("hover") or accent
@@ -1159,10 +1159,10 @@ def render_btop_dark(dst, values, term):
     theme = {
         "main_bg": bg,
         "main_fg": fg,
-        "title": "#FFFFFF",
+        "title": accent,
         "hi_fg": accent2,
-        "selected_bg": box,
-        "selected_fg": fg,
+        "selected_bg": adjust(accent, bg, 1.8),
+        "selected_fg": "#FFFFFF",
         "inactive_fg": muted,
         "proc_misc": accent,
         "cpu_box": box,
@@ -1172,10 +1172,10 @@ def render_btop_dark(dst, values, term):
         "div_line": div,
         "temp_start": cyan,
         "temp_mid": mid,
-        "temp_end": "#FFFFFF",
+        "temp_end": accent2,
         "cpu_start": cyan,
-        "cpu_mid": blue,
-        "cpu_end": "#FFFFFF",
+        "cpu_mid": mid,
+        "cpu_end": accent2,
         "free_start": green,
         "free_mid": cyan,
         "free_end": blue,
@@ -1187,13 +1187,13 @@ def render_btop_dark(dst, values, term):
         "available_end": cyan,
         "used_start": orange,
         "used_mid": mid,
-        "used_end": "#FFFFFF",
+        "used_end": accent2,
         "download_start": blue,
         "download_mid": cyan,
         "download_end": green,
         "upload_start": orange,
         "upload_mid": accent2,
-        "upload_end": "#FFFFFF",
+        "upload_end": accent,
     }
     lines = ["# ThemeDeck dark theme for btop++",
              "# background %s | foreground %s | accent %s" % (bg, fg, accent),
