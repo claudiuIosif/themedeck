@@ -309,24 +309,14 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     text_css = re.sub(
         r'(\.quick-toggle-menu\b[^{]*\{[^}]*box-shadow:\s*0 1px 2px 0\s*)transparent',
         r'\g<1>rgba(%d,%d,%d,0.10)' % fg_rgb, text_css, count=1)
-    # Add border to quick toggle pills if they have no border.
-    text_css = re.sub(
-        r'(\.quick-toggle,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button\s*\{)',
-        r'\1border: 1px solid ' + border_col + ' !important;', text_css, count=1)
-    # Ensure quick-toggle-menu and quick-settings have visible border.
-    text_css = re.sub(
-        r'(\.quick-toggle-menu\s*\{)(?![^}]*border-color:)',
-        r'\1border: 1px solid ' + border_col + ';', text_css, count=1)
-    text_css = re.sub(
-        r'(\.quick-settings\s*\{)(?![^}]*border-color:)',
-        r'\1border: 1px solid ' + border_col + ';', text_css, count=1)
+    # Keep borders stock (no forced border).
 
     # Final hard override appended at end for GNOME 49 quick settings.
     text_css += (
         "\n/* ThemeDeck light quick-toggle fix */\n"
         ".quick-toggle, .quick-toggle.button, .quick-menu-toggle .quick-toggle,"
         ".quick-toggle-has-menu .quick-toggle, .quick-toggle-has-menu .quick-toggle-menu-button{"
-        "background-color:%s !important;color:%s !important;border:1px solid %s !important;}\n"
+        "background-color:%s !important;color:%s !important;}\n"
         ".quick-toggle:hover, .quick-toggle.button:hover, .quick-menu-toggle .quick-toggle:hover,"
         ".quick-toggle-has-menu .quick-toggle-menu-button:hover{"
         "background-color:%s !important;}\n"
@@ -336,7 +326,7 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
         ".quick-toggle:checked:hover, .quick-toggle-has-menu .quick-toggle:checked:hover,"
         ".quick-toggle-has-menu .quick-toggle-menu-button:checked:hover{"
         "background-color:st-lighten(-st-accent-color,6%%) !important;color:-st-accent-fg-color !important;}\n"
-    ) % (card_bg, fg, border_col, card_bg_hover)
+    ) % (card_bg, fg, card_bg_hover)
     return text_css
 
 
