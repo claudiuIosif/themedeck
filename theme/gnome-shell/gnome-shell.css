@@ -133,6 +133,21 @@ stage{font-size:1em;color:#ffffff}#dash .dash-item-container .show-apps,#dash .d
 .quick-toggle-has-menu .quick-toggle-arrow:hover{background-color:st-lighten(st-mix(#FFFFFF,#454C55,9%),4%);}
 .quick-toggle-has-menu .quick-toggle-arrow:active{background-color:st-lighten(st-mix(#FFFFFF,#454C55,9%),9%);}
 .quick-toggle-has-menu .quick-toggle-arrow:checked,.quick-toggle-has-menu:checked .quick-toggle-arrow{background-color:-st-accent-color;color:-st-accent-fg-color;}
+
+/* Force visible inactive quick toggle background (light/dark friendly base). */
+.quick-toggle.button:not(:checked),
+.quick-menu-toggle .quick-toggle:not(:checked),
+.quick-toggle-has-menu .quick-toggle:not(:checked),
+.quick-toggle-has-menu .quick-toggle-menu-button:not(:checked) {
+  background-color: st-mix(#ffffff, #454C55, 12%) !important;
+  color: #ffffff !important;
+}
+.quick-toggle.button:not(:checked):hover,
+.quick-menu-toggle .quick-toggle:not(:checked):hover,
+.quick-toggle-has-menu .quick-toggle:not(:checked):hover,
+.quick-toggle-has-menu .quick-toggle-menu-button:not(:checked):hover {
+  background-color: st-lighten(st-mix(#ffffff, #454C55, 12%), 6%) !important;
+}
 .quick-toggle-has-menu .quick-toggle-arrow > StIcon{icon-size:1.091em;}
 
 .calendar .calendar-day:hover,

@@ -301,6 +301,14 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
         r'(\.quick-toggle:not\(:checked\):active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:active:hover\s*\{[^}]*background-color:\s*)[^;!]+',
         r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.28)), text_css, count=1)
 
+    # Broad fallback for GNOME 49 selector variants.
+    text_css = re.sub(
+        r'(\.quick-toggle\.button:not\(:checked\)[^{}]*\{[^}]*background-color:\s*)[^;!]+',
+        r'\g<1>' + card_bg + ' !important', text_css, count=1)
+    text_css = re.sub(
+        r'(\.quick-menu-toggle \.quick-toggle:not\(:checked\)[^{}]*\{[^}]*background-color:\s*)[^;!]+',
+        r'\g<1>' + card_bg + ' !important', text_css, count=1)
+
     # Visible borders for quick settings in light mode.
     border_col = to_hex(mix(bg_rgb, fg_rgb, 0.22))
     text_css = re.sub(
