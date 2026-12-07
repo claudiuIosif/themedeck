@@ -36,31 +36,29 @@ stage{font-size:1em;color:#ffffff}#dash .dash-item-container .show-apps,#dash .d
   box-shadow: inset 0 0 0 2px st-transparentize(-st-accent-fg-color, 0.25);
 }
 
-/* All inactive toggles share the exact same background as the arrow segment */
+/* Inactive toggles: GNOME-style formula (dynamic, accent-friendly). */
 .quick-toggle:not(:checked),
 .quick-toggle-has-menu:not(:checked) .quick-toggle,
 .quick-toggle-has-menu:not(:checked) .quick-toggle-menu-button {
-  background-color: #3A4049 !important;
-  color: #BBBBBB !important;
+  background-color: st-mix(#ffffff, #454C55, 9%);
+  color: #ffffff;
 }
 
 .quick-toggle:not(:checked):hover,
 .quick-toggle-has-menu:not(:checked) .quick-toggle:hover,
 .quick-toggle-has-menu:not(:checked) .quick-toggle-menu-button:hover {
-  background-color: #454C55 !important;
+  background-color: st-lighten(st-mix(#ffffff, #454C55, 9%), 4%);
 }
 
-/* Keep a visible pressed state on inactive toggles (the rule above would
-   otherwise flatten it) and a white focus ring on every toggle. */
 .quick-toggle:not(:checked):active,
 .quick-toggle-has-menu:not(:checked) .quick-toggle:active,
 .quick-toggle-has-menu:not(:checked) .quick-toggle-menu-button:active {
-  background-color: #4F5761 !important;
+  background-color: st-lighten(st-mix(#ffffff, #454C55, 9%), 9%);
 }
 .quick-toggle:not(:checked):active:hover,
 .quick-toggle-has-menu:not(:checked) .quick-toggle:active:hover,
 .quick-toggle-has-menu:not(:checked) .quick-toggle-menu-button:active:hover {
-  background-color: #5A6268 !important;
+  background-color: st-lighten(st-lighten(st-mix(#ffffff, #454C55, 9%), 9%), 4%);
 }
 .quick-toggle:focus,
 .quick-toggle-has-menu .quick-toggle-menu-button:focus {
