@@ -259,6 +259,30 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
                       r'\g<1>' + muted_cal, text_css, count=1)
     text_css = re.sub(r'(\.datemenu-today-button \.day-label\s*\{[^}]*?color:\s*)(#[0-9A-Fa-f]{6}|-st-accent-color)',
                       r'\g<1>-st-accent-color', text_css, count=1)
+
+    # Overview search / quick settings: give cards a visible surface against bg.
+    card_bg = to_hex(mix(bg_rgb, fg_rgb, 0.10))
+    card_bg_hover = to_hex(mix(bg_rgb, fg_rgb, 0.15))
+    container_bg = to_hex(mix(bg_rgb, fg_rgb, 0.06))
+    for sel in (r'\.search-section-content',
+                r'\.quick-toggle(?!-menu)(?!-arrow)',
+                r'\.quick-menu-toggle \.quick-toggle'):
+        text_css = re.sub(r'(' + sel + r'[^{}]*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
+                          r'\g<1>' + card_bg, text_css, count=1)
+    # Quick settings menu/popup container
+    for sel in (r'\.quick-toggle-menu\b', r'\.quick-settings\b'):
+        text_css = re.sub(r'(' + sel + r'[^{}]*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
+                          r'\g<1>' + container_bg, text_css, count=1)
+    # Quick toggle !important overrides (comma selectors) need explicit match.
+    text_css = re.sub(
+        r'(\.quick-toggle,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}(\s*!important)',
+        r'\g<1>' + card_bg + r'\2', text_css, count=1)
+    text_css = re.sub(
+        r'(\.quick-toggle:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:hover\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}(\s*!important)',
+        r'\g<1>' + card_bg_hover + r'\2', text_css, count=1)
+    text_css = re.sub(
+        r'(\.quick-toggle:active,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:active\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}(\s*!important)',
+        r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.18)) + r'\2', text_css, count=1)
     return text_css
 
 
