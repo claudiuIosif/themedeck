@@ -1143,6 +1143,66 @@ def render_btop_light(dst, values, colors):
         handle.write("\n".join(lines) + "\n")
 
 
+def render_btop_dark(dst, values, term):
+    """Build a readable btop theme for dark mode with the selected accent."""
+    accent = values["accent"]
+    bg = term["Background"]
+    fg = term["Foreground"]
+    muted = adjust(fg, bg, 2.5)
+    box = adjust(fg, bg, 1.5)
+    div = adjust(fg, bg, 1.2)
+    green, blue, purple = "#26A269", "#1D99F3", "#9B59B6"
+    cyan, orange, red = "#1ABC9C", "#F67400", "#E01B24"
+    accent2 = values.get("hover") or accent
+    ramp = values.get("ramp") or [accent] * 9
+    mid = ramp[4] if len(ramp) > 4 else accent
+    theme = {
+        "main_bg": bg,
+        "main_fg": fg,
+        "title": "#FFFFFF",
+        "hi_fg": accent2,
+        "selected_bg": box,
+        "selected_fg": fg,
+        "inactive_fg": muted,
+        "proc_misc": accent,
+        "cpu_box": box,
+        "mem_box": box,
+        "net_box": box,
+        "proc_box": box,
+        "div_line": div,
+        "temp_start": cyan,
+        "temp_mid": mid,
+        "temp_end": "#FFFFFF",
+        "cpu_start": cyan,
+        "cpu_mid": blue,
+        "cpu_end": "#FFFFFF",
+        "free_start": green,
+        "free_mid": cyan,
+        "free_end": blue,
+        "cached_start": purple,
+        "cached_mid": cyan,
+        "cached_end": blue,
+        "available_start": green,
+        "available_mid": "#55A649",
+        "available_end": cyan,
+        "used_start": orange,
+        "used_mid": mid,
+        "used_end": "#FFFFFF",
+        "download_start": blue,
+        "download_mid": cyan,
+        "download_end": green,
+        "upload_start": orange,
+        "upload_mid": accent2,
+        "upload_end": "#FFFFFF",
+    }
+    lines = ["# ThemeDeck dark theme for btop++",
+             "# background %s | foreground %s | accent %s" % (bg, fg, accent),
+             ""]
+    lines += ['theme[%s]="%s"' % (k, v) for k, v in theme.items()]
+    with open(dst, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--accent", help="preset name from palette.json")
@@ -1292,6 +1352,10 @@ def main():
     if args.wallpaper and not is_light:
         ensure_dark_text_contrast(
             out, to_hex(parse_hex(term["Background"])), values["accent_fg"])
+
+    if not is_light and term:
+        render_btop_dark(os.path.join(out, "btop", values["btop"] + ".theme"),
+                         values, term)
 
     if is_light:
         # If the selected palette face is already light, preserve its identity.
