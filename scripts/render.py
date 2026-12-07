@@ -309,7 +309,7 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
         ".quick-toggle, .quick-toggle.button, .quick-menu-toggle .quick-toggle,"
         ".quick-toggle-has-menu .quick-toggle, .quick-toggle-has-menu .quick-toggle-menu-button,"
         ".quick-settings-system-item .icon-button, .quick-settings-system-item .background-app-item .icon-button,"
-        ".message, .notification-banner, .events-button, .world-clocks-button, .weather-button, .calendar, .datemenu-today-button{"
+        ".message, .notification-banner, .events-button, .world-clocks-button, .weather-button{"
         "background-color:%s !important;color:%s !important;}\n"
         ".quick-toggle:hover, .quick-toggle.button:hover, .quick-menu-toggle .quick-toggle:hover,"
         ".quick-toggle-has-menu .quick-toggle-menu-button:hover,"
