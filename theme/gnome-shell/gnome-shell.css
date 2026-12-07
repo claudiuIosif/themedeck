@@ -104,8 +104,8 @@ stage{font-size:1em;color:#ffffff}#dash .dash-item-container .show-apps,#dash .d
 .message .message-body,
 .message .message-header .message-header-content .message-content,
 .notification-banner .message-body{color:rgba(250,250,251,0.75);}
-.notification-banner{background-color:#2E3439;color:#ffffff;}
-.search-entry,.themedeck-search .search-entry{color:#ffffff;caret-color:#ffffff;}
+.notification-banner{background-color:st-mix(#ffffff,#2E3439,9%);color:#ffffff;}
+.search-entry,.themedeck-search .search-entry{color:#ffffff;caret-color:#ffffff;background-color:st-mix(#ffffff,#2E3439,9%);}
 .search-entry StLabel.hint-text,.search-entry .hint-text{color:rgba(250,250,251,0.55);}
 .events-button .events-box .events-list .event-placeholder,
 .events-button .event-placeholder,

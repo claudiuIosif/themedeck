@@ -1258,8 +1258,9 @@ def main():
     elif scheme == 'prefer-dark':
         is_light = False
     elif args.wallpaper and wallpaper_colors:
-        # Wallpaper mode defaults to a white+tinted theme; prefer-dark forces dark.
-        is_light = True
+        # Respect GNOME: only prefer-light selects the light theme; default and
+        # prefer-dark use the dark theme.
+        is_light = False
 
     if term:
         recolor_term = term
