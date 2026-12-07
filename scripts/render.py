@@ -309,19 +309,6 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
         r'(\.quick-toggle(?![^{}]*:checked)[^{}]*\{[^}]*background-color:\s*)(#[0-9A-Fa-f]{6}|st-[^;]+)',
         _qt_bg, text_css)
 
-    # Final hard override appended at end for GNOME 49 quick settings.
-    text_css += (
-        "\n/* ThemeDeck light quick-toggle fix */\n"
-        ".quick-toggle:not(:checked), .quick-toggle.button:not(:checked),"
-        ".quick-menu-toggle .quick-toggle:not(:checked),"
-        ".quick-toggle-has-menu .quick-toggle:not(:checked),"
-        ".quick-toggle-has-menu .quick-toggle-menu-button:not(:checked){"
-        "background-color:%s !important;color:%s !important;border:1px solid %s !important;}\n"
-        ".quick-toggle:not(:checked):hover,.quick-toggle.button:not(:checked):hover,"
-        ".quick-menu-toggle .quick-toggle:not(:checked):hover{"
-        "background-color:%s !important;}\n"
-    ) % (card_bg, fg, border_col, card_bg_hover)
-
     # Visible borders for quick settings in light mode.
     border_col = to_hex(mix(bg_rgb, fg_rgb, 0.22))
     text_css = re.sub(
@@ -341,6 +328,19 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     text_css = re.sub(
         r'(\.quick-settings\s*\{)(?![^}]*border-color:)',
         r'\1border: 1px solid ' + border_col + ';', text_css, count=1)
+
+    # Final hard override appended at end for GNOME 49 quick settings.
+    text_css += (
+        "\n/* ThemeDeck light quick-toggle fix */\n"
+        ".quick-toggle:not(:checked), .quick-toggle.button:not(:checked),"
+        ".quick-menu-toggle .quick-toggle:not(:checked),"
+        ".quick-toggle-has-menu .quick-toggle:not(:checked),"
+        ".quick-toggle-has-menu .quick-toggle-menu-button:not(:checked){"
+        "background-color:%s !important;color:%s !important;border:1px solid %s !important;}\n"
+        ".quick-toggle:not(:checked):hover,.quick-toggle.button:not(:checked):hover,"
+        ".quick-menu-toggle .quick-toggle:not(:checked):hover{"
+        "background-color:%s !important;}\n"
+    ) % (card_bg, fg, border_col, card_bg_hover)
     return text_css
 
 
