@@ -301,14 +301,6 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
         r'(\.quick-toggle:not\(:checked\):active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:active:hover\s*\{[^}]*background-color:\s*)[^;!]+',
         r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.28)), text_css, count=1)
 
-    # Visible borders for quick settings in light mode.
-    border_col = to_hex(mix(bg_rgb, fg_rgb, 0.22))
-    text_css = re.sub(
-        r'(\.quick-toggle-menu\b[^{]*\{[^}]*border:\s*1px solid\s*)transparent',
-        r'\g<1>' + border_col, text_css, count=1)
-    text_css = re.sub(
-        r'(\.quick-toggle-menu\b[^{]*\{[^}]*box-shadow:\s*0 1px 2px 0\s*)transparent',
-        r'\g<1>rgba(%d,%d,%d,0.10)' % fg_rgb, text_css, count=1)
     # Keep borders stock (no forced border).
 
     # Final hard override appended at end for GNOME 49 quick settings.
