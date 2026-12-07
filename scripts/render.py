@@ -301,14 +301,6 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
         r'(\.quick-toggle:not\(:checked\):active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle:active:hover,\s*\.quick-toggle-has-menu:not\(:checked\) \.quick-toggle-menu-button:active:hover\s*\{[^}]*background-color:\s*)[^;!]+',
         r'\g<1>' + to_hex(mix(bg_rgb, fg_rgb, 0.28)), text_css, count=1)
 
-    # Broad fallback for GNOME 49 selector variants.
-    def _qt_bg(m):
-        return m.group(1) + card_bg + ' !important'
-    # Catch any quick-toggle background rule that is not :checked
-    text_css = re.sub(
-        r'(\.quick-toggle(?![^{}]*:checked)[^{}]*\{[^}]*background-color:\s*)(#[0-9A-Fa-f]{6}|st-[^;]+)',
-        _qt_bg, text_css)
-
     # Visible borders for quick settings in light mode.
     border_col = to_hex(mix(bg_rgb, fg_rgb, 0.22))
     text_css = re.sub(
@@ -329,18 +321,6 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
         r'(\.quick-settings\s*\{)(?![^}]*border-color:)',
         r'\1border: 1px solid ' + border_col + ';', text_css, count=1)
 
-    # Final hard override appended at end for GNOME 49 quick settings.
-    text_css += (
-        "\n/* ThemeDeck light quick-toggle fix */\n"
-        ".quick-toggle:not(:checked), .quick-toggle.button:not(:checked),"
-        ".quick-menu-toggle .quick-toggle:not(:checked),"
-        ".quick-toggle-has-menu .quick-toggle:not(:checked),"
-        ".quick-toggle-has-menu .quick-toggle-menu-button:not(:checked){"
-        "background-color:%s !important;color:%s !important;border:1px solid %s !important;}\n"
-        ".quick-toggle:not(:checked):hover,.quick-toggle.button:not(:checked):hover,"
-        ".quick-menu-toggle .quick-toggle:not(:checked):hover{"
-        "background-color:%s !important;}\n"
-    ) % (card_bg, fg, border_col, card_bg_hover)
     return text_css
 
 
