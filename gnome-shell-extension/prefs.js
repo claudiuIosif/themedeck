@@ -188,7 +188,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 '\n.themedeck-accent { min-width: 26px; min-height: 26px; ' +
                 'border-radius: 999px; padding: 0; border: 2px solid transparent; }\n' +
                 '.themedeck-accent:checked { border-color: #ffffff; }\n';
-            _accentCssProvider.load_from_data(new TextEncoder().encode(css));
+            _accentCssProvider.load_from_data(css, -1);
             Gtk.StyleContext.add_provider_for_display(
                 Gdk.Display.get_default(), _accentCssProvider,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
