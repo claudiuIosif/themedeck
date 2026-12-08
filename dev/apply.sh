@@ -3,8 +3,7 @@
 #
 # install.sh does NOT pull by default; this dev helper does an explicit pull
 # so the usual edit → pull → apply → reload cycle keeps working. After applying, it
-# reboots so GNOME Shell reloads the picker extension (faster with GDM
-# auto-login on this VM). Falls back to logout if reboot is not permitted.
+# logs out so GNOME Shell reloads the picker extension.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -81,14 +80,13 @@ bash "$ROOT/install.sh" -y "${EXTRA[@]}" "$@"
 mkdir -p "$STATE"
 : > "$FLAG"
 
-log "Rebooting to reload GNOME Shell..."
-if command -v systemctl >/dev/null 2>&1; then
-  # Non-interactive sudo first (no password prompt), then plain systemctl.
-  sudo -n systemctl reboot 2>/dev/null || systemctl reboot 2>/dev/null || true
-fi
-# Fallback if reboot was not permitted.
+log "Logging out to reload GNOME Shell..."
 if command -v gnome-session-quit >/dev/null 2>&1; then
-  gnome-session-quit --logout --no-prompt 2>/dev/null || true
+  gnome-session-quit --logout --no-prompt
 elif command -v loginctl >/dev/null 2>&1 && [[ -n "${XDG_SESSION_ID:-}" ]]; then
-  loginctl terminate-session "$XDG_SESSION_ID" 2>/dev/null || true
+  loginctl terminate-session "$XDG_SESSION_ID"
+else
+  echo "[!] No logout command found; log out manually." >&2
+  rm -f "$FLAG"
+  exit 1
 fi
