@@ -154,16 +154,16 @@ def palette_replacements(term, accent, protect_accent=False):
         return to_hex(mix(bg, (255, 255, 255) if light else fg, weight))
 
     mapping = {
-        # Keep the actual palette background as the main surface so terminal
-        # and Shell/GTK feel like the same theme.
+        # Keep the actual palette background/foreground as the main surfaces so
+        # terminal and Shell/GTK match the selected theme in dark mode.
         "#1E2229": to_hex(bg),
         "#BBBBBB": to_hex(fg),
-        "#21252B": raised(0.04),
-        "#2E3439": raised(0.08),
-        "#3A4049": raised(0.16),
-        "#454C55": raised(0.24),
-        "#4F5761": raised(0.30),
-        "#2B2F37": raised(0.06),
+        "#21252B": to_hex(bg) if not light else raised(0.06),
+        "#2E3439": to_hex(bg) if not light else raised(0.12),
+        "#3A4049": raised(0.10) if not light else raised(0.20),
+        "#454C55": raised(0.18) if not light else raised(0.28),
+        "#4F5761": raised(0.24) if not light else raised(0.34),
+        "#2B2F37": to_hex(bg) if not light else raised(0.08),
         "#7F8C8D": to_hex(colors[8]),
         "#5A6268": to_hex(mix(colors[8], bg, 0.30)),
         "#1ABC9C": to_hex(colors[6]),
@@ -179,12 +179,12 @@ def palette_replacements(term, accent, protect_accent=False):
         "#C0392B": to_hex(mix(parse_hex(accent), (0, 0, 0), 0.20)),
         "#8E2018": to_hex(mix(parse_hex(accent), (0, 0, 0), 0.40)),
         # Extra neutrals from the base theme that must follow the palette.
-        "#333333": raised(0.04),
-        "#373A40": raised(0.10),
-        "#3E4451": raised(0.14),
-        "#3F444B": raised(0.15),
-        "#49515F": raised(0.22),
-        "#4D4D4D": raised(0.18),
+        "#333333": to_hex(bg) if not light else raised(0.06),
+        "#373A40": raised(0.06) if not light else raised(0.14),
+        "#3E4451": raised(0.10) if not light else raised(0.18),
+        "#3F444B": raised(0.10) if not light else raised(0.19),
+        "#49515F": raised(0.18) if not light else raised(0.26),
+        "#4D4D4D": raised(0.14) if not light else raised(0.22),
         "#696B71": raised(0.40),
         "#7E8085": raised(0.48),
         "#94969A": raised(0.56),

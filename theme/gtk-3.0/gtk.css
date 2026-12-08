@@ -14,7 +14,7 @@
 @define-color theme_selected_fg_color #ffffff;
 
 @define-color window_bg_color #1E2229;
-@define-color window_fg_color #ffffff;
+@define-color window_fg_color #BBBBBB;
 @define-color view_bg_color #21252b;
 @define-color view_fg_color #ffffff;
 @define-color headerbar_bg_color #3A4049;
