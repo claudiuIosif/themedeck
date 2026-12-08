@@ -61,11 +61,29 @@ for name, rel in {
     "schema source": "gnome-shell-extension/schemas/org.gnome.shell.extensions.themedeck.gschema.xml",
 }.items():
     files[name] = {"ok": os.path.exists(os.path.join(root, rel)), "path": rel}
+# The User Themes schema is shipped by the extension and is usually NOT in
+# `gsettings list-schemas`, so check the native and Flatpak install locations.
 try:
     schemas = subprocess.check_output(["gsettings", "list-schemas"], text=True)
     user_theme = "org.gnome.shell.extensions.user-theme" in schemas
 except Exception:
     user_theme = False
+home = os.path.expanduser("~")
+_uuid = "user-theme@gnome-shell-extensions.gcampax.github.com"
+_roots = [
+    os.path.join(home, ".local", "share", "gnome-shell", "extensions"),
+    "/usr/share/gnome-shell/extensions",
+    "/usr/local/share/gnome-shell/extensions",
+    "/var/lib/flatpak/app/org.gnome.Shell.Extensions/current/active/files/share/gnome-shell/extensions",
+    os.path.join(home, ".local/share/flatpak/app/org.gnome.Shell.Extensions/current/active/files/share/gnome-shell/extensions"),
+    os.path.join(home, ".var/app/org.gnome.Shell.Extensions/data/gnome-shell/extensions"),
+    "/var/lib/flatpak/app/org.gnome.Shell.Extensions.UserTheme/current/active/files/share/gnome-shell/extensions",
+    os.path.join(home, ".var/app/org.gnome.Shell.Extensions.UserTheme/data/gnome-shell/extensions"),
+]
+if not user_theme:
+    user_theme = any(
+        os.path.isdir(os.path.join(root, _uuid, "schemas"))
+        for root in _roots)
 optional.append({"name": "User Themes (Shell theme)", "ok": user_theme})
 core = all(x["ok"] for x in required) and all(
     v["ok"] for k, v in files.items()
