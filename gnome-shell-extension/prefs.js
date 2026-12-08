@@ -243,6 +243,19 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             subtitle: 'Reopen Preferences from GNOME Extensions to show it again.',
         });
         settings.bind('hide-icon', hideRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        // Also write a plain file: the Shell extension watches it directly,
+        // independent of GSettings schema visibility.
+        const writeHide = () => {
+            try {
+                GLib.file_set_contents(GLib.build_filenamev([
+                    HOME, '.local', 'share', 'themedeck', 'hide-icon.json']),
+                    JSON.stringify({ hide: hideRow.active }));
+            } catch (e) {
+                /* best effort */
+            }
+        };
+        hideRow.connect('notify::active', writeHide);
+        writeHide();
         general.add(hideRow);
 
         page.add(general);

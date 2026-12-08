@@ -14,6 +14,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 const HOME = GLib.get_home_dir();
 const STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'installed.json']);
 const WALLPAPER_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
+const HIDE_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'hide-icon.json']);
 const DEFAULT_REPO = GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
 const SETTINGS_SCHEMA = 'org.gnome.shell.extensions.themedeck';
 const COMPONENTS = [
@@ -387,6 +388,15 @@ export default class ThemeDeckExtension extends Extension {
         } catch (e) {
             this._hideIconId = 0;
         }
+        try {
+            const file = Gio.File.new_for_path(HIDE_STATE);
+            this._hideMonitor = file.monitor(Gio.FileMonitorFlags.NONE, null);
+            this._hideMonitorId = this._hideMonitor.connect('changed', () =>
+                this._syncIconVisibility());
+        } catch (e) {
+            this._hideMonitor = null;
+            this._hideMonitorId = 0;
+        }
         this._syncIconVisibility();
 
         this._accentSettings = new Gio.Settings({
@@ -552,6 +562,13 @@ export default class ThemeDeckExtension extends Extension {
             this._prefs?.disconnect(this._hideIconId);
             this._hideIconId = 0;
         }
+        if (this._hideMonitor) {
+            if (this._hideMonitorId)
+                this._hideMonitor.disconnect(this._hideMonitorId);
+            this._hideMonitor.cancel();
+            this._hideMonitor = null;
+            this._hideMonitorId = 0;
+        }
         if (this._accentChangedId) {
             this._accentSettings?.disconnect(this._accentChangedId);
             this._accentChangedId = 0;
@@ -592,10 +609,15 @@ export default class ThemeDeckExtension extends Extension {
         if (!this._indicator)
             return;
         let hide = false;
-        try {
-            hide = this._prefs?.get_boolean('hide-icon') ?? false;
-        } catch (e) {
-            /* old schema without the key: keep the icon visible */
+        const saved = readJson(HIDE_STATE);
+        if (typeof saved?.hide === 'boolean') {
+            hide = saved.hide;
+        } else {
+            try {
+                hide = this._prefs?.get_boolean('hide-icon') ?? false;
+            } catch (e) {
+                /* old schema without the key: keep the icon visible */
+            }
         }
         const container = this._indicator.container ??
             this._indicator.actor ?? this._indicator;
