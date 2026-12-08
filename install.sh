@@ -945,14 +945,14 @@ PY
   else
     log "11/16  Ptyxis - skipped (restoring previous palette)"
     # An unchecked component must not keep the palette from an earlier apply.
-    if [[ -f "$STATE/ptyxis-prev.txt" ]]; then
-      while IFS='|' read -r uuid oldpal; do
-        [[ -z "$uuid" ]] && continue
-        gsettings set "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
-          palette "$oldpal" 2>/dev/null || true
-      done < "$STATE/ptyxis-prev.txt"
-      rm -f "$STATE/ptyxis-prev.txt"
-    fi
+    # Reset every profile to the schema default. A stored "previous" value
+    # may itself be an old ThemeDeck palette from an earlier install.
+    UUIDS="$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null | tr -d "[]'," )"
+    for uuid in $UUIDS; do
+      gsettings reset "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
+        palette 2>/dev/null || true
+    done
+    rm -f "$STATE/ptyxis-prev.txt"
     PDIR="$HOME/.local/share/org.gnome.Ptyxis/palettes"
     if [[ -f "$STATE/ptyxis-copied.txt" ]]; then
       while IFS= read -r copied; do
