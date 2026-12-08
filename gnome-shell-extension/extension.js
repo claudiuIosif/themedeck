@@ -587,7 +587,12 @@ export default class ThemeDeckExtension extends Extension {
     _syncIconVisibility() {
         if (!this._indicator)
             return;
-        const hide = this._prefs?.get_boolean('hide-icon') ?? false;
+        let hide = false;
+        try {
+            hide = this._prefs?.get_boolean('hide-icon') ?? false;
+        } catch (e) {
+            /* old schema without the key: keep the icon visible */
+        }
         const apply = () => {
             try {
                 // GNOME adds indicator.container to the panel, not the
