@@ -10,6 +10,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STATE="$HOME/.local/share/themedeck"
 FLAG="$STATE/skip-restore-once"
+mkdir -p "$STATE"
 
 log() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 
@@ -40,21 +41,12 @@ PY
 fi
 
 # Honor the same component checkboxes as the extension / Preferences.
-SCHEMA_DIR="$HOME/.local/share/gnome-shell/extensions/themedeck@local/schemas"
-if [[ -f "$STATE/apply.json" ]]; then
-  THEMEDECK_APPLY="$(python3 - "$STATE/apply.json" <<'SEL'
-import json, sys
-try:
-    parts = json.load(open(sys.argv[1])).get('components')
-except Exception:
-    parts = None
-if isinstance(parts, list):
-    print(','.join(parts) if parts else 'none')
-SEL
-)"
-  export THEMEDECK_APPLY
-elif [[ -f "$SCHEMA_DIR/gschemas.compiled" ]]; then
-  APPLY_LIST=""
+# Read the selection from the repo's own schema (the installed extension may
+# be stale during development). If we cannot read it, apply everything
+# instead of silently applying nothing.
+SCHEMA_DIR="$ROOT/gnome-shell-extension/schemas"
+APPLY_LIST=""
+if [[ -f "$SCHEMA_DIR/gschemas.compiled" ]]; then
   for KEY in apply-shell apply-gtk apply-icons apply-opencode \
              apply-opencode-desktop apply-firefox apply-btop apply-vscode \
              apply-qbittorrent apply-ptyxis apply-flatpak apply-dhruva \
@@ -63,7 +55,16 @@ elif [[ -f "$SCHEMA_DIR/gschemas.compiled" ]]; then
       org.gnome.shell.extensions.themedeck "$KEY" 2>/dev/null || true)"
     [[ "$VALUE" == "true" ]] && APPLY_LIST+="${APPLY_LIST:+,}${KEY#apply-}"
   done
-  export THEMEDECK_APPLY="${APPLY_LIST:-none}"
+fi
+if [[ -n "$APPLY_LIST" ]]; then
+  export THEMEDECK_APPLY="$APPLY_LIST"
+  python3 - "$STATE/apply.json" "$APPLY_LIST" <<'SEL'
+import json, sys
+json.dump({'components': sys.argv[2].split(',')}, open(sys.argv[1], 'w'))
+SEL
+else
+  unset THEMEDECK_APPLY
+  rm -f "$STATE/apply.json"
 fi
 
 log "Applying ThemeDeck (installer pulls the repo first)..."
