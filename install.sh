@@ -907,12 +907,20 @@ PY
     else
       warn "palette $TERMINAL is not built into Ptyxis and $PSRC is missing"
     fi
-    : > "$STATE/ptyxis-prev.txt"
+    # Save the pre-theme palette only once. Overwriting it on every apply
+    # would store the already-themed palette and make restore a no-op.
+    if [[ ! -s "$STATE/ptyxis-prev.txt" ]]; then
+      : > "$STATE/ptyxis-prev.txt"
+      UUIDS="$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null | tr -d "[]'," )"
+      for uuid in $UUIDS; do
+        schema="org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/"
+        old="$(gsettings get "$schema" palette 2>/dev/null | tr -d "'")"
+        printf '%s|%s\n' "$uuid" "$old" >> "$STATE/ptyxis-prev.txt"
+      done
+    fi
     UUIDS="$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null | tr -d "[]'," )"
     for uuid in $UUIDS; do
       schema="org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/"
-      old="$(gsettings get "$schema" palette 2>/dev/null | tr -d "'")"
-      printf '%s|%s\n' "$uuid" "$old" >> "$STATE/ptyxis-prev.txt"
       gsettings set "$schema" palette "$PTYXIS_NAME" 2>/dev/null || \
         warn "could not set Ptyxis palette for profile $uuid"
     done
@@ -928,7 +936,7 @@ PY
         gsettings set "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
           palette "$oldpal" 2>/dev/null || true
       done < "$STATE/ptyxis-prev.txt"
-      : > "$STATE/ptyxis-prev.txt"
+      rm -f "$STATE/ptyxis-prev.txt"
     fi
     PDIR="$HOME/.local/share/org.gnome.Ptyxis/palettes"
     if [[ -f "$STATE/ptyxis-copied.txt" ]]; then
