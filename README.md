@@ -93,7 +93,6 @@ The files in this repository are the canonical **red / Breath Silverfox** source
 ./install.sh --yes-all                              # apply to all detected optional apps
 ./install.sh --ask-none                             # skip optional app integrations
 ./install.sh --check-deps                           # dependency report (JSON)
-./install.sh --no-pull -y --wallpaper ...           # skip git pull on repeat applies
 ```
 
 The set of components to theme can also be selected without prompts by setting
