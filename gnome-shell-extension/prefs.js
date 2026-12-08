@@ -119,7 +119,8 @@ function runApply(settings) {
         argv.push('--accent-hex', hex, '--name', 'GNOME');
 
     const env = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
-    env.push('THEMEDECK_APPLY=' + selectedComponents(settings).join(','));
+    const selected = selectedComponents(settings);
+    env.push('THEMEDECK_APPLY=' + (selected.length ? selected.join(',') : 'none'));
 
     let proc;
     try {

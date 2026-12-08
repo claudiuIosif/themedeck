@@ -38,6 +38,21 @@ PY
   [[ -n "$THEME" ]] && EXTRA+=(--palette "$THEME")
 fi
 
+# Honor the same component checkboxes as the extension / Preferences.
+SCHEMA_DIR="$HOME/.local/share/gnome-shell/extensions/themedeck@local/schemas"
+if [[ -f "$SCHEMA_DIR/gschemas.compiled" ]]; then
+  APPLY_LIST=""
+  for KEY in apply-shell apply-gtk apply-icons apply-opencode \
+             apply-opencode-desktop apply-firefox apply-btop apply-vscode \
+             apply-qbittorrent apply-ptyxis apply-flatpak apply-dhruva \
+             apply-extension; do
+    VALUE="$(GSETTINGS_SCHEMA_DIR="$SCHEMA_DIR" gsettings get \
+      org.gnome.shell.extensions.themedeck "$KEY" 2>/dev/null || true)"
+    [[ "$VALUE" == "true" ]] && APPLY_LIST+="${APPLY_LIST:+,}${KEY#apply-}"
+  done
+  export THEMEDECK_APPLY="${APPLY_LIST:-none}"
+fi
+
 log "Applying ThemeDeck (installer pulls the repo first)..."
 bash "$ROOT/install.sh" -y "${EXTRA[@]}" "$@"
 

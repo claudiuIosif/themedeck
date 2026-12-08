@@ -241,12 +241,16 @@ ut_set() {
 # toggle is required for live reload.
 reload_themes() {
   local theme="$1"
-  gsettings set org.gnome.desktop.interface gtk-theme Adwaita 2>/dev/null || true
-  sleep 0.15
-  gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null || true
-  ut_set name ''
-  sleep 0.15
-  ut_set name "$theme"
+  if component_enabled gtk; then
+    gsettings set org.gnome.desktop.interface gtk-theme Adwaita 2>/dev/null || true
+    sleep 0.15
+    gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null || true
+  fi
+  if component_enabled shell; then
+    ut_set name ''
+    sleep 0.15
+    ut_set name "$theme"
+  fi
 }
 
 # Firefox only reads userChrome.css at startup; OpenCode only reads its CLI
@@ -360,6 +364,9 @@ if [[ -n "${THEMEDECK_APPLY:-}" ]]; then
 fi
 component_enabled() {
   local key="$1"
+  # "none" is an explicit empty selection from the extension; an unset
+  # variable still means "apply everything" (CLI interactive behavior).
+  [[ "${THEMEDECK_APPLY:-}" == none ]] && return 1
   ((${#APPLY_SET[@]} == 0)) && return 0
   [[ -n "${APPLY_SET[$key]:-}" ]]
 }

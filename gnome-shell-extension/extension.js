@@ -814,7 +814,10 @@ export default class ThemeDeckExtension extends Extension {
         const selected = this._prefs
             ? COMPONENTS.filter(([key]) => this._prefs.get_boolean(key)).map(([key]) => key)
             : [];
-        env.push('THEMEDECK_APPLY=' + selected.join(','));
+        // An empty selection must stay empty: install.sh treats an unset
+        // variable as "apply everything".
+        env.push('THEMEDECK_APPLY=' +
+            (this._prefs && selected.length === 0 ? 'none' : selected.join(',')));
         let proc;
         try {
             proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE |
@@ -848,17 +851,22 @@ export default class ThemeDeckExtension extends Extension {
                 // Re-assert after the installer's toggle so a race with the
                 // Shell stylesheet reload cannot leave the default theme.
                 try {
-                    this._accentSettings.set_string('gtk-theme', this._current.theme);
-                    if (this._current.icon) {
-                        const iconDir = GLib.build_filenamev([
-                            HOME, '.local', 'share', 'icons', this._current.icon]);
-                        if (Gio.File.new_for_path(iconDir).query_exists(null))
-                            this._accentSettings.set_string('icon-theme', this._current.icon);
+                    if (!this._prefs || this._prefs.get_boolean('apply-gtk'))
+                        this._accentSettings.set_string('gtk-theme', this._current.theme);
+                    if (!this._prefs || this._prefs.get_boolean('apply-icons')) {
+                        if (this._current.icon) {
+                            const iconDir = GLib.build_filenamev([
+                                HOME, '.local', 'share', 'icons', this._current.icon]);
+                            if (Gio.File.new_for_path(iconDir).query_exists(null))
+                                this._accentSettings.set_string('icon-theme', this._current.icon);
+                        }
                     }
                     // The user-theme name never changes between palettes, so
                     // set it again to force the Shell to reload the new CSS.
-                    const shell = userThemeSettings();
-                    shell?.set_string('name', this._current.theme);
+                    if (!this._prefs || this._prefs.get_boolean('apply-shell')) {
+                        const shell = userThemeSettings();
+                        shell?.set_string('name', this._current.theme);
+                    }
                 } catch (e) {
                     /* schema missing on this GNOME version */
                 }
