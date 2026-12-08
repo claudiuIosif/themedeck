@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # ThemeDeck - pull, apply, and restart the session in one command.
 #
-# install.sh already does a fast-forward pull before applying, so this script
-# keeps that behavior. After applying, it logs out so GNOME Shell reloads the
-# picker extension. With GDM auto-login enabled, login is automatic too.
+# install.sh does NOT pull by default; this dev helper passes --pull so the
+# usual edit → pull → apply → reload cycle keeps working. After applying, it
+# logs out so GNOME Shell reloads the picker extension. With GDM auto-login
+# enabled, login is automatic too.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -54,6 +55,12 @@ if [[ -f "$SCHEMA_DIR/gschemas.compiled" ]]; then
 fi
 
 log "Applying ThemeDeck (installer pulls the repo first)..."
+if command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  log "Pulling ThemeDeck repo..."
+  git -C "$ROOT" pull --ff-only --quiet || \
+    echo "[!] pull skipped (offline/diverged); applying local version" >&2
+fi
+
 bash "$ROOT/install.sh" -y "${EXTRA[@]}" "$@"
 
 # The extension restores state on disable after a short delay. Tell it that

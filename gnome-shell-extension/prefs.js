@@ -87,6 +87,37 @@ const COMPONENTS = [
     ['apply-extension', 'ThemeDeck extension', 'Keep the picker extension installed/enabled.'],
 ];
 
+function checkForUpdates(repo, row, button) {
+    button.sensitive = false;
+    row.subtitle = 'Checking…';
+    let proc;
+    try {
+        proc = Gio.Subprocess.new(['git', '-C', repo, 'pull', '--ff-only'],
+            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
+    } catch (e) {
+        row.subtitle = e.message;
+        button.sensitive = true;
+        return;
+    }
+    proc.communicate_utf8_async(null, null, (p, res) => {
+        let out = '', err = '';
+        try {
+            [, out, err] = p.communicate_utf8_finish(res);
+        } catch (e) {
+            err = e.message;
+        }
+        button.sensitive = true;
+        if (!p.get_successful()) {
+            row.subtitle = (err || out || 'Failed').slice(-200);
+            return;
+        }
+        const text = (out + err).trim();
+        row.subtitle = /Already up to date/i.test(text)
+            ? 'Up to date'
+            : 'Updated — log out/in to reload the extension';
+    });
+}
+
 function runApply(settings) {
     if (_busy || !_applyButton)
         return;
@@ -169,6 +200,22 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         }));
 
         page.add(general);
+
+        // --- Updates -------------------------------------------------------
+        const updatesGroup = new Adw.PreferencesGroup({ title: 'Updates' });
+        const updatesRow = new Adw.ActionRow({
+            title: 'ThemeDeck repository',
+            subtitle: 'Check for new commits',
+        });
+        const updatesButton = new Gtk.Button({
+            label: 'Check for updates',
+            valign: Gtk.Align.CENTER,
+        });
+        updatesButton.connect('clicked', () =>
+            checkForUpdates(detectRepo(), updatesRow, updatesButton));
+        updatesRow.add_suffix(updatesButton);
+        updatesGroup.add(updatesRow);
+        page.add(updatesGroup);
 
         // --- GNOME accent color -------------------------------------------
         const iface = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });

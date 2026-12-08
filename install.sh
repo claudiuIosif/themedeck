@@ -123,17 +123,8 @@ for _arg in "$@"; do
   esac
 done
 
-# Auto-update the repo when applying (safe, non-interactive).
-if [[ "${THEMEDECK_NO_PULL:-0}" != "1" ]] && command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  log "Updating ThemeDeck repo..."
-  _before="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
-  git -C "$ROOT" pull --ff-only --quiet 2>/dev/null || warn "git pull skipped (offline/diverged); continuing with local version"
-  _after="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
-  if [[ -n "$_before" && -n "$_after" && "$_before" != "$_after" && "${THEMEDECK_REEXEC:-0}" != "1" ]]; then
-    log "Repo updated; restarting installer..."
-    exec env THEMEDECK_REEXEC=1 THEMEDECK_NO_PULL=1 bash "$ROOT/install.sh" "$@"
-  fi
-fi
+# This script never pulls. Updates are an explicit action: dev/apply.sh or
+# Preferences → Check for updates. Applying a theme stays offline.
 
 CHANGED=0  # set when any theme/icon/CSS file actually changes
 
