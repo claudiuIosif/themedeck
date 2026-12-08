@@ -43,6 +43,17 @@ const ACCENT_HEX = Object.fromEntries(ACCENTS.map(([name, , hex]) => [name, hex]
 
 let _accentCssProvider = null;
 
+// The checked ring has to stay visible in both light and dark mode.
+function accentCss() {
+    const dark = Adw.StyleManager.get_default().get_dark();
+    const ring = dark ? '#ffffff' : '#1e1e1e';
+    return ACCENTS.map(([name, , hex]) =>
+        `.themedeck-accent-${name} { background-color: ${hex}; }`).join('\n') +
+        '\n.themedeck-accent { min-width: 26px; min-height: 26px; ' +
+        'border-radius: 999px; padding: 0; border: 2px solid transparent; }\n' +
+        `.themedeck-accent:checked { border-color: ${ring}; }\n`;
+}
+
 function readJson(path) {
     try {
         const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
@@ -230,16 +241,14 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         });
         if (!_accentCssProvider) {
             _accentCssProvider = new Gtk.CssProvider();
-            const css = ACCENTS.map(([name, , hex]) =>
-                `.themedeck-accent-${name} { background-color: ${hex}; }`).join('\n') +
-                '\n.themedeck-accent { min-width: 26px; min-height: 26px; ' +
-                'border-radius: 999px; padding: 0; border: 2px solid transparent; }\n' +
-                '.themedeck-accent:checked { border-color: #ffffff; }\n';
-            _accentCssProvider.load_from_data(css, -1);
             Gtk.StyleContext.add_provider_for_display(
                 Gdk.Display.get_default(), _accentCssProvider,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
         }
+        _accentCssProvider.load_from_data(accentCss(), -1);
+        const styleManager = Adw.StyleManager.get_default();
+        const darkChangedId = styleManager.connect('notify::dark', () =>
+            _accentCssProvider.load_from_data(accentCss(), -1));
         const buttons = [];
         let updating = false;
         const syncAccent = () => {
@@ -281,6 +290,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         const accentChangedId = iface.connect('changed::accent-color', syncAccent);
         window.connect('close-request', () => {
             iface.disconnect(accentChangedId);
+            styleManager.disconnect(darkChangedId);
         });
 
         // --- Apply ---------------------------------------------------------
