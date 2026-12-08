@@ -9,9 +9,11 @@ INSTALLED="$STATE/installed.json"
 # pre-install state but keep the user's ThemeDeck settings/selection so
 # re-enabling the extension can apply the theme again.
 KEEP_STATE=0
+ONLY=""
 for arg in "$@"; do
   case "$arg" in
     --keep-state) KEEP_STATE=1 ;;
+    --only=*) ONLY="${ONLY:+${ONLY},}${arg#--only=}" ;;
   esac
 done
 
@@ -42,7 +44,41 @@ fi
 APPLY="${APPLY:-all}"
 applied() {
   local key="$1"
+  if [[ -n "$ONLY" ]]; then
+    [[ ",$ONLY," == *",$key,"* ]]
+    return
+  fi
   [[ -z "$APPLY" || "$APPLY" == all || ",$APPLY," == *",$key,"* ]]
+}
+# Only restore manifest entries belonging to the selected component.
+path_matches_only() {
+  local p="$1"
+  case ",$ONLY," in
+    *,shell,*)   [[ "$p" == *"/themes/"*"/gnome-shell/"* || "$p" == *"/themes/"*"/index.theme" ]] && return 0 ;;
+    *,gtk,*)     [[ "$p" == *"/gtk-4.0/"* || "$p" == *"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-3.0/"* ]] && return 0 ;;
+    *,icons,*)   [[ "$p" == *"/icons/"* ]] && return 0 ;;
+    *,opencode,*) [[ "$p" == *"/opencode/"* ]] && return 0 ;;
+    *,opencode-desktop,*) [[ "$p" == *"/opencode/"* ]] && return 0 ;;
+    *,firefox,*) [[ "$p" == *"/firefox/"* ]] && return 0 ;;
+    *,btop,*)    [[ "$p" == *"/btop/"* ]] && return 0 ;;
+    *,vscode,*)  [[ "$p" == *"/Code/"* ]] && return 0 ;;
+    *,qbittorrent,*) [[ "$p" == *"/qBittorrent/"* ]] && return 0 ;;
+    *,flatpak,*) [[ "$p" == *"/flatpak/overrides/"* ]] && return 0 ;;
+    *,extension,*) [[ "$p" == *"/gnome-shell/extensions/themedeck@local"* ]] && return 0 ;;
+  esac
+  case "$ONLY" in
+    shell)   [[ "$p" == *"/themes/"*"/gnome-shell/"* || "$p" == *"/themes/"*"/index.theme" ]] ;;
+    gtk)     [[ "$p" == *"/gtk-4.0/"* || "$p" == *"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-3.0/"* ]] ;;
+    icons)   [[ "$p" == *"/icons/"* ]] ;;
+    opencode|opencode-desktop) [[ "$p" == *"/opencode/"* ]] ;;
+    firefox) [[ "$p" == *"/firefox/"* ]] ;;
+    btop)    [[ "$p" == *"/btop/"* ]] ;;
+    vscode)  [[ "$p" == *"/Code/"* ]] ;;
+    qbittorrent) [[ "$p" == *"/qBittorrent/"* ]] ;;
+    flatpak) [[ "$p" == *"/flatpak/overrides/"* ]] ;;
+    extension) [[ "$p" == *"/gnome-shell/extensions/themedeck@local"* ]] ;;
+    *) return 1 ;;
+  esac
 }
 THEME_DIR="$HOME/.local/share/themes/$THEME"
 ICON_DIR="$HOME/.local/share/icons/$ICON"
@@ -54,6 +90,9 @@ log "1/3  Restoring backed-up files"
 if [[ -f "$MANIFEST" ]]; then
   while IFS='|' read -r orig bak; do
     [[ -z "$orig" ]] && continue
+    if [[ -n "$ONLY" ]] && ! path_matches_only "$orig"; then
+      continue
+    fi
     if [[ -n "$bak" && ( -e "$bak" || -L "$bak" ) ]]; then
       mkdir -p "$(dirname "$orig")"
       rm -rf "$orig"
@@ -71,6 +110,7 @@ fi
 for f in "$THEME_DIR" "$ICON_DIR" \
          "$HOME/.local/share/icons/Papirus-ThemeDeck"; do
   [[ -e "$f" || -L "$f" ]] || continue
+  [[ -n "$ONLY" ]] && ! path_matches_only "$f" && continue
   if ! grep -qF -- "$f|" "$MANIFEST" 2>/dev/null; then
     rm -rf "$f"
   fi
@@ -126,8 +166,10 @@ if applied ptyxis && [[ -f "$STATE/ptyxis-copied.txt" ]]; then
     [[ -n "$p" ]] && rm -f "$HOME/.local/share/org.gnome.Ptyxis/palettes/$p.palette"
   done < "$STATE/ptyxis-copied.txt"
 fi
-gnome-extensions disable themedeck@local 2>/dev/null || true
-if [[ $KEEP_STATE -eq 0 ]]; then
+if [[ -z "$ONLY" || ",$ONLY," == *,extension,* ]]; then
+  gnome-extensions disable themedeck@local 2>/dev/null || true
+fi
+if [[ $KEEP_STATE -eq 0 && -z "$ONLY" ]]; then
   rm -rf "$HOME/.local/share/gnome-shell/extensions/themedeck@local"
 fi
 rm -rf "$HOME/.config/opencode/plugins/themedeck-desktop"

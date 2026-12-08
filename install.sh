@@ -120,6 +120,7 @@ for _arg in "$@"; do
     -h|--help) print_help; exit 0 ;;
     --list-palettes) list_palettes; exit 0 ;;
     --check-deps) check_deps; exit 0 ;;
+    --no-restore-skipped) export THEMEDECK_NO_RESTORE_SKIPPED=1 ;;
   esac
 done
 
@@ -394,6 +395,7 @@ PALETTE=""
 WALLPAPER=""
 WITH_EXTENSION=1
 RESTART_APPS=0
+RESTORE_SKIPPED=1
 ASK_ALL=0
 ASK_NONE=0
 while [[ $# -gt 0 ]]; do
@@ -407,6 +409,7 @@ while [[ $# -gt 0 ]]; do
     --no-extension)   WITH_EXTENSION=0; shift ;;
     --restart-apps)    RESTART_APPS=1; shift ;;
     --no-restart-apps) RESTART_APPS=0; shift ;;
+    --no-restore-skipped) RESTORE_SKIPPED=0; shift ;;
     --yes-all|-y|--yes|--skip-questions)  ASK_ALL=1; shift ;;
     --ask-none)        ASK_NONE=1; shift ;;
     --list-palettes) list_palettes; exit 0 ;;
@@ -804,7 +807,8 @@ open(p, "w").write(s)
 PY
     fi
   else
-    log "8/16  btop - skipped (restoring previous theme)"
+    log "8/16  btop - skipped"
+    if [[ $RESTORE_SKIPPED -eq 1 ]]; then
     if [[ -f "$STATE/btop-theme-prev.txt" && -f "$BT/btop.conf" ]]; then
       _prev="$(cat "$STATE/btop-theme-prev.txt")"
       [[ -z "$_prev" ]] && _prev="Default"
@@ -816,6 +820,7 @@ s = re.sub(r'^color_theme\s*=.*$', 'color_theme = "%s"' % theme, s, flags=re.M)
 open(p, "w").write(s)
 PY
       rm -f "$STATE/btop-theme-prev.txt"
+    fi
     fi
   fi
 fi
@@ -945,7 +950,8 @@ PY
     gsettings set org.gnome.Ptyxis interface-style 'system' 2>/dev/null || \
       warn "could not set Ptyxis interface-style to system"
   else
-    log "11/16  Ptyxis - skipped (restoring previous palette)"
+    log "11/16  Ptyxis - skipped"
+    if [[ $RESTORE_SKIPPED -eq 1 ]]; then
     # An unchecked component must not keep the palette from an earlier apply.
     # Reset every profile to the schema default. A stored "previous" value
     # may itself be an old ThemeDeck palette from an earlier install.
@@ -971,6 +977,7 @@ PY
           gsettings reset org.gnome.Ptyxis interface-style 2>/dev/null || true
         fi
       done < "$STATE/settings-prev.txt"
+    fi
     fi
   fi
 fi

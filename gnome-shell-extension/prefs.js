@@ -10,16 +10,7 @@ import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/
 const HOME = GLib.get_home_dir();
 const INSTALLED = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'installed.json']);
 const WALLPAPER_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
-let _applyButton = null;
-let _applyRow = null;
 let _busy = false;
-let _dirty = false;
-
-function markDirty() {
-    _dirty = true;
-    if (_applyButton)
-        _applyButton.sensitive = true;
-}
 
 function selectedComponents(settings) {
     return COMPONENTS.filter(([key]) => settings.get_boolean(key)).map(([key]) => key);
@@ -149,17 +140,10 @@ function checkForUpdates(repo, row, button) {
     });
 }
 
-function runApply(settings) {
-    if (_busy || !_applyButton)
-        return;
-    _busy = true;
-    _applyButton.sensitive = false;
-    _applyRow.subtitle = 'Applying…';
-
+function baseArgs(settings) {
     const iface = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
     const state = readJson(INSTALLED) || {};
     const argv = [GLib.build_filenamev([detectRepo(), 'install.sh']), '-y'];
-
     const wall = readJson(WALLPAPER_STATE);
     if (wall?.enabled) {
         const bg = new Gio.Settings({ schema_id: 'org.gnome.desktop.background' });
@@ -176,32 +160,28 @@ function runApply(settings) {
         if (themeName)
             argv.push('--palette', themeName);
     }
-
     const accent = iface.get_string('accent-color');
     const hex = accent !== 'default' ? ACCENT_HEX[accent] : null;
     if (hex)
         argv.push('--accent-hex', hex, '--name', 'GNOME');
+    return argv;
+}
 
-    const env = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
-    const selected = selectedComponents(settings);
-    try {
-        GLib.file_set_contents(GLib.build_filenamev([
-            HOME, '.local', 'share', 'themedeck', 'apply.json']),
-            JSON.stringify({ components: selected }));
-    } catch (e) {
-        /* env var still carries the selection */
-    }
-    env.push('THEMEDECK_APPLY=' + (selected.length ? selected.join(',') : 'none'));
-
+function spawn(argv, env, label, done) {
+    if (_busy)
+        return;
+    _busy = true;
+    const fullEnv = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
+    if (env)
+        fullEnv.push(env);
     let proc;
     try {
         proc = Gio.Subprocess.new(argv,
             Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
-            null, env, null);
+            null, fullEnv, null);
     } catch (e) {
         _busy = false;
-        _applyButton.sensitive = true;
-        _applyRow.subtitle = e.message;
+        done?.(false, e.message);
         return;
     }
     proc.communicate_utf8_async(null, null, (p, res) => {
@@ -212,15 +192,35 @@ function runApply(settings) {
             err = e.message;
         }
         _busy = false;
-        if (p.get_successful()) {
-            _dirty = false;
-            _applyButton.sensitive = false;
-            _applyRow.subtitle = 'Applied';
-        } else {
-            _applyButton.sensitive = true;
-            _applyRow.subtitle = (err || out || 'Failed').slice(-200);
-        }
+        done?.(p.get_successful(), (out || err || '').slice(-200));
     });
+}
+
+// Apply a theme. If keys is null, use the current UI selection.
+function writeSelection(settings) {
+    try {
+        GLib.file_set_contents(GLib.build_filenamev([
+            HOME, '.local', 'share', 'themedeck', 'apply.json']),
+            JSON.stringify({ components: selectedComponents(settings) }));
+    } catch (e) {
+        /* best effort */
+    }
+}
+
+function runInstaller(settings, keys = null) {
+    const selected = keys ?? selectedComponents(settings);
+    const argv = baseArgs(settings);
+    // Only the chosen component is installed; the others are left untouched.
+    argv.push('--no-restore-skipped');
+    writeSelection(settings);
+    spawn(argv, 'THEMEDECK_APPLY=' + (selected.length ? selected.join(',') : 'none'));
+}
+
+// Restore one component to its pre-ThemeDeck state, like uninstall.sh does.
+function resetComponent(key) {
+    const argv = [GLib.build_filenamev([detectRepo(), 'uninstall.sh']),
+        '--only=' + key, '--keep-state'];
+    spawn(argv, null);
 }
 
 export default class ThemeDeckPreferences extends ExtensionPreferences {
@@ -270,7 +270,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 GLib.source_remove(applyTimer);
             applyTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 700, () => {
                 applyTimer = 0;
-                runApply(settings);
+                runInstaller(settings);
                 return GLib.SOURCE_REMOVE;
             });
         };
@@ -409,28 +409,10 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             styleManager.disconnect(darkChangedId);
         });
 
-        // --- Apply ---------------------------------------------------------
-        const applyNowGroup = new Adw.PreferencesGroup({ title: 'Apply settings' });
-        _applyRow = new Adw.ActionRow({
-            title: 'Apply changes',
-            subtitle: 'No pending changes.',
-        });
-        _applyButton = new Gtk.Button({
-            label: 'Apply',
-            sensitive: false,
-            valign: Gtk.Align.CENTER,
-        });
-        _applyButton.add_css_class('suggested-action');
-        _applyButton.connect('clicked', () => runApply(settings));
-        _applyRow.add_suffix(_applyButton);
-        applyNowGroup.add(_applyRow);
-        page.add(applyNowGroup);
-        _dirty = false;
-
         // --- Where to apply ------------------------------------------------
         const applyGroup = new Adw.PreferencesGroup({
             title: 'Apply theme to',
-            description: 'Uncheck anything you do not want themed, then press Apply above to use these settings now.',
+            description: 'Toggle on to apply just that component, toggle off to restore its pre-theme state.',
         });
         let updatingSelectAll = false;
         const allSelected = () => COMPONENTS.every(([key]) => settings.get_boolean(key));
@@ -448,19 +430,28 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             for (const [key] of COMPONENTS)
                 settings.set_boolean(key, on);
             updatingSelectAll = false;
-            markDirty();
+            writeSelection(settings);
+            if (on)
+                runInstaller(settings, selectedComponents(settings));
+            else
+                resetComponent(COMPONENTS.map(([key]) => key).join(','));
         });
 
         for (const [key, title, subtitle] of COMPONENTS) {
             const row = new Adw.SwitchRow({ title, subtitle });
             settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT);
             row.connect('notify::active', () => {
-                markDirty();
                 if (updatingSelectAll)
                     return;
                 updatingSelectAll = true;
                 selectAllRow.active = allSelected();
                 updatingSelectAll = false;
+                if (row.active)
+                    runInstaller(settings, [key]);
+                else {
+                    writeSelection(settings);
+                    resetComponent(key);
+                }
             });
             applyGroup.add(row);
         }

@@ -132,14 +132,13 @@ gear icon). It provides:
 - **Accent color** — GNOME's named accents as swatches; selecting one changes the same GNOME setting used in Appearance → Accent Color.
 - **Check for updates** — explicitly pulls the repo (`git pull --ff-only`) and
   reports whether it was up to date or updated. `install.sh` itself never pulls.
-- **Apply changes** — an Apply button that stays disabled until you change an
-  accent or a component switch; pressing it re-runs the installer with the new
-  settings immediately.
 - **Apply theme to** — one switch per component (Shell, GTK, icons, OpenCode,
   Firefox, btop, VS Code, qBittorrent, Ptyxis, Flatpak, Dhruva, the extension
-  itself). The same selection is available as a checkmark submenu in the panel
-  menu. Both are stored in GSettings and passed to the installer through
-  `THEMEDECK_APPLY`.
+  itself). Toggling one **on** immediately runs the installer for just that
+  component with the selected theme; toggling it **off** restores only that
+  component to its pre-theme state (like `uninstall.sh`). There is no Apply
+  button. The same selection is available as a checkmark submenu in the panel
+  menu, stored in GSettings and passed through `THEMEDECK_APPLY`.
 - **Dependencies** — the output of `install.sh --check-deps`, with a Re-check button.
 
 Disabling the extension restores the pre-install state after a short delay
