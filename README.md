@@ -128,11 +128,14 @@ the panel menu, just below the theme search, or GNOME Extensions → ThemeDeck �
 gear icon). It provides:
 
 - **Accent color** — GNOME's named accents as swatches; selecting one changes the same GNOME setting used in Appearance → Accent Color.
+- **Apply changes** — an Apply button that stays disabled until you change an
+  accent or a component switch; pressing it re-runs the installer with the new
+  settings immediately.
 - **Apply theme to** — one switch per component (Shell, GTK, icons, OpenCode,
   Firefox, btop, VS Code, qBittorrent, Ptyxis, Flatpak, Dhruva, the extension
   itself). The same selection is available as a checkmark submenu in the panel
   menu. Both are stored in GSettings and passed to the installer through
-  `THEMEDECK_APPLY`; changes take effect on the next theme apply.
+  `THEMEDECK_APPLY`.
 - **Dependencies** — the output of `install.sh --check-deps`, with a Re-check button.
 
 Disabling the extension restores the pre-install state after a short delay

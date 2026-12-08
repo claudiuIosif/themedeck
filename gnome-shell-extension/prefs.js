@@ -8,6 +8,22 @@ import Gtk from 'gi://Gtk';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 const HOME = GLib.get_home_dir();
+const INSTALLED = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'installed.json']);
+const WALLPAPER_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
+let _applyButton = null;
+let _applyRow = null;
+let _busy = false;
+let _dirty = false;
+
+function markDirty() {
+    _dirty = true;
+    if (_applyButton)
+        _applyButton.sensitive = true;
+}
+
+function selectedComponents(settings) {
+    return COMPONENTS.filter(([key]) => settings.get_boolean(key)).map(([key]) => key);
+}
 
 // Named GNOME accents (GNOME 47+). The extension's renderer maps these to
 // hex values; here we only drive the GNOME setting, which ThemeDeck follows.
@@ -23,6 +39,8 @@ const ACCENTS = [
     ['purple', 'Purple', '#9B59B6'],
     ['slate', 'Slate', '#7F8C8D'],
 ];
+
+const ACCENT_HEX = Object.fromEntries(ACCENTS.map(([name, , hex]) => [name, hex]));
 
 let _accentCssProvider = null;
 
@@ -68,6 +86,70 @@ const COMPONENTS = [
     ['apply-dhruva', 'Dhruva dock', 'Dock colors when Dhruva is installed.'],
     ['apply-extension', 'ThemeDeck extension', 'Keep the picker extension installed/enabled.'],
 ];
+
+function runApply(settings) {
+    if (_busy || !_applyButton)
+        return;
+    _busy = true;
+    _applyButton.sensitive = false;
+    _applyRow.subtitle = 'Applying…';
+
+    const iface = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+    const state = readJson(INSTALLED) || {};
+    const argv = [GLib.build_filenamev([detectRepo(), 'install.sh']), '-y'];
+
+    const wall = readJson(WALLPAPER_STATE);
+    if (wall?.enabled) {
+        const bg = new Gio.Settings({ schema_id: 'org.gnome.desktop.background' });
+        const scheme = iface.get_string('color-scheme');
+        let uri = '';
+        if (scheme === 'prefer-dark' && bg.settings_schema.has_key('picture-uri-dark'))
+            uri = bg.get_string('picture-uri-dark');
+        if (!uri)
+            uri = bg.get_string('picture-uri');
+        if (uri)
+            argv.push('--wallpaper', uri);
+    } else if (state.terminal) {
+        argv.push('--palette', state.terminal);
+    }
+
+    const accent = iface.get_string('accent-color');
+    const hex = accent !== 'default' ? ACCENT_HEX[accent] : null;
+    if (hex)
+        argv.push('--accent-hex', hex, '--name', 'GNOME');
+
+    const env = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
+    env.push('THEMEDECK_APPLY=' + selectedComponents(settings).join(','));
+
+    let proc;
+    try {
+        proc = Gio.Subprocess.new(argv,
+            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
+            null, env, null);
+    } catch (e) {
+        _busy = false;
+        _applyButton.sensitive = true;
+        _applyRow.subtitle = e.message;
+        return;
+    }
+    proc.communicate_utf8_async(null, null, (p, res) => {
+        let out = '', err = '';
+        try {
+            [, out, err] = p.communicate_utf8_finish(res);
+        } catch (e) {
+            err = e.message;
+        }
+        _busy = false;
+        if (p.get_successful()) {
+            _dirty = false;
+            _applyButton.sensitive = false;
+            _applyRow.subtitle = 'Applied';
+        } else {
+            _applyButton.sensitive = true;
+            _applyRow.subtitle = (err || out || 'Failed').slice(-200);
+        }
+    });
+}
 
 export default class ThemeDeckPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -137,6 +219,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                     return;
                 iface.set_string('accent-color', name);
                 syncAccent();
+                markDirty();
             });
             swatches.append(button);
             buttons.push(button);
@@ -150,14 +233,33 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             iface.disconnect(accentChangedId);
         });
 
+        // --- Apply ---------------------------------------------------------
+        const applyNowGroup = new Adw.PreferencesGroup({ title: 'Apply settings' });
+        _applyRow = new Adw.ActionRow({
+            title: 'Apply changes',
+            subtitle: 'No pending changes.',
+        });
+        _applyButton = new Gtk.Button({
+            label: 'Apply',
+            sensitive: false,
+            valign: Gtk.Align.CENTER,
+        });
+        _applyButton.add_css_class('suggested-action');
+        _applyButton.connect('clicked', () => runApply(settings));
+        _applyRow.add_suffix(_applyButton);
+        applyNowGroup.add(_applyRow);
+        page.add(applyNowGroup);
+        _dirty = false;
+
         // --- Where to apply ------------------------------------------------
         const applyGroup = new Adw.PreferencesGroup({
             title: 'Apply theme to',
-            description: 'Uncheck anything you do not want themed. Changes take effect the next time a theme is applied.',
+            description: 'Uncheck anything you do not want themed, then press Apply above to use these settings now.',
         });
         for (const [key, title, subtitle] of COMPONENTS) {
             const row = new Adw.SwitchRow({ title, subtitle });
             settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT);
+            row.connect('notify::active', markDirty);
             applyGroup.add(row);
         }
         page.add(applyGroup);
