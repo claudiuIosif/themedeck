@@ -72,26 +72,6 @@ function detectRepo() {
     return candidates[0] || GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
 }
 
-function allPalettes(repo) {
-    const names = [];
-    try {
-        const dir = Gio.File.new_for_path(GLib.build_filenamev([repo, 'palettes']));
-        const iter = dir.enumerate_children('standard::name',
-            Gio.FileQueryInfoFlags.NONE, null);
-        let info;
-        while ((info = iter.next_file(null)) !== null) {
-            const name = info.get_name();
-            if (name.endsWith('.palette'))
-                names.push(name.slice(0, -8));
-        }
-        iter.close(null);
-    } catch (e) {
-        /* repo missing */
-    }
-    names.sort((a, b) => a.localeCompare(b));
-    return names;
-}
-
 const COMPONENTS = [
     ['apply-shell', 'GNOME Shell', 'Shell stylesheet via the User Themes extension.'],
     ['apply-gtk', 'GTK applications', 'GTK3/GTK4 stylesheets and the gtk-theme setting.'],
@@ -275,68 +255,6 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             Gio.SettingsBindFlags.DEFAULT);
         themeGroup.add(wallpaperRow);
 
-        // A Gtk.DropDown emits notify::selected while the user types/searches;
-        // debounce so we do not start an installer for every intermediate row.
-        let applyTimer = 0;
-        const scheduleApply = () => {
-            if (applyTimer)
-                GLib.source_remove(applyTimer);
-            applyTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 700, () => {
-                applyTimer = 0;
-                runInstaller(settings);
-                return GLib.SOURCE_REMOVE;
-            });
-        };
-        window.connect('close-request', () => {
-            if (applyTimer) {
-                GLib.source_remove(applyTimer);
-                applyTimer = 0;
-            }
-        });
-
-        const names = allPalettes(detectRepo());
-        const themeRow = new Adw.ActionRow({
-            title: 'Palette',
-            subtitle: 'Select a bundled terminal palette.',
-        });
-        const model = new Gtk.StringList();
-        for (const name of names)
-            model.append(name);
-        const combo = new Gtk.DropDown({ model, valign: Gtk.Align.CENTER });
-        const currentTheme = settings.get_string('last-theme') || 'Breath Silverfox';
-        const selectedIndex = names.indexOf(currentTheme);
-        if (selectedIndex >= 0)
-            combo.selected = selectedIndex;
-        combo.connect('notify::selected', () => {
-            const name = names[combo.selected];
-            if (!name)
-                return;
-            settings.set_string('last-theme', name);
-            // Picking a concrete theme means the user does not want the
-            // wallpaper-driven theme any more: switch that off automatically.
-            const wasWallpaper = settings.get_boolean('wallpaper-mode');
-            try {
-                const base = GLib.build_filenamev([
-                    HOME, '.local', 'share', 'themedeck']);
-                GLib.file_set_contents(GLib.build_filenamev([base, 'theme.json']),
-                    JSON.stringify({ theme: name }));
-                const wp = GLib.build_filenamev([base, 'wallpaper.json']);
-                const state = readJson(wp) || {};
-                state.enabled = false;
-                state.lastTheme = name;
-                GLib.file_set_contents(wp, JSON.stringify(state));
-            } catch (e) {
-                /* best effort */
-            }
-            if (wasWallpaper) {
-                // The extension's handler applies state.lastTheme for us.
-                settings.set_boolean('wallpaper-mode', false);
-            } else {
-                scheduleApply();
-            }
-        });
-        themeRow.add_suffix(combo);
-        themeGroup.add(themeRow);
         page.add(themeGroup);
 
         // --- Updates -------------------------------------------------------
