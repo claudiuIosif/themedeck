@@ -103,6 +103,20 @@ function userThemeSettings() {
     }
 }
 
+function writeApplySelection(prefs) {
+    const selected = prefs
+        ? COMPONENTS.filter(([key]) => prefs.get_boolean(key)).map(([key]) => key)
+        : null;
+    const path = GLib.build_filenamev([
+        GLib.get_home_dir(), '.local', 'share', 'themedeck', 'apply.json']);
+    try {
+        GLib.file_set_contents(path, JSON.stringify({ components: selected }));
+    } catch (e) {
+        /* best effort: the env var is still passed */
+    }
+    return selected;
+}
+
 function readJson(path) {
     try {
         const file = Gio.File.new_for_path(path);
@@ -824,13 +838,11 @@ export default class ThemeDeckExtension extends Extension {
         this._busy = true;
 
         const env = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
-        const selected = this._prefs
-            ? COMPONENTS.filter(([key]) => this._prefs.get_boolean(key)).map(([key]) => key)
-            : [];
+        const selected = writeApplySelection(this._prefs);
         // An empty selection must stay empty: install.sh treats an unset
         // variable as "apply everything".
         env.push('THEMEDECK_APPLY=' +
-            (this._prefs && selected.length === 0 ? 'none' : selected.join(',')));
+            (selected ? (selected.length ? selected.join(',') : 'none') : ''));
         let proc;
         try {
             proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE |

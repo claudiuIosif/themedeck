@@ -41,7 +41,19 @@ fi
 
 # Honor the same component checkboxes as the extension / Preferences.
 SCHEMA_DIR="$HOME/.local/share/gnome-shell/extensions/themedeck@local/schemas"
-if [[ -f "$SCHEMA_DIR/gschemas.compiled" ]]; then
+if [[ -f "$STATE/apply.json" ]]; then
+  THEMEDECK_APPLY="$(python3 - "$STATE/apply.json" <<'SEL'
+import json, sys
+try:
+    parts = json.load(open(sys.argv[1])).get('components')
+except Exception:
+    parts = None
+if isinstance(parts, list):
+    print(','.join(parts) if parts else 'none')
+SEL
+)"
+  export THEMEDECK_APPLY
+elif [[ -f "$SCHEMA_DIR/gschemas.compiled" ]]; then
   APPLY_LIST=""
   for KEY in apply-shell apply-gtk apply-icons apply-opencode \
              apply-opencode-desktop apply-firefox apply-btop apply-vscode \

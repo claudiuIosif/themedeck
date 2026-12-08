@@ -161,6 +161,13 @@ function runApply(settings) {
 
     const env = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
     const selected = selectedComponents(settings);
+    try {
+        GLib.file_set_contents(GLib.build_filenamev([
+            HOME, '.local', 'share', 'themedeck', 'apply.json']),
+            JSON.stringify({ components: selected }));
+    } catch (e) {
+        /* env var still carries the selection */
+    }
     env.push('THEMEDECK_APPLY=' + (selected.length ? selected.join(',') : 'none'));
 
     let proc;

@@ -345,6 +345,21 @@ should_apply() {
 # THEMEDECK_APPLY="shell,gtk,btop,...". When unset, the interactive prompts
 # and --yes-all / --ask-none behavior stay exactly as before.
 declare -A APPLY_SET=()
+# The extension and Preferences also write this file, so the selection works
+# even if a caller does not pass the environment variable.
+if [[ -z "${THEMEDECK_APPLY:-}" && -f "$STATE/apply.json" ]]; then
+  THEMEDECK_APPLY="$(python3 - "$STATE/apply.json" <<'SEL'
+import json, sys
+try:
+    parts = json.load(open(sys.argv[1])).get('components')
+except Exception:
+    parts = None
+if isinstance(parts, list):
+    print(','.join(parts) if parts else 'none')
+SEL
+)"
+fi
+log "Selected components: ${THEMEDECK_APPLY:-all}"
 if [[ -n "${THEMEDECK_APPLY:-}" ]]; then
   IFS=',' read -ra _apply_list <<< "$THEMEDECK_APPLY"
   for _c in "${_apply_list[@]}"; do
