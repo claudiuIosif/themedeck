@@ -773,6 +773,10 @@ if [[ -d "$BT" ]] || command -v btop >/dev/null 2>&1; then
     backup "$BT/themes/$BTOP.theme"
     cp -a "$STAGE/btop/$BTOP.theme" "$BT/themes/$BTOP.theme"
     if [[ -f "$BT/btop.conf" ]]; then
+      if [[ ! -f "$STATE/btop-theme-prev.txt" ]]; then
+        _prev="$(grep -m1 '^color_theme' "$BT/btop.conf" 2>/dev/null | sed 's/^color_theme[[:space:]]*=[[:space:]]*//; s/^"//; s/"$//' || true)"
+        printf '%s\n' "$_prev" > "$STATE/btop-theme-prev.txt"
+      fi
       backup "$BT/btop.conf"
       python3 - "$BTOP" <<'PY' || warn "could not update btop.conf"
 import os, re, sys
@@ -783,7 +787,19 @@ open(p, "w").write(s)
 PY
     fi
   else
-    log "8/16  btop - skipped"
+    log "8/16  btop - skipped (restoring previous theme)"
+    if [[ -f "$STATE/btop-theme-prev.txt" && -f "$BT/btop.conf" ]]; then
+      _prev="$(cat "$STATE/btop-theme-prev.txt")"
+      [[ -z "$_prev" ]] && _prev="Default"
+      python3 - "$BT/btop.conf" "$_prev" <<'PY' || warn "could not restore btop.conf"
+import os, re, sys
+p, theme = sys.argv[1], sys.argv[2]
+s = open(p).read()
+s = re.sub(r'^color_theme\s*=.*$', 'color_theme = "%s"' % theme, s, flags=re.M)
+open(p, "w").write(s)
+PY
+      rm -f "$STATE/btop-theme-prev.txt"
+    fi
   fi
 fi
 
@@ -904,7 +920,33 @@ PY
     gsettings set org.gnome.Ptyxis interface-style 'system' 2>/dev/null || \
       warn "could not set Ptyxis interface-style to system"
   else
-    log "11/16  Ptyxis - skipped"
+    log "11/16  Ptyxis - skipped (restoring previous palette)"
+    # An unchecked component must not keep the palette from an earlier apply.
+    if [[ -f "$STATE/ptyxis-prev.txt" ]]; then
+      while IFS='|' read -r uuid oldpal; do
+        [[ -z "$uuid" ]] && continue
+        gsettings set "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
+          palette "$oldpal" 2>/dev/null || true
+      done < "$STATE/ptyxis-prev.txt"
+      : > "$STATE/ptyxis-prev.txt"
+    fi
+    PDIR="$HOME/.local/share/org.gnome.Ptyxis/palettes"
+    if [[ -f "$STATE/ptyxis-copied.txt" ]]; then
+      while IFS= read -r copied; do
+        [[ -n "$copied" ]] && rm -f "$PDIR/$copied.palette"
+      done < "$STATE/ptyxis-copied.txt"
+      : > "$STATE/ptyxis-copied.txt"
+    fi
+    if [[ -f "$STATE/settings-prev.txt" ]]; then
+      while IFS='|' read -r schema key dir value; do
+        [[ "$schema" == "org.gnome.Ptyxis" && "$key" == "interface-style" ]] || continue
+        if [[ -n "$value" ]]; then
+          gsettings set org.gnome.Ptyxis interface-style "$value" 2>/dev/null || true
+        else
+          gsettings reset org.gnome.Ptyxis interface-style 2>/dev/null || true
+        fi
+      done < "$STATE/settings-prev.txt"
+    fi
   fi
 fi
 
