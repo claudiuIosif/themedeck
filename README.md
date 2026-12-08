@@ -131,7 +131,7 @@ the panel menu, or GNOME Extensions → ThemeDeck → gear icon). It provides:
   itself). The same selection is available as a checkmark submenu in the panel
   menu. Both are stored in GSettings and passed to the installer through
   `THEMEDECK_APPLY`; changes take effect on the next theme apply.
-- **Repository path** — override the local checkout used by the backend.
+- **Repository** — read-only, auto-detected from `installed.json` or the usual `~/Projects/themedeck` / `~/themedeck` locations.
 - **Dependencies** — the output of `install.sh --check-deps`, with a Re-check button.
 
 Disabling the extension restores the pre-install state after a short delay

@@ -8,6 +8,33 @@ import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/
 
 const HOME = GLib.get_home_dir();
 
+function readJson(path) {
+    try {
+        const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
+        return JSON.parse(new TextDecoder().decode(bytes));
+    } catch (e) {
+        return null;
+    }
+}
+
+// No user input needed: prefer the path recorded by the installer, then
+// check the usual checkout locations for a usable install.sh.
+function detectRepo() {
+    const candidates = [];
+    const installed = readJson(GLib.build_filenamev([
+        HOME, '.local', 'share', 'themedeck', 'installed.json']));
+    if (installed?.repo)
+        candidates.push(installed.repo);
+    candidates.push(GLib.build_filenamev([HOME, 'Projects', 'themedeck']));
+    candidates.push(GLib.build_filenamev([HOME, 'themedeck']));
+    for (const dir of candidates) {
+        if (dir && Gio.File.new_for_path(
+            GLib.build_filenamev([dir, 'install.sh'])).query_exists(null))
+            return dir;
+    }
+    return candidates[0] || GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
+}
+
 const COMPONENTS = [
     ['apply-shell', 'GNOME Shell', 'Shell stylesheet via the User Themes extension.'],
     ['apply-gtk', 'GTK applications', 'GTK3/GTK4 stylesheets and the gtk-theme setting.'],
@@ -41,16 +68,9 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         }));
 
         const repoRow = new Adw.ActionRow({
-            title: 'Repository path',
-            subtitle: 'Local ThemeDeck checkout used by the theming backend.',
+            title: 'Repository',
+            subtitle: detectRepo() + ' (auto-detected)',
         });
-        const repoEntry = new Gtk.Entry({
-            hexpand: true,
-            valign: Gtk.Align.CENTER,
-            placeholder_text: GLib.build_filenamev([HOME, 'Projects', 'themedeck']),
-        });
-        settings.bind('repo-path', repoEntry, 'text', Gio.SettingsBindFlags.DEFAULT);
-        repoRow.add_suffix(repoEntry);
         general.add(repoRow);
         page.add(general);
 
@@ -88,9 +108,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             for (const row of depRows)
                 depsGroup.remove(row);
             depRows.length = 0;
-            const repo = settings.get_string('repo-path') ||
-                GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
-            const script = GLib.build_filenamev([repo, 'install.sh']);
+            const script = GLib.build_filenamev([detectRepo(), 'install.sh']);
             let proc;
             try {
                 proc = Gio.Subprocess.new([script, '--check-deps'],

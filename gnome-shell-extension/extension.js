@@ -50,15 +50,20 @@ function invalidateRepoCache() {
 function repoPath() {
     if (_cachedRepo)
         return _cachedRepo;
-    const custom = _prefs?.get_string('repo-path');
-    if (custom && Gio.File.new_for_path(custom).query_exists(null)) {
-        _cachedRepo = custom;
-        return _cachedRepo;
-    }
     const state = readJson(STATE);
-    const repo = state?.repo;
-    _cachedRepo = (repo && Gio.File.new_for_path(repo).query_exists(null))
-        ? repo : DEFAULT_REPO;
+    const candidates = [
+        state?.repo,
+        DEFAULT_REPO,
+        GLib.build_filenamev([HOME, 'themedeck']),
+    ];
+    for (const dir of candidates) {
+        if (dir && Gio.File.new_for_path(
+            GLib.build_filenamev([dir, 'install.sh'])).query_exists(null)) {
+            _cachedRepo = dir;
+            return _cachedRepo;
+        }
+    }
+    _cachedRepo = state?.repo || DEFAULT_REPO;
     return _cachedRepo;
 }
 

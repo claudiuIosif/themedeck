@@ -58,11 +58,6 @@
       <summary>Install the ThemeDeck extension</summary>
       <description>Keep the picker extension installed and enabled by the installer.</description>
     </key>
-    <key name="repo-path" type="s">
-      <default>''</default>
-      <summary>ThemeDeck repository path</summary>
-      <description>Leave empty to use ~/Projects/themedeck or the path recorded by the installer.</description>
-    </key>
     <key name="last-theme" type="s">
       <default>'Breath Silverfox'</default>
       <summary>Last selected palette</summary>
