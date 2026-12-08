@@ -10,89 +10,20 @@ const HOME = GLib.get_home_dir();
 const INSTALLED = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'installed.json']);
 const WALLPAPER_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
 let _busy = false;
+let _pending = null;
 
-const ACCENT_HEX = {
-    blue: '#3584E4', teal: '#1ABC9C', green: '#44853A', yellow: '#FDBC4B',
-    orange: '#F67400', red: '#ED1515', pink: '#D56199', purple: '#9B59B6',
-    slate: '#7F8C8D',
-};
-
-function readJson(path) {
-    try {
-        const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
-        return JSON.parse(new TextDecoder().decode(bytes));
-    } catch (e) {
-        return null;
-    }
-}
-
-// No user input needed: prefer the path recorded by the installer, then
-// check the usual checkout locations for a usable install.sh.
-function detectRepo() {
-    const candidates = [];
-    const installed = readJson(GLib.build_filenamev([
-        HOME, '.local', 'share', 'themedeck', 'installed.json']));
-    if (installed?.repo)
-        candidates.push(installed.repo);
-    candidates.push(GLib.build_filenamev([HOME, 'Projects', 'themedeck']));
-    candidates.push(GLib.build_filenamev([HOME, 'themedeck']));
-    for (const dir of candidates) {
-        if (dir && Gio.File.new_for_path(
-            GLib.build_filenamev([dir, 'install.sh'])).query_exists(null))
-            return dir;
-    }
-    return candidates[0] || GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
-}
-
-function selectedComponents(settings) {
-    return COMPONENTS.filter(([key]) => settings.get_boolean(key)).map(([key]) => key);
-}
-
-const COMPONENTS = [
-    ['apply-shell', 'GNOME Shell', 'Shell stylesheet via the User Themes extension.'],
-    ['apply-gtk', 'GTK applications', 'GTK3/GTK4 stylesheets and the gtk-theme setting.'],
-    ['apply-icons', 'Icons', 'Generated icon theme and icon-theme setting.'],
-    ['apply-opencode', 'OpenCode CLI', 'CLI theme and cli.json theme selection.'],
-    ['apply-opencode-desktop', 'OpenCode Desktop', 'Desktop app theme plugin.'],
-    ['apply-firefox', 'Firefox', 'userChrome.css / color.css in every profile.'],
-    ['apply-btop', 'btop', 'btop theme file and color_theme setting.'],
-    ['apply-vscode', 'VS Code', 'Workbench colors in settings.json.'],
-    ['apply-qbittorrent', 'qBittorrent', 'Custom UI theme and stylesheet.'],
-    ['apply-ptyxis', 'Ptyxis', 'Terminal palette for every profile.'],
-    ['apply-flatpak', 'Flatpak apps', 'User overrides and per-app GTK stylesheets.'],
-    ['apply-dhruva', 'Dhruva dock', 'Dock colors when Dhruva is installed.'],
-    ['apply-extension', 'ThemeDeck extension', 'Keep the picker extension installed/enabled.'],
-];
-
-function checkForUpdates(repo, row, button) {
-    button.sensitive = false;
-    row.subtitle = 'Checking…';
-    let proc;
-    try {
-        proc = Gio.Subprocess.new(
-            ['timeout', '20', 'git', '-C', repo, 'pull', '--ff-only'],
-            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
-    } catch (e) {
-        row.subtitle = e.message;
-        button.sensitive = true;
+function runOrQueue(fn) {
+    if (_busy) {
+        _pending = fn; // last action wins
         return;
     }
-    proc.communicate_utf8_async(null, null, (p, res) => {
-        let out = '', err = '';
-        try {
-            [, out, err] = p.communicate_utf8_finish(res);
-        } catch (e) {
-            err = e.message;
-        }
-        button.sensitive = true;
-        if (!p.get_successful()) {
-            row.subtitle = (err || out || 'Failed').slice(-200);
-            return;
-        }
-        const text = (out + err).trim();
-        row.subtitle = /Already up to date/i.test(text)
-            ? 'Up to date'
-            : 'Updated — log out/in to reload the extension';
+    _busy = true;
+    fn(() => {
+        _busy = false;
+        const next = _pending;
+        _pending = null;
+        if (next)
+            runOrQueue(next);
     });
 }
 
@@ -123,10 +54,7 @@ function baseArgs(settings) {
     return argv;
 }
 
-function spawn(argv, env, label, done) {
-    if (_busy)
-        return;
-    _busy = true;
+function spawn(argv, env, done) {
     const fullEnv = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
     if (env)
         fullEnv.push(env);
@@ -136,7 +64,6 @@ function spawn(argv, env, label, done) {
             Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
             null, fullEnv, null);
     } catch (e) {
-        _busy = false;
         done?.(false, e.message);
         return;
     }
@@ -147,12 +74,10 @@ function spawn(argv, env, label, done) {
         } catch (e) {
             err = e.message;
         }
-        _busy = false;
         done?.(p.get_successful(), (out || err || '').slice(-200));
     });
 }
 
-// Apply a theme. If keys is null, use the current UI selection.
 function writeSelection(settings) {
     try {
         GLib.file_set_contents(GLib.build_filenamev([
@@ -163,20 +88,25 @@ function writeSelection(settings) {
     }
 }
 
+// Apply a theme. If keys is null, use the current UI selection.
 function runInstaller(settings, keys = null) {
-    const selected = keys ?? selectedComponents(settings);
-    const argv = baseArgs(settings);
-    // Only the chosen component is installed; the others are left untouched.
-    argv.push('--no-restore-skipped');
-    writeSelection(settings);
-    spawn(argv, 'THEMEDECK_APPLY=' + (selected.length ? selected.join(',') : 'none'));
+    runOrQueue(done => {
+        const selected = keys ?? selectedComponents(settings);
+        const argv = baseArgs(settings);
+        // Only the chosen component is installed; the others are left untouched.
+        argv.push('--no-restore-skipped');
+        writeSelection(settings);
+        spawn(argv, 'THEMEDECK_APPLY=' + (selected.length ? selected.join(',') : 'none'), done);
+    });
 }
 
 // Restore one component to its pre-ThemeDeck state, like uninstall.sh does.
 function resetComponent(key) {
-    const argv = [GLib.build_filenamev([detectRepo(), 'uninstall.sh']),
-        '--only=' + key, '--keep-state'];
-    spawn(argv, null);
+    runOrQueue(done => {
+        const argv = [GLib.build_filenamev([detectRepo(), 'uninstall.sh']),
+            '--only=' + key, '--keep-state'];
+        spawn(argv, null, done);
+    });
 }
 
 export default class ThemeDeckPreferences extends ExtensionPreferences {
