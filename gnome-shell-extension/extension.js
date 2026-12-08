@@ -917,17 +917,26 @@ export default class ThemeDeckExtension extends Extension {
 
         const env = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
         const selected = writeApplySelection(this._prefs);
-        // An empty selection must stay empty: install.sh treats an unset
-        // variable as "apply everything".
-        env.push('THEMEDECK_APPLY=' +
-            (selected ? (selected.length ? selected.join(',') : 'none') : ''));
+        const selectedList = selected ? selected : null;
+        const isNone = Array.isArray(selectedList) && selectedList.length === 0;
+
+        // Empty selection means "restore default theme" (like uninstall.sh).
+        let runArgv = argv;
+        if (isNone) {
+            runArgv = [GLib.build_filenamev([repoPath(), 'uninstall.sh']), '--keep-state'];
+        } else {
+            // An empty selection must stay empty: install.sh treats an unset
+            // variable as "apply everything".
+            env.push('THEMEDECK_APPLY=' +
+                (selectedList ? selectedList.join(',') : ''));
+        }
         let proc;
         try {
-            proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE |
+            proc = Gio.Subprocess.new(runArgv, Gio.SubprocessFlags.STDOUT_PIPE |
                 Gio.SubprocessFlags.STDERR_PIPE, null, env, null);
         } catch (e) {
             this._busy = false;
-            Main.notify('ThemeDeck', 'Could not start the installer: ' + e.message);
+            Main.notify('ThemeDeck', 'Could not start: ' + e.message);
             return;
         }
         this._installProc = proc;
@@ -959,7 +968,7 @@ export default class ThemeDeckExtension extends Extension {
             this._lastColorScheme = this._accentSettings?.get_string('color-scheme')
                 ?? this._lastColorScheme;
 
-            if (ok && this._current.theme && this._accentSettings) {
+            if (!isNone && ok && this._current.theme && this._accentSettings) {
                 // Re-assert after the installer's toggle so a race with the
                 // Shell stylesheet reload cannot leave the default theme.
                 try {
@@ -987,9 +996,15 @@ export default class ThemeDeckExtension extends Extension {
             if (this._indicator) {
                 this._updateCurrent();
                 const parts = (selected || []).join(', ') || 'none';
-                Main.notify('ThemeDeck', ok
-                    ? label + ' applied [' + parts + ']. GTK4/Firefox need a restart.'
-                    : 'Install failed: ' + output.slice(-200));
+                if (isNone) {
+                    Main.notify('ThemeDeck', ok
+                        ? 'Restored to default GNOME theme.'
+                        : 'Restore failed: ' + output.slice(-200));
+                } else {
+                    Main.notify('ThemeDeck', ok
+                        ? label + ' applied [' + parts + ']. GTK4/Firefox need a restart.'
+                        : 'Install failed: ' + output.slice(-200));
+                }
             }
             this._busy = false;
             this._installProc = null;
@@ -1001,7 +1016,7 @@ export default class ThemeDeckExtension extends Extension {
             const schemeChanged = this._pendingSchemeApply ||
                 (pendingScheme !== this._lastColorScheme);
             this._pendingSchemeApply = false;
-            if (this._current.terminal && this._indicator &&
+            if (!isNone && this._current.terminal && this._indicator &&
                 (accentChanged || schemeChanged)) {
                 this._expectedAccent = pendingAccent;
                 this._lastColorScheme = pendingScheme ?? this._lastColorScheme;

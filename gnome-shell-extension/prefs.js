@@ -233,10 +233,16 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 settings.set_boolean(key, on);
             updatingSelectAll = false;
             writeSelection(settings);
-            if (on)
+            if (on) {
                 runInstaller(settings, selectedComponents(settings));
-            else
-                resetComponent(COMPONENTS.map(([key]) => key).join(','));
+            } else {
+                // Full reset to default GNOME state, like uninstall.sh.
+                runOrQueue(done => {
+                    const argv = [GLib.build_filenamev([detectRepo(), 'uninstall.sh']),
+                        '--keep-state'];
+                    spawn(argv, null, done);
+                });
+            }
         });
 
         for (const [key, title, subtitle] of COMPONENTS) {
