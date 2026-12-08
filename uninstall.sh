@@ -183,7 +183,13 @@ if [[ -z "$ONLY" || ",$ONLY," == *,opencode,* || ",$ONLY," == *,opencode-desktop
 fi
 # Restore the settings the user had before ThemeDeck (not a blind reset).
 RESTORED_KEYS=" "
-if [[ -z "$ONLY" ]]; then
+# Full reset, or a reset that includes all visual components (e.g. Select all off).
+RESET_VISUAL=0
+[[ -z "$ONLY" ]] && RESET_VISUAL=1
+if [[ ",$ONLY," == *,shell,* && ",$ONLY," == *,gtk,* && ",$ONLY," == *,icons,* ]]; then
+  RESET_VISUAL=1
+fi
+if [[ $RESET_VISUAL -eq 1 ]]; then
   if [[ -f "$STATE/gsettings-prev.txt" ]]; then
     while IFS='|' read -r key value; do
       [[ -z "$key" ]] && continue
