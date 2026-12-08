@@ -42,8 +42,11 @@ GNOME settings applied: accent `red` (default), GTK theme `ThemeDeck`, shell the
 - GTK 4.16+
 - GNOME **User Themes** extension (`gnome-shell-extension-user-theme`)
 
-- Python 3
+- Python 3 (with `python3-gi` / GdkPixbuf for wallpaper colours)
+- `glib-compile-schemas` (for the extension Preferences dialog)
 - Optional: Flatpak, Brave, OpenCode, Dhruva
+
+Run `./install.sh --check-deps` for a machine-readable report of required and optional tools, files and schemas. The extension's Preferences page shows the same report.
 
 ## Install
 
@@ -89,7 +92,21 @@ The files in this repository are the canonical **red / Breath Silverfox** source
 ./install.sh --list-palettes                        # list all 244 palettes
 ./install.sh --yes-all                              # apply to all detected optional apps
 ./install.sh --ask-none                             # skip optional app integrations
+./install.sh --check-deps                           # dependency report (JSON)
 ```
+
+The set of components to theme can also be selected without prompts by setting
+`THEMEDECK_APPLY` to a comma-separated list (the extension does this from its
+Preferences/checkboxes):
+
+```bash
+THEMEDECK_APPLY=shell,gtk,btop ./install.sh -y --palette 'Tokyo Night'
+```
+
+Valid keys: `shell`, `gtk`, `icons`, `opencode`, `opencode-desktop`, `firefox`,
+`btop`, `vscode`, `qbittorrent`, `ptyxis`, `flatpak`, `dhruva`, `extension`.
+When the variable is unset the interactive prompts (or `--yes-all`/`--ask-none`) are used.
+
 
 During install, optional app integrations (OpenCode, Firefox, btop, qBittorrent, VS Code, Dhruva, Ptyxis, Flatpak overrides) are detected automatically. In a terminal the installer asks before applying each one; answer `a` for all or `s` to skip all remaining prompts.
 
@@ -102,6 +119,26 @@ Text drawn on top of the accent is chosen by real WCAG contrast (white or dark),
 ## GNOME Shell picker extension
 
 Installed by default: `./install.sh` puts `themedeck@local` into `~/.local/share/gnome-shell/extensions/` and enables it. Use `--no-extension` to skip it. It adds a panel button with a single scrollable **Theme** menu containing all 244 Ptyxis themes. There is no accent selector in the extension: the accent comes from **GNOME Settings → Appearance → Accent Color** and changing it re-applies the current theme automatically. Selecting a theme runs the installer asynchronously, marks the current choice and reloads GTK/Shell stylesheets, then asks for a logout/login. The source lives in `gnome-shell-extension/`. On Wayland a freshly installed or updated extension is only discovered by GNOME Shell at the next login (there is no live Shell restart).
+
+
+### Preferences and the "Apply to" checkboxes
+
+The extension now has a real Preferences window (**Settings** at the bottom of
+the panel menu, or GNOME Extensions → ThemeDeck → gear icon). It provides:
+
+- **Apply theme to** — one switch per component (Shell, GTK, icons, OpenCode,
+  Firefox, btop, VS Code, qBittorrent, Ptyxis, Flatpak, Dhruva, the extension
+  itself). The same selection is available as a checkmark submenu in the panel
+  menu. Both are stored in GSettings and passed to the installer through
+  `THEMEDECK_APPLY`; changes take effect on the next theme apply.
+- **Repository path** — override the local checkout used by the backend.
+- **Dependencies** — the output of `install.sh --check-deps`, with a Re-check button.
+
+Disabling the extension restores the pre-install state after a short delay
+(using `uninstall.sh --keep-state`), so a logout/login — which also calls
+`disable()` — does **not** wipe the theme. Re-enabling within the grace period
+cancels the restore and re-applies the selected theme. Disabling the extension
+does **not** delete it; only `./uninstall.sh` does that.
 
 ## Wallpaper-driven theme
 
@@ -122,7 +159,12 @@ Colour extraction uses GdkPixbuf (`python3-gi`), which ships with GNOME; no Pill
 ./uninstall.sh
 ```
 
-This restores the backups and resets the GNOME settings. To clear Flatpak overrides completely:
+This restores the backups and resets the GNOME settings for the components
+that were applied, removes the extension and all ThemeDeck state, and clears
+Flatpak overrides. It also accepts `--keep-state` to restore the system while
+keeping the extension/selection (used when the extension is disabled).
+
+To clear any remaining Flatpak overrides completely:
 
 ```bash
 flatpak override --user --reset

@@ -15,6 +15,28 @@ const HOME = GLib.get_home_dir();
 const STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'installed.json']);
 const WALLPAPER_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
 const DEFAULT_REPO = GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
+const SETTINGS_SCHEMA = 'org.gnome.shell.extensions.themedeck';
+const COMPONENTS = [
+    ['apply-shell', 'GNOME Shell'],
+    ['apply-gtk', 'GTK applications'],
+    ['apply-icons', 'Icons'],
+    ['apply-opencode', 'OpenCode CLI'],
+    ['apply-opencode-desktop', 'OpenCode Desktop'],
+    ['apply-firefox', 'Firefox'],
+    ['apply-btop', 'btop'],
+    ['apply-vscode', 'VS Code'],
+    ['apply-qbittorrent', 'qBittorrent'],
+    ['apply-ptyxis', 'Ptyxis'],
+    ['apply-flatpak', 'Flatpak apps'],
+    ['apply-dhruva', 'Dhruva dock'],
+    ['apply-extension', 'ThemeDeck extension'],
+];
+
+// A real user-disable restores the pre-install state after a short grace
+// period. A logout also calls disable(); the Shell exits before the timer
+// fires, so the theme survives logout/login. Re-enabling cancels it.
+let _restoreTimer = 0;
+let _prefs = null;
 
 // The repo path comes from installed.json. Cache it: themeColors()/allPalettes()
 // are called once per palette, so re-reading the JSON 245 times per rebuild is
@@ -28,6 +50,11 @@ function invalidateRepoCache() {
 function repoPath() {
     if (_cachedRepo)
         return _cachedRepo;
+    const custom = _prefs?.get_string('repo-path');
+    if (custom && Gio.File.new_for_path(custom).query_exists(null)) {
+        _cachedRepo = custom;
+        return _cachedRepo;
+    }
     const state = readJson(STATE);
     const repo = state?.repo;
     _cachedRepo = (repo && Gio.File.new_for_path(repo).query_exists(null))
@@ -260,6 +287,27 @@ function allPalettes() {
 export default class ThemeDeckExtension extends Extension {
     enable() {
         invalidateRepoCache();
+        try {
+            this._prefs = new Gio.Settings({ schema_id: SETTINGS_SCHEMA });
+        } catch (e) {
+            this._prefs = null;
+        }
+        _prefs = this._prefs;
+        if (_restoreTimer) {
+            // Re-enabled before the restore fired: keep the theme and reapply.
+            GLib.source_remove(_restoreTimer);
+            _restoreTimer = 0;
+            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                const theme = this._current?.terminal;
+                if (this._indicator && theme && !this._busy) {
+                    if (this._wallpaperMode)
+                        this._applyWallpaper();
+                    else
+                        this._apply(theme);
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+        }
         this._busy = false;
         this._current = readJson(STATE) || {};
         this._indicator = new PanelMenu.Button(0.0, 'ThemeDeck', false);
@@ -389,6 +437,23 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     disable() {
+        if (!_restoreTimer) {
+            const repo = repoPath();
+            const script = GLib.build_filenamev([repo, 'uninstall.sh']);
+            if (Gio.File.new_for_path(script).query_exists(null)) {
+                _restoreTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 4, () => {
+                    _restoreTimer = 0;
+                    try {
+                        Gio.Subprocess.new([script, '--keep-state'], Gio.SubprocessFlags.NONE);
+                    } catch (e) {
+                        logError(e);
+                    }
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+        }
+        _prefs = null;
+        this._prefs = null;
         if (this._indicator) {
             if (this._menuOpenId) {
                 this._indicator.menu.disconnect(this._menuOpenId);
@@ -475,6 +540,27 @@ export default class ThemeDeckExtension extends Extension {
         if (menu._themeWrapper)
             menu._themeWrapper.insert_child_at_index(switchActor, 0);
 
+        // Quick access to the same selection exposed in Preferences.
+        if (this._prefs) {
+            const submenu = new PopupMenu.PopupSubMenuMenuItem('Apply to', true);
+            for (const [key, label] of COMPONENTS) {
+                const item = new PopupMenu.PopupMenuItem(label);
+                const sync = () => item.setOrnament(
+                    this._prefs.get_boolean(key)
+                        ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+                sync();
+                item.connect('activate', () => {
+                    try {
+                        this._prefs.set_boolean(key, !this._prefs.get_boolean(key));
+                        sync();
+                    } catch (e) {
+                        logError(e);
+                    }
+                });
+                submenu.menu.addMenuItem(item);
+            }
+            menu.addMenuItem(submenu);
+        }
 
         if (this._fixedSearchItem) {
             this._fixedSearchItem.get_parent()?.remove_child(this._fixedSearchItem);
@@ -522,6 +608,10 @@ export default class ThemeDeckExtension extends Extension {
 
         for (const name of [...featured, ...extras])
             this._addThemeItem(menu, name, currentTheme, light, this._paletteColorCache);
+
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const settingsItem = menu.addAction('Settings', () => this.openPreferences());
+        settingsItem.visible = Main.sessionMode.allowSettings;
     }
 
     _filterThemes(query) {
@@ -665,10 +755,15 @@ export default class ThemeDeckExtension extends Extension {
     _runInstall(argv, label) {
         this._busy = true;
 
+        const env = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
+        const selected = this._prefs
+            ? COMPONENTS.filter(([key]) => this._prefs.get_boolean(key)).map(([key]) => key)
+            : [];
+        env.push('THEMEDECK_APPLY=' + selected.join(','));
         let proc;
         try {
             proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE |
-                Gio.SubprocessFlags.STDERR_PIPE);
+                Gio.SubprocessFlags.STDERR_PIPE, null, env, null);
         } catch (e) {
             this._busy = false;
             Main.notify('ThemeDeck', 'Could not start the installer: ' + e.message);

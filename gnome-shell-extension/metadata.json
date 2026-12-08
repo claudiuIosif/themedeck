@@ -2,6 +2,7 @@
   "name": "ThemeDeck",
   "description": "Pick an accent and a Ptyxis terminal palette and apply the ThemeDeck theme everywhere.",
   "uuid": "themedeck@local",
+  "settings-schema": "org.gnome.shell.extensions.themedeck",
   "version": 1,
   "shell-version": ["46", "47", "48", "49", "50", "51"],
   "url": "https://github.com/claudiuIosif/themedeck"

@@ -29,6 +29,52 @@ list_palettes() {
   python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE"
 }
 
+# Machine-readable dependency report used by the extension Preferences page.
+check_deps() {
+  python3 - "$ROOT" <<'DEPS'
+import json, os, shutil, subprocess, sys
+root = sys.argv[1]
+def tool(name):
+    return {"name": name, "ok": shutil.which(name) is not None}
+required = [tool("python3"), tool("gsettings"), tool("git")]
+optional = [tool(n) for n in ("gnome-extensions", "flatpak", "ptyxis",
+                             "btop", "code", "qbittorrent",
+                             "gtk-update-icon-cache", "glib-compile-schemas")]
+try:
+    import gi
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf
+    gi_ok = True
+except Exception:
+    gi_ok = False
+required.append({"name": "GdkPixbuf (wallpapers)", "ok": gi_ok})
+files = {}
+for name, rel in {
+    "renderer": "scripts/render.py",
+    "palette": "palette.json",
+    "shell css": "theme/gnome-shell/gnome-shell.css",
+    "gtk4 css": "gtk-4.0/gtk.css",
+    "installer": "install.sh",
+    "uninstaller": "uninstall.sh",
+    "extension": "gnome-shell-extension/extension.js",
+    "preferences": "gnome-shell-extension/prefs.js",
+    "schema source": "gnome-shell-extension/schemas/org.gnome.shell.extensions.themedeck.gschema.xml",
+}.items():
+    files[name] = {"ok": os.path.exists(os.path.join(root, rel)), "path": rel}
+try:
+    schemas = subprocess.check_output(["gsettings", "list-schemas"], text=True)
+    user_theme = "org.gnome.shell.extensions.user-theme" in schemas
+except Exception:
+    user_theme = False
+optional.append({"name": "User Themes (Shell theme)", "ok": user_theme})
+core = all(x["ok"] for x in required) and all(
+    v["ok"] for k, v in files.items()
+    if k not in ("preferences", "schema source"))
+print(json.dumps({"ok": core, "required": required,
+                  "optional": optional, "files": files}, indent=2))
+DEPS
+}
+
 print_help() {
   echo "Usage: ./install.sh [--accent NAME] [--accent-hex '#RRGGBB'] [--palette NAME] [--name LABEL]"
   echo "Accent presets:"
@@ -55,6 +101,7 @@ for _arg in "$@"; do
   case "$_arg" in
     -h|--help) print_help; exit 0 ;;
     --list-palettes) list_palettes; exit 0 ;;
+    --check-deps) check_deps; exit 0 ;;
   esac
 done
 
@@ -98,12 +145,28 @@ schema_has_key() {
   [[ -n "${GS_KEYS_CACHE[$schema]}" && "${GS_KEYS_CACHE[$schema]}" == *" $key "* ]]
 }
 
+# Remember the original value of every GSettings key we touch, so uninstall
+# can restore the exact pre-install state (not just reset to defaults).
+SETTINGS_PREV="$STATE/settings-prev.txt"
+save_gsetting() {
+  local schema="$1" key="$2" dir="${GSETTINGS_SCHEMA_DIR:-}" value
+  [[ -f "$SETTINGS_PREV" ]] || : > "$SETTINGS_PREV"
+  grep -qF -- "$schema|$key|" "$SETTINGS_PREV" 2>/dev/null && return 0
+  if [[ -n "$dir" ]]; then
+    value="$(GSETTINGS_SCHEMA_DIR="$dir" gsettings get "$schema" "$key" 2>/dev/null || true)"
+  else
+    value="$(gsettings get "$schema" "$key" 2>/dev/null || true)"
+  fi
+  [[ -n "$value" ]] && printf '%s|%s|%s|%s\n' "$schema" "$key" "$dir" "$value" >> "$SETTINGS_PREV"
+}
+
 # Only set a gsettings key when this GNOME version actually has it. Older
 # releases simply skip the setting instead of aborting the whole install.
 gsettings_set() {
   local schema="$1" key="$2" value="$3" try
   for try in 1 2; do
     if schema_has_key "$schema" "$key"; then
+      save_gsetting "$schema" "$key"
       gsettings set "$schema" "$key" "$value" 2>/dev/null && return 0
       warn "could not set $schema $key"
       return 0
@@ -243,6 +306,29 @@ should_apply() {
       *) echo "  Please answer a (all, default), y, n, or s (skip all)." ;;
     esac
   done
+}
+
+# Components can be chosen by the extension (or any caller) with
+# THEMEDECK_APPLY="shell,gtk,btop,...". When unset, the interactive prompts
+# and --yes-all / --ask-none behavior stay exactly as before.
+declare -A APPLY_SET=()
+if [[ -n "${THEMEDECK_APPLY:-}" ]]; then
+  IFS=',' read -ra _apply_list <<< "$THEMEDECK_APPLY"
+  for _c in "${_apply_list[@]}"; do
+    _c="${_c//[[:space:]]/}"
+    [[ -n "$_c" ]] && APPLY_SET["$_c"]=1
+  done
+  unset _apply_list _c
+fi
+component_enabled() {
+  local key="$1"
+  ((${#APPLY_SET[@]} == 0)) && return 0
+  [[ -n "${APPLY_SET[$key]:-}" ]]
+}
+should_apply_component() {
+  local key="$1" label="$2"
+  component_enabled "$key" || return 1
+  should_apply "$label"
 }
 
 # ---------------------------------------------------------------------------
@@ -393,69 +479,84 @@ fi
 ###############################################################################
 log "2/16  GNOME Shell + GTK3 theme ($THEME)"
 THEME_DIR="$HOME/.local/share/themes/$THEME"
-if [[ -d "$THEME_DIR" ]] && diff -qr "$STAGE/theme" "$THEME_DIR" >/dev/null 2>&1; then
-  log "2/16  GNOME Shell + GTK3 theme ($THEME) - already up to date"
+if component_enabled shell || component_enabled gtk; then
+  if [[ -d "$THEME_DIR" ]] && diff -qr "$STAGE/theme" "$THEME_DIR" >/dev/null 2>&1; then
+    log "2/16  GNOME Shell + GTK3 theme ($THEME) - already up to date"
+  else
+    CHANGED=1
+    backup "$THEME_DIR"
+    rm -rf "$THEME_DIR"
+    mkdir -p "$THEME_DIR/gnome-shell" "$THEME_DIR/gtk-3.0"
+    if component_enabled shell; then
+      cp -a "$STAGE/theme/gnome-shell/gnome-shell.css" "$THEME_DIR/gnome-shell/gnome-shell.css"
+      cp -a "$STAGE/theme/index.theme" "$THEME_DIR/index.theme"
+    fi
+    if component_enabled gtk; then
+      cp -a "$STAGE/theme/gtk-3.0/." "$THEME_DIR/gtk-3.0/"
+    fi
+  fi
 else
-  CHANGED=1
-  backup "$THEME_DIR"
-  rm -rf "$THEME_DIR"
-  mkdir -p "$THEME_DIR/gnome-shell" "$THEME_DIR/gtk-3.0"
-  cp -a "$STAGE/theme/gnome-shell/gnome-shell.css" "$THEME_DIR/gnome-shell/gnome-shell.css"
-  cp -a "$STAGE/theme/index.theme" "$THEME_DIR/index.theme"
-  cp -a "$STAGE/theme/gtk-3.0/." "$THEME_DIR/gtk-3.0/"
+  log "2/16  GNOME Shell + GTK3 theme - skipped"
 fi
 
 ###############################################################################
 log "3/16  GTK4 / GTK3 CSS"
-mkdir -p "$HOME/.config/gtk-4.0" "$HOME/.config/gtk-3.0"
-if ! cmp -s "$STAGE/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"; then
-  CHANGED=1
-  backup "$HOME/.config/gtk-4.0/gtk.css"
-  cp -a "$STAGE/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"
-fi
-if [[ ! -L "$HOME/.config/gtk-4.0/gtk-dark.css" ]]; then
-  CHANGED=1
-  backup "$HOME/.config/gtk-4.0/gtk-dark.css"
-fi
-ln -sfn "$HOME/.config/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk-dark.css"
-if ! cmp -s "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"; then
-  CHANGED=1
-  backup "$HOME/.config/gtk-3.0/gtk.css"
-  cp -a "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"
-fi
-
-# The Aura daemon regenerates the CSS and overwrites the custom accent; disable it
-# and remember it so uninstall can put it back.
-if systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
-  if systemctl --user is-enabled --quiet aura-theme-daemon.service 2>/dev/null; then
-    : > "$STATE/aura-daemon-disabled"
-    systemctl --user disable --now aura-theme-daemon.service >/dev/null 2>&1 || true
+if component_enabled gtk; then
+  mkdir -p "$HOME/.config/gtk-4.0" "$HOME/.config/gtk-3.0"
+  if ! cmp -s "$STAGE/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"; then
+    CHANGED=1
+    backup "$HOME/.config/gtk-4.0/gtk.css"
+    cp -a "$STAGE/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"
   fi
+  if [[ ! -L "$HOME/.config/gtk-4.0/gtk-dark.css" ]]; then
+    CHANGED=1
+    backup "$HOME/.config/gtk-4.0/gtk-dark.css"
+  fi
+  ln -sfn "$HOME/.config/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk-dark.css"
+  if ! cmp -s "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"; then
+    CHANGED=1
+    backup "$HOME/.config/gtk-3.0/gtk.css"
+    cp -a "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"
+  fi
+
+  # The Aura daemon regenerates the CSS and overwrites the custom accent.
+  if systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
+    if systemctl --user is-enabled --quiet aura-theme-daemon.service 2>/dev/null; then
+      : > "$STATE/aura-daemon-disabled"
+      systemctl --user disable --now aura-theme-daemon.service >/dev/null 2>&1 || true
+    fi
+  fi
+else
+  log "3/16  GTK4 / GTK3 CSS - skipped"
 fi
 
 ###############################################################################
 log "4/16  Papirus icons ($ICON)"
 ICON_DIR="$HOME/.local/share/icons/$ICON"
-if [[ -d "$STAGE/icons/$ICON" ]]; then
-  # icon-theme.cache is generated locally after install; ignore it when
-  # deciding whether the icon files themselves changed.
-  if [[ -d "$ICON_DIR" ]] && diff -qr --exclude=icon-theme.cache "$STAGE/icons/$ICON" "$ICON_DIR" >/dev/null 2>&1; then
-    log "4/16  Papirus icons ($ICON) - already up to date"
+if component_enabled icons; then
+  if [[ -d "$STAGE/icons/$ICON" ]]; then
+    # icon-theme.cache is generated locally after install; ignore it when
+    # deciding whether the icon files themselves changed.
+    if [[ -d "$ICON_DIR" ]] && diff -qr --exclude=icon-theme.cache "$STAGE/icons/$ICON" "$ICON_DIR" >/dev/null 2>&1; then
+      log "4/16  Papirus icons ($ICON) - already up to date"
+    else
+      CHANGED=1
+      backup "$ICON_DIR"
+      rm -rf "$ICON_DIR"
+      mkdir -p "$HOME/.local/share/icons"
+      cp -a "$STAGE/icons/$ICON" "$ICON_DIR"
+      gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
+    fi
   else
-    CHANGED=1
-    backup "$ICON_DIR"
-    rm -rf "$ICON_DIR"
-    mkdir -p "$HOME/.local/share/icons"
-    cp -a "$STAGE/icons/$ICON" "$ICON_DIR"
-    gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
+    warn "Icon theme source not present in stage; skipped icon install"
   fi
 else
-  warn "Icon theme source not present in stage; skipped icon install"
+  log "4/16  Papirus icons - skipped"
 fi
 
 ###############################################################################
 if command -v opencode >/dev/null 2>&1 || [[ -d "$HOME/.config/opencode" ]]; then
-  if should_apply "OpenCode (CLI)"; then
+  if should_apply_component opencode "OpenCode (CLI)"; then
     log "5/16  OpenCode ($OC)"
     mkdir -p "$HOME/.config/opencode/themes"
     backup "$HOME/.config/opencode/themes/$OC.json"
@@ -484,7 +585,7 @@ fi
 
 # Desktop app theme pack: six accents selectable in Appearance > Theme.
 if [[ -x /opt/OpenCode/ai.opencode ]] || [[ -d "$HOME/.config/opencode" ]]; then
-  if should_apply "OpenCode Desktop"; then
+  if should_apply_component opencode-desktop "OpenCode Desktop"; then
     log "6/16  OpenCode Desktop theme pack"
     PLUG="$HOME/.config/opencode/plugins/themedeck-desktop"
     backup "$PLUG/gui-experimental.cjs"
@@ -517,19 +618,21 @@ log "7/16  Firefox"
 # Apply to every real profile: lock files are stale once Firefox is closed,
 # and with several installs (rpm/flatpak) guessing one leaves the active one out.
 PROFILES=()
-for FF in \
-  "$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox" \
-  "$HOME/.mozilla/firefox" \
-  "$HOME/snap/firefox/common/.mozilla/firefox"; do
-  [[ -d "$FF" ]] || continue
-  for d in "$FF"/*/; do
-    [[ -f "${d}prefs.js" ]] && PROFILES+=("${d%/}")
+if component_enabled firefox; then
+  for FF in \
+    "$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox" \
+    "$HOME/.mozilla/firefox" \
+    "$HOME/snap/firefox/common/.mozilla/firefox"; do
+    [[ -d "$FF" ]] || continue
+    for d in "$FF"/*/; do
+      [[ -f "${d}prefs.js" ]] && PROFILES+=("${d%/}")
+    done
   done
-done
-if [[ ${#PROFILES[@]} -eq 0 ]]; then
-  warn "no Firefox profile found; copy Firefox/*.css into chrome/ manually"
-elif ! should_apply "Firefox"; then
+fi
+if ! component_enabled firefox || ! should_apply "Firefox"; then
   log "7/16  Firefox - skipped"
+elif [[ ${#PROFILES[@]} -eq 0 ]]; then
+  warn "no Firefox profile found; copy Firefox/*.css into chrome/ manually"
 else
   for PROFILE in "${PROFILES[@]}"; do
   mkdir -p "$PROFILE/chrome"
@@ -628,7 +731,7 @@ fi
 ###############################################################################
 BT="$HOME/.config/btop"
 if [[ -d "$BT" ]] || command -v btop >/dev/null 2>&1; then
-  if should_apply "btop"; then
+  if should_apply_component btop "btop"; then
     log "8/16  btop theme ($BTOP)"
     mkdir -p "$BT/themes"
     backup "$BT/themes/$BTOP.theme"
@@ -656,27 +759,34 @@ unset GSETTINGS_SCHEMA_DIR || true
 if [[ -n "$GNOME_ACCENT" ]]; then
   gsettings_set org.gnome.desktop.interface accent-color "$GNOME_ACCENT"
 fi
-gsettings_set org.gnome.desktop.interface gtk-theme "$THEME"
-if [[ -d "$HOME/.local/share/icons/$ICON" ]]; then
-  gsettings_set org.gnome.desktop.interface icon-theme "$ICON"
-else
-  warn "Icon theme $ICON not installed; kept current icon theme"
+if component_enabled gtk; then
+  gsettings_set org.gnome.desktop.interface gtk-theme "$THEME"
 fi
-if gsettings list-schemas 2>/dev/null | grep -qxF "$UT_SCHEMA"; then
-  gsettings_set "$UT_SCHEMA" name "$THEME"
-elif [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then
-  gnome-extensions enable user-theme@gnome-shell-extensions.gcampax.github.com 2>/dev/null || true
-  GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" gsettings set "$UT_SCHEMA" name "$THEME" 2>/dev/null || \
-    warn "User Themes extension found but could not set shell theme"
-else
-  warn "User Themes extension is not active - the Shell theme will not be applied"
+if component_enabled icons; then
+  if [[ -d "$ICON_DIR" ]]; then
+    gsettings_set org.gnome.desktop.interface icon-theme "$ICON"
+  else
+    warn "Icon theme $ICON not installed; kept current icon theme"
+  fi
+fi
+if component_enabled shell; then
+  if gsettings list-schemas 2>/dev/null | grep -qxF "$UT_SCHEMA"; then
+    gsettings_set "$UT_SCHEMA" name "$THEME"
+  elif [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then
+    gnome-extensions enable user-theme@gnome-shell-extensions.gcampax.github.com 2>/dev/null || true
+    GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" save_gsetting "$UT_SCHEMA" name
+    GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" gsettings set "$UT_SCHEMA" name "$THEME" 2>/dev/null || \
+      warn "User Themes extension found but could not set shell theme"
+  else
+    warn "User Themes extension is not active - the Shell theme will not be applied"
+  fi
 fi
 
 # Dhruva (if installed)
 DS="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
       -maxdepth 1 -type d -name 'dhruva@narkagni' 2>/dev/null | head -1 || true)"
 if [[ -n "$DS" && -d "$DS/schemas" ]]; then
-  if should_apply "Dhruva dock"; then
+  if should_apply_component dhruva "Dhruva dock"; then
     log "10/16  Dhruva dock"
     GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva background-color "'#2E3439'"
     GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva background-gradient-color "'#3A4049'"
@@ -697,7 +807,7 @@ ptyxis_has_palette() {
 }
 PTYXIS_NAME="${TERMINAL:-}"
 if [[ -n "$TERMINAL" && -n "$PTYXIS_BIN" ]]; then
-  if should_apply "Ptyxis ($TERMINAL)"; then
+  if should_apply_component ptyxis "Ptyxis ($TERMINAL)"; then
     log "11/16  Ptyxis palette ($TERMINAL)"
     PDIR="$HOME/.local/share/org.gnome.Ptyxis/palettes"
     PSRC="$ROOT/palettes/$TERMINAL.palette"
@@ -752,6 +862,7 @@ PY
       gsettings set "$schema" palette "$PTYXIS_NAME" 2>/dev/null || \
         warn "could not set Ptyxis palette for profile $uuid"
     done
+    save_gsetting org.gnome.Ptyxis interface-style
     gsettings set org.gnome.Ptyxis interface-style 'system' 2>/dev/null || \
       warn "could not set Ptyxis interface-style to system"
   else
@@ -761,8 +872,14 @@ fi
 
 ###############################################################################
 if command -v flatpak >/dev/null 2>&1; then
-  if should_apply "Flatpak GTK overrides"; then
+  if should_apply_component flatpak "Flatpak GTK overrides"; then
     log "12/16  Flatpak"
+    # Backing up the real override file restores the exact previous state;
+    # --reset would also wipe unrelated user overrides.
+    backup "$HOME/.local/share/flatpak/overrides/global"
+    if [[ ! -f "$STATE/flatpak-override.prev" ]]; then
+      flatpak override --user --show > "$STATE/flatpak-override.prev" 2>/dev/null || true
+    fi
     flatpak override --user \
       --filesystem=xdg-config/gtk-4.0:ro \
       --filesystem=xdg-config/gtk-3.0:ro \
@@ -786,7 +903,7 @@ fi
 ###############################################################################
 VS="$HOME/.config/Code/User/settings.json"
 if command -v code >/dev/null 2>&1 || command -v code-oss >/dev/null 2>&1 || command -v codium >/dev/null 2>&1 || [[ -f "$VS" ]]; then
-  if should_apply "VS Code"; then
+  if should_apply_component vscode "VS Code"; then
     log "13/16  VS Code colors"
     if [[ -f "$VS" ]]; then
       backup "$VS"
@@ -828,7 +945,7 @@ fi
 ###############################################################################
 QB="$HOME/.config/qBittorrent"
 if [[ -d "$QB" ]] || command -v qbittorrent >/dev/null 2>&1; then
-  if should_apply "qBittorrent"; then
+  if should_apply_component qbittorrent "qBittorrent"; then
     log "14/16  qBittorrent theme ($QBTHEME)"
     QBDIR="$QB/themes/$QBTHEME"
     backup "$QBDIR"
@@ -874,7 +991,7 @@ PY
 fi
 
 ###############################################################################
-if [[ $WITH_EXTENSION -eq 1 ]]; then
+if [[ $WITH_EXTENSION -eq 1 ]] && component_enabled extension; then
   log "15/16  GNOME Shell picker extension"
   EXT_DST="$HOME/.local/share/gnome-shell/extensions/themedeck@local"
   if [[ -d "$EXT_DST" ]] && diff -qr "$ROOT/gnome-shell-extension" "$EXT_DST" >/dev/null 2>&1; then
@@ -885,18 +1002,24 @@ if [[ $WITH_EXTENSION -eq 1 ]]; then
     mkdir -p "$EXT_DST"
     cp -a "$ROOT/gnome-shell-extension/." "$EXT_DST/"
   fi
+  if command -v glib-compile-schemas >/dev/null 2>&1 && [[ -d "$EXT_DST/schemas" ]]; then
+    glib-compile-schemas "$EXT_DST/schemas" >/dev/null 2>&1 || \
+      warn "could not compile extension settings schema"
+  fi
   if ! gsettings get org.gnome.shell enabled-extensions 2>/dev/null | grep -q 'themedeck@local'; then
     gnome-extensions enable themedeck@local 2>/dev/null || \
       warn "could not enable themedeck@local - enable it in GNOME Extensions"
   fi
+else
+  log "15/16  GNOME Shell picker extension - skipped"
 fi
 
 ###############################################################################
 python3 - "$STATE/installed.json" "$THEME" "$ICON" "$OC" "$BTOP" "$QBTHEME" \
-    "$ACCENT" "$PRESET" "$TERMINAL" "$PTYXIS_NAME" "$ROOT" <<'PY'
+    "$ACCENT" "$PRESET" "$TERMINAL" "$PTYXIS_NAME" "$ROOT" "${THEMEDECK_APPLY:-all}" <<'PY'
 import json, sys
 keys = ("theme", "icon", "opencode", "btop", "qb",
-        "accent", "preset", "terminal", "ptyxis", "repo")
+        "accent", "preset", "terminal", "ptyxis", "repo", "apply")
 json.dump(dict(zip(keys, sys.argv[2:])), open(sys.argv[1], "w"), indent=2)
 PY
 python3 - "$STATE/theme.json" "$TERMINAL" <<'PY'

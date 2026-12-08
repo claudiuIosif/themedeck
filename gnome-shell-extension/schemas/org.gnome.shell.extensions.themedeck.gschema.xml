@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="themedeck">
+  <schema id="org.gnome.shell.extensions.themedeck"
+          path="/org/gnome/shell/extensions/themedeck/">
+    <key name="apply-shell" type="b">
+      <default>true</default>
+      <summary>Theme GNOME Shell</summary>
+      <description>Apply the generated theme to the GNOME Shell (User Themes).</description>
+    </key>
+    <key name="apply-gtk" type="b">
+      <default>true</default>
+      <summary>Theme GTK applications</summary>
+      <description>Apply GTK3/GTK4 stylesheets and the gtk-theme setting.</description>
+    </key>
+    <key name="apply-icons" type="b">
+      <default>true</default>
+      <summary>Theme icons</summary>
+      <description>Install and select the generated icon theme.</description>
+    </key>
+    <key name="apply-opencode" type="b">
+      <default>true</default>
+      <summary>Theme OpenCode CLI</summary>
+    </key>
+    <key name="apply-opencode-desktop" type="b">
+      <default>true</default>
+      <summary>Theme OpenCode Desktop</summary>
+    </key>
+    <key name="apply-firefox" type="b">
+      <default>true</default>
+      <summary>Theme Firefox</summary>
+    </key>
+    <key name="apply-btop" type="b">
+      <default>true</default>
+      <summary>Theme btop</summary>
+    </key>
+    <key name="apply-vscode" type="b">
+      <default>true</default>
+      <summary>Theme VS Code</summary>
+    </key>
+    <key name="apply-qbittorrent" type="b">
+      <default>true</default>
+      <summary>Theme qBittorrent</summary>
+    </key>
+    <key name="apply-ptyxis" type="b">
+      <default>true</default>
+      <summary>Theme Ptyxis terminal</summary>
+    </key>
+    <key name="apply-flatpak" type="b">
+      <default>true</default>
+      <summary>Theme Flatpak applications</summary>
+    </key>
+    <key name="apply-dhruva" type="b">
+      <default>true</default>
+      <summary>Theme Dhruva dock</summary>
+    </key>
+    <key name="apply-extension" type="b">
+      <default>true</default>
+      <summary>Install the ThemeDeck extension</summary>
+      <description>Keep the picker extension installed and enabled by the installer.</description>
+    </key>
+    <key name="repo-path" type="s">
+      <default>''</default>
+      <summary>ThemeDeck repository path</summary>
+      <description>Leave empty to use ~/Projects/themedeck or the path recorded by the installer.</description>
+    </key>
+    <key name="last-theme" type="s">
+      <default>'Breath Silverfox'</default>
+      <summary>Last selected palette</summary>
+    </key>
+  </schema>
+</schemalist>

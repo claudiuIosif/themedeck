@@ -5,16 +5,27 @@ STATE="$HOME/.local/share/themedeck"
 MANIFEST="$STATE/backups.txt"
 INSTALLED="$STATE/installed.json"
 
+# --keep-state is used when the GNOME extension is disabled: restore the
+# pre-install state but keep the user's ThemeDeck settings/selection so
+# re-enabling the extension can apply the theme again.
+KEEP_STATE=0
+for arg in "$@"; do
+  case "$arg" in
+    --keep-state) KEEP_STATE=1 ;;
+  esac
+done
+
 # Legacy defaults; installed.json overrides them for non-red accents.
 THEME="ThemeDeck"
 ICON="Papirus-ThemeDeck"
 BTOP_NAME="themedeck"
 OC_NAME="themedeck"
+APPLY="all"
 if [[ -f "$INSTALLED" ]]; then
   mapfile -t CURRENT < <(python3 - "$INSTALLED" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-for key in ("theme", "icon", "btop", "opencode"):
+for key in ("theme", "icon", "btop", "opencode", "apply"):
     print(d.get(key, ""))
 PY
   )
@@ -26,7 +37,13 @@ PY
     [[ -n "${CURRENT[2]}" ]] && BTOP_NAME="${CURRENT[2]}"
     [[ -n "${CURRENT[3]}" ]] && OC_NAME="${CURRENT[3]}"
   }
+  [[ ${#CURRENT[@]} -ge 5 ]] && APPLY="${CURRENT[4]}"
 fi
+APPLY="${APPLY:-all}"
+applied() {
+  local key="$1"
+  [[ -z "$APPLY" || "$APPLY" == all || ",$APPLY," == *",$key,"* ]]
+}
 THEME_DIR="$HOME/.local/share/themes/$THEME"
 ICON_DIR="$HOME/.local/share/icons/$ICON"
 OC="$HOME/.config/opencode/cli.json"
@@ -98,20 +115,22 @@ if [[ -d "$ICON_DIR" ]] && command -v gtk-update-icon-cache >/dev/null 2>&1; the
 fi
 
 log "2/3  Resetting GNOME settings"
-if [[ -f "$STATE/ptyxis-prev.txt" ]]; then
+if applied ptyxis && [[ -f "$STATE/ptyxis-prev.txt" ]]; then
   while IFS='|' read -r uuid old; do
     [[ -z "$uuid" ]] && continue
     gsettings set "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" palette "$old" 2>/dev/null || true
   done < "$STATE/ptyxis-prev.txt"
 fi
-if [[ -f "$STATE/ptyxis-copied.txt" ]]; then
+if applied ptyxis && [[ -f "$STATE/ptyxis-copied.txt" ]]; then
   while IFS= read -r p; do
     [[ -n "$p" ]] && rm -f "$HOME/.local/share/org.gnome.Ptyxis/palettes/$p.palette"
   done < "$STATE/ptyxis-copied.txt"
 fi
 gnome-extensions disable themedeck@local 2>/dev/null || true
-rm -rf "$HOME/.local/share/gnome-shell/extensions/themedeck@local" \
-       "$HOME/.config/opencode/plugins/themedeck-desktop"
+if [[ $KEEP_STATE -eq 0 ]]; then
+  rm -rf "$HOME/.local/share/gnome-shell/extensions/themedeck@local"
+fi
+rm -rf "$HOME/.config/opencode/plugins/themedeck-desktop"
 rm -f "$HOME/.config/opencode/themes/$OC_NAME.json" "$HOME/.config/opencode/themes/themedeck.json"
 # Restore the settings the user had before ThemeDeck (not a blind reset).
 RESTORED_KEYS=" "
@@ -131,41 +150,81 @@ if [[ -f "$STATE/aura-daemon-disabled" ]] && \
    systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
   systemctl --user enable --now aura-theme-daemon.service >/dev/null 2>&1 || true
 fi
-if [[ "$RESTORED_KEYS" != *" gtk-theme "* ]]; then
+if applied gtk && [[ "$RESTORED_KEYS" != *" gtk-theme "* ]]; then
   gsettings reset org.gnome.desktop.interface gtk-theme 2>/dev/null || true
 fi
-if [[ "$RESTORED_KEYS" != *" icon-theme "* ]]; then
+if applied icons && [[ "$RESTORED_KEYS" != *" icon-theme "* ]]; then
   gsettings reset org.gnome.desktop.interface icon-theme 2>/dev/null || true
 fi
-gsettings reset org.gnome.shell.extensions.user-theme name 2>/dev/null || true
+if applied shell; then
+  gsettings reset org.gnome.shell.extensions.user-theme name 2>/dev/null || true
+fi
 UT_DIR="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
       -maxdepth 1 -type d -name 'user-theme@gnome-shell-extensions.gcampax.github.com' 2>/dev/null | head -1 || true)"
-if [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then
+if applied shell && [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then
   GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" gsettings reset org.gnome.shell.extensions.user-theme name 2>/dev/null || true
 fi
 
 # Ptyxis interface-style (install sets it to 'system')
-gsettings reset org.gnome.Ptyxis interface-style 2>/dev/null || true
+if applied ptyxis; then
+  gsettings reset org.gnome.Ptyxis interface-style 2>/dev/null || true
+fi
 
 # Dhruva dock settings (install sets these when Dhruva is present)
 DS="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
       -maxdepth 1 -type d -name 'dhruva@narkagni' 2>/dev/null | head -1 || true)"
-if [[ -n "$DS" && -d "$DS/schemas" ]]; then
+if applied dhruva && [[ -n "$DS" && -d "$DS/schemas" ]]; then
   for _dk in background-color background-gradient-color indicator-color-mode indicator-color; do
     GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings reset org.gnome.shell.extensions.dhruva "$_dk" 2>/dev/null || true
   done
 fi
 
-log "3/3  Flatpak overrides"
-if command -v flatpak >/dev/null 2>&1; then
-  flatpak override --user \
-    --nofilesystem=xdg-config/gtk-4.0 \
-    --nofilesystem=xdg-config/gtk-3.0 \
-    --nofilesystem=xdg-data/icons \
-    --nofilesystem=xdg-data/themes \
-    --nofilesystem="$HOME/.themes" >/dev/null 2>&1 || true
-  flatpak override --user --reset >/dev/null 2>&1 || true
+# Restore every GSettings key we changed to the exact pre-install value.
+if [[ -f "$STATE/settings-prev.txt" ]]; then
+  while IFS='|' read -r schema key dir value; do
+    [[ -z "$schema" || -z "$key" ]] && continue
+    if [[ -n "$dir" ]]; then
+      if [[ -n "$value" ]]; then
+        GSETTINGS_SCHEMA_DIR="$dir" gsettings set "$schema" "$key" "$value" 2>/dev/null || \
+          GSETTINGS_SCHEMA_DIR="$dir" gsettings reset "$schema" "$key" 2>/dev/null || true
+      else
+        GSETTINGS_SCHEMA_DIR="$dir" gsettings reset "$schema" "$key" 2>/dev/null || true
+      fi
+    else
+      if [[ -n "$value" ]]; then
+        gsettings set "$schema" "$key" "$value" 2>/dev/null || \
+          gsettings reset "$schema" "$key" 2>/dev/null || true
+      else
+        gsettings reset "$schema" "$key" 2>/dev/null || true
+      fi
+    fi
+  done < "$STATE/settings-prev.txt"
 fi
 
-rm -rf "$STATE"   # includes wallpaper.json and saved original settings
-echo "Done. Log out/in to apply."
+log "3/3  Flatpak overrides"
+if applied flatpak && command -v flatpak >/dev/null 2>&1; then
+  if grep -qF -- "$HOME/.local/share/flatpak/overrides/global|" "$MANIFEST" 2>/dev/null; then
+    # Restored from the manifest above, including unrelated user overrides.
+    :
+  else
+    flatpak override --user \
+      --nofilesystem=xdg-config/gtk-4.0 \
+      --nofilesystem=xdg-config/gtk-3.0 \
+      --nofilesystem=xdg-data/icons \
+      --nofilesystem=xdg-data/themes \
+      --nofilesystem="$HOME/.themes" >/dev/null 2>&1 || true
+    flatpak override --user --reset >/dev/null 2>&1 || true
+  fi
+fi
+
+if [[ $KEEP_STATE -eq 1 ]]; then
+  # Keep installed.json / wallpaper.json / gsettings-prev.txt so the next
+  # enable can re-apply, but drop consumed backups so fresh ones are made.
+  rm -f "$MANIFEST" "$STATE/ptyxis-prev.txt" "$STATE/ptyxis-copied.txt" \
+        "$STATE/dhruva-prev.txt" "$STATE/aura-daemon-disabled" \
+        "$STATE/flatpak-override.prev"
+  echo "Restored. ThemeDeck settings kept."
+else
+  rm -rf "$STATE"   # includes wallpaper.json and saved original settings
+  echo "Done. Log out/in to apply."
+fi
