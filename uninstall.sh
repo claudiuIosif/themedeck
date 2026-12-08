@@ -159,8 +159,22 @@ fi
 if applied shell; then
   gsettings reset org.gnome.shell.extensions.user-theme name 2>/dev/null || true
 fi
-UT_DIR="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
-      -maxdepth 1 -type d -name 'user-theme@gnome-shell-extensions.gcampax.github.com' 2>/dev/null | head -1 || true)"
+# Same search as the installer: native user/system or Flatpak Shell copy.
+UT_DIR=""
+for _root in \
+  "$HOME/.local/share/gnome-shell/extensions" \
+  "/usr/share/gnome-shell/extensions" \
+  "/usr/local/share/gnome-shell/extensions" \
+  "/var/lib/flatpak/app/org.gnome.Shell.Extensions/current/active/files/share/gnome-shell/extensions" \
+  "$HOME/.local/share/flatpak/app/org.gnome.Shell.Extensions/current/active/files/share/gnome-shell/extensions" \
+  "$HOME/.var/app/org.gnome.Shell.Extensions/data/gnome-shell/extensions" \
+  "/var/lib/flatpak/app/org.gnome.Shell.Extensions.UserTheme/current/active/files/share/gnome-shell/extensions" \
+  "$HOME/.var/app/org.gnome.Shell.Extensions.UserTheme/data/gnome-shell/extensions"; do
+  if [[ -d "$_root/user-theme@gnome-shell-extensions.gcampax.github.com/schemas" ]]; then
+    UT_DIR="$_root/user-theme@gnome-shell-extensions.gcampax.github.com"
+    break
+  fi
+done
 if applied shell && [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then
   GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" gsettings reset org.gnome.shell.extensions.user-theme name 2>/dev/null || true
 fi

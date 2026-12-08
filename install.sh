@@ -177,8 +177,28 @@ gsettings_set() {
 }
 
 UT_SCHEMA="org.gnome.shell.extensions.user-theme"
-UT_DIR="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
-      -maxdepth 1 -type d -name 'user-theme@gnome-shell-extensions.gcampax.github.com' 2>/dev/null | head -1 || true)"
+# User Themes may be installed natively (user or system) or shipped by a
+# Flatpak Shell. Find the copy that actually has a usable compiled schema.
+find_user_theme_dir() {
+  local root dir
+  for root in \
+    "$HOME/.local/share/gnome-shell/extensions" \
+    "/usr/share/gnome-shell/extensions" \
+    "/usr/local/share/gnome-shell/extensions" \
+    "/var/lib/flatpak/app/org.gnome.Shell.Extensions/current/active/files/share/gnome-shell/extensions" \
+    "$HOME/.local/share/flatpak/app/org.gnome.Shell.Extensions/current/active/files/share/gnome-shell/extensions" \
+    "$HOME/.var/app/org.gnome.Shell.Extensions/data/gnome-shell/extensions" \
+    "/var/lib/flatpak/app/org.gnome.Shell.Extensions.UserTheme/current/active/files/share/gnome-shell/extensions" \
+    "$HOME/.var/app/org.gnome.Shell.Extensions.UserTheme/data/gnome-shell/extensions"; do
+    dir="$root/user-theme@gnome-shell-extensions.gcampax.github.com"
+    if [[ -d "$dir/schemas" ]]; then
+      printf '%s\n' "$dir"
+      return 0
+    fi
+  done
+  return 1
+}
+UT_DIR="$(find_user_theme_dir || true)"
 UT_SCHEMA_GLOBAL=""
 
 # The User Themes schema is shipped by the extension, not always in the global
@@ -770,10 +790,12 @@ if component_enabled icons; then
   fi
 fi
 if component_enabled shell; then
+  if [[ -n "$UT_DIR" ]]; then
+    gnome-extensions enable user-theme@gnome-shell-extensions.gcampax.github.com 2>/dev/null || true
+  fi
   if gsettings list-schemas 2>/dev/null | grep -qxF "$UT_SCHEMA"; then
     gsettings_set "$UT_SCHEMA" name "$THEME"
   elif [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then
-    gnome-extensions enable user-theme@gnome-shell-extensions.gcampax.github.com 2>/dev/null || true
     GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" save_gsetting "$UT_SCHEMA" name
     GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" gsettings set "$UT_SCHEMA" name "$THEME" 2>/dev/null || \
       warn "User Themes extension found but could not set shell theme"
@@ -1016,10 +1038,10 @@ fi
 
 ###############################################################################
 python3 - "$STATE/installed.json" "$THEME" "$ICON" "$OC" "$BTOP" "$QBTHEME" \
-    "$ACCENT" "$PRESET" "$TERMINAL" "$PTYXIS_NAME" "$ROOT" "${THEMEDECK_APPLY:-all}" <<'PY'
+    "$ACCENT" "$PRESET" "$TERMINAL" "$PTYXIS_NAME" "$ROOT" "${THEMEDECK_APPLY:-all}" "${UT_DIR:-}" <<'PY'
 import json, sys
 keys = ("theme", "icon", "opencode", "btop", "qb",
-        "accent", "preset", "terminal", "ptyxis", "repo", "apply")
+        "accent", "preset", "terminal", "ptyxis", "repo", "apply", "ut_dir")
 json.dump(dict(zip(keys, sys.argv[2:])), open(sys.argv[1], "w"), indent=2)
 PY
 python3 - "$STATE/theme.json" "$TERMINAL" <<'PY'

@@ -80,6 +80,29 @@ const FEATURED_PALETTES = [
     'dracula', 'One', 'Everforest', 'Solarized',
 ];
 
+function userThemeSettings() {
+    const schemaId = 'org.gnome.shell.extensions.user-theme';
+    const dir = readJson(STATE)?.ut_dir;
+    try {
+        if (dir && Gio.File.new_for_path(
+            GLib.build_filenamev([dir, 'schemas'])).query_exists(null)) {
+            const source = Gio.SettingsSchemaSource.new_from_directory(
+                GLib.build_filenamev([dir, 'schemas']),
+                Gio.SettingsSchemaSource.get_default(), true);
+            const schema = source.lookup(schemaId, true);
+            if (schema)
+                return new Gio.Settings({ settings_schema: schema });
+        }
+    } catch (e) {
+        /* fall back to the global schema */
+    }
+    try {
+        return new Gio.Settings({ schema_id: schemaId });
+    } catch (e) {
+        return null;
+    }
+}
+
 function readJson(path) {
     try {
         const file = Gio.File.new_for_path(path);
@@ -824,10 +847,8 @@ export default class ThemeDeckExtension extends Extension {
                     }
                     // The user-theme name never changes between palettes, so
                     // set it again to force the Shell to reload the new CSS.
-                    const shell = new Gio.Settings({
-                        schema_id: 'org.gnome.shell.extensions.user-theme',
-                    });
-                    shell.set_string('name', this._current.theme);
+                    const shell = userThemeSettings();
+                    shell?.set_string('name', this._current.theme);
                 } catch (e) {
                     /* schema missing on this GNOME version */
                 }
