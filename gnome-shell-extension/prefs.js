@@ -28,7 +28,6 @@ function selectedComponents(settings) {
 // Named GNOME accents (GNOME 47+). The extension's renderer maps these to
 // hex values; here we only drive the GNOME setting, which ThemeDeck follows.
 const ACCENTS = [
-    ['default', 'Default (system)', '#3584E4'],
     ['blue', 'Blue', '#3584E4'],
     ['teal', 'Teal', '#1ABC9C'],
     ['green', 'Green', '#44853A'],
@@ -235,13 +234,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 `.themedeck-accent-${name} { background-color: ${hex}; }`).join('\n') +
                 '\n.themedeck-accent { min-width: 26px; min-height: 26px; ' +
                 'border-radius: 999px; padding: 0; border: 2px solid transparent; }\n' +
-                '.themedeck-accent:checked { border-color: #ffffff; }\n' +
-                // GNOME's "Default" accent is blue too; make it a ring so it
-                // is not visually identical to the explicit Blue swatch.
-                '.themedeck-accent-default { background-color: transparent; ' +
-                'border: 3px solid #3584E4; }\n' +
-                '.themedeck-accent-default:checked { border-color: #ffffff; ' +
-                'box-shadow: inset 0 0 0 2px #3584E4; }\n';
+                '.themedeck-accent:checked { border-color: #ffffff; }\n';
             _accentCssProvider.load_from_data(css, -1);
             Gtk.StyleContext.add_provider_for_display(
                 Gdk.Display.get_default(), _accentCssProvider,
@@ -250,14 +243,17 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         const buttons = [];
         let updating = false;
         const syncAccent = () => {
-            const current = iface.get_string('accent-color');
+            let current = iface.get_string('accent-color');
+            // GNOME's "default" accent is blue; highlight the Blue swatch.
+            if (current === 'default')
+                current = 'blue';
             updating = true;
             for (const [name] of ACCENTS) {
                 const button = buttons.find(b => b._accentName === name);
                 if (button)
                     button.set_active(name === current);
             }
-            accentRow.subtitle = current;
+            accentRow.subtitle = iface.get_string('accent-color');
             updating = false;
         };
         for (const [name, label] of ACCENTS) {
