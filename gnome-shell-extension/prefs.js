@@ -28,7 +28,7 @@ function selectedComponents(settings) {
 // Named GNOME accents (GNOME 47+). The extension's renderer maps these to
 // hex values; here we only drive the GNOME setting, which ThemeDeck follows.
 const ACCENTS = [
-    ['default', 'Default', '#3584E4'],
+    ['default', 'Default (system)', '#3584E4'],
     ['blue', 'Blue', '#3584E4'],
     ['teal', 'Teal', '#1ABC9C'],
     ['green', 'Green', '#44853A'],
@@ -187,7 +187,13 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 `.themedeck-accent-${name} { background-color: ${hex}; }`).join('\n') +
                 '\n.themedeck-accent { min-width: 26px; min-height: 26px; ' +
                 'border-radius: 999px; padding: 0; border: 2px solid transparent; }\n' +
-                '.themedeck-accent:checked { border-color: #ffffff; }\n';
+                '.themedeck-accent:checked { border-color: #ffffff; }\n' +
+                // GNOME's "Default" accent is blue too; make it a ring so it
+                // is not visually identical to the explicit Blue swatch.
+                '.themedeck-accent-default { background-color: transparent; ' +
+                'border: 3px solid #3584E4; }\n' +
+                '.themedeck-accent-default:checked { border-color: #ffffff; ' +
+                'box-shadow: inset 0 0 0 2px #3584E4; }\n';
             _accentCssProvider.load_from_data(css, -1);
             Gtk.StyleContext.add_provider_for_display(
                 Gdk.Display.get_default(), _accentCssProvider,
