@@ -342,14 +342,14 @@ should_apply() {
 }
 
 # Components can be chosen by the extension (or any caller) with
-# THEMEDECK_APPLY="shell,gtk,btop,...". When unset, the interactive prompts
-# and --yes-all / --ask-none behavior stay exactly as before.
+# THEMEDECK_APPLY="shell,gtk,btop,...". When unset, apply.json (UI selection)
+# is used, and if that is missing too the interactive prompts / --yes-all
+# behavior applies everything.
 declare -A APPLY_SET=()
-# The extension and Preferences also write this file, so the selection works
-# even if a caller does not pass the environment variable.
-# apply.json is written by the extension/Preferences right before every
-# apply, so it is the authoritative selection when present.
-if [[ -f "$STATE/apply.json" ]]; then
+# The extension and Preferences write apply.json as a fallback in case a
+# caller does not pass THEMEDECK_APPLY. The explicit env var still wins so
+# manual CLI applies are not limited by a stale UI selection.
+if [[ -z "${THEMEDECK_APPLY:-}" && -f "$STATE/apply.json" ]]; then
   THEMEDECK_APPLY="$(python3 - "$STATE/apply.json" <<'SEL'
 import json, sys
 try:

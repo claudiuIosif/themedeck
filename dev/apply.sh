@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ThemeDeck - pull, apply, and restart the session in one command.
 #
-# install.sh does NOT pull by default; this dev helper passes --pull so the
-# usual edit → pull → apply → reload cycle keeps working. After applying, it
+# install.sh does NOT pull by default; this dev helper does an explicit pull
+# so the usual edit → pull → apply → reload cycle keeps working. After applying, it
 # logs out so GNOME Shell reloads the picker extension. With GDM auto-login
 # enabled, login is automatic too.
 set -euo pipefail

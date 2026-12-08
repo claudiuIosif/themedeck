@@ -236,7 +236,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         const general = new Adw.PreferencesGroup({ title: 'General' });
         general.add(new Adw.ActionRow({
             title: 'Colors',
-            subtitle: 'Accent and light/dark mode follow GNOME Settings. Enable "Generate from wallpaper" in the panel menu to derive them from the wallpaper instead.',
+            subtitle: 'Accent and light/dark mode follow GNOME Settings. Use "Generate from wallpaper" in Theme or the panel menu to derive them from the wallpaper instead.',
         }));
         const hideRow = new Adw.SwitchRow({
             title: 'Hide icon from top bar',

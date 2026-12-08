@@ -433,6 +433,11 @@ export default class ThemeDeckExtension extends Extension {
 
         // Wallpaper-driven mode: watch both the light and dark wallpaper keys.
         this._wallpaperMode = readJson(WALLPAPER_STATE)?.enabled === true;
+        if (this._prefs) {
+            const wanted = this._prefs.get_boolean('wallpaper-mode');
+            if (wanted !== this._wallpaperMode)
+                this._setWallpaperMode(wanted, false);
+        }
         // Wallpaper keys live in org.gnome.desktop.background, NOT interface.
         this._backgroundSettings = new Gio.Settings({
             schema_id: 'org.gnome.desktop.background',
