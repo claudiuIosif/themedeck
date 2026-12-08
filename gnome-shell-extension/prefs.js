@@ -251,30 +251,14 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             title: 'Theme',
             description: 'Same controls as the panel menu.',
         });
-        let internalWallpaperChange = false;
         const wallpaperRow = new Adw.SwitchRow({
             title: 'Generate from wallpaper',
             subtitle: 'Rebuild the theme whenever the wallpaper changes.',
         });
+        // The extension watches this key and runs the canonical wallpaper
+        // apply path, so the panel menu and Preferences stay in sync.
         settings.bind('wallpaper-mode', wallpaperRow, 'active',
             Gio.SettingsBindFlags.DEFAULT);
-        wallpaperRow.connect('notify::active', () => {
-            if (internalWallpaperChange)
-                return;
-            const on = wallpaperRow.active;
-            try {
-                const path = GLib.build_filenamev([
-                    HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
-                const state = readJson(path) || {};
-                if (on && !state.lastTheme)
-                    state.lastTheme = settings.get_string('last-theme');
-                state.enabled = on;
-                GLib.file_set_contents(path, JSON.stringify(state));
-            } catch (e) {
-                /* best effort */
-            }
-            runApply(settings);
-        });
         themeGroup.add(wallpaperRow);
 
         const names = allPalettes(detectRepo());
@@ -297,11 +281,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             settings.set_string('last-theme', name);
             // Picking a concrete theme means the user does not want the
             // wallpaper-driven theme any more: switch that off automatically.
-            if (settings.get_boolean('wallpaper-mode')) {
-                internalWallpaperChange = true;
-                settings.set_boolean('wallpaper-mode', false);
-                internalWallpaperChange = false;
-            }
+            const wasWallpaper = settings.get_boolean('wallpaper-mode');
             try {
                 const base = GLib.build_filenamev([
                     HOME, '.local', 'share', 'themedeck']);
@@ -315,7 +295,12 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             } catch (e) {
                 /* best effort */
             }
-            runApply(settings);
+            if (wasWallpaper) {
+                // The extension's handler applies state.lastTheme for us.
+                settings.set_boolean('wallpaper-mode', false);
+            } else {
+                runApply(settings);
+            }
         });
         themeRow.add_suffix(combo);
         themeGroup.add(themeRow);
@@ -427,10 +412,36 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             title: 'Apply theme to',
             description: 'Uncheck anything you do not want themed, then press Apply above to use these settings now.',
         });
+        let updatingSelectAll = false;
+        const allSelected = () => COMPONENTS.every(([key]) => settings.get_boolean(key));
+        const selectAllRow = new Adw.SwitchRow({
+            title: 'Select all',
+            subtitle: 'Enable every integration below.',
+        });
+        selectAllRow.active = allSelected();
+        applyGroup.add(selectAllRow);
+        selectAllRow.connect('notify::active', () => {
+            if (updatingSelectAll)
+                return;
+            updatingSelectAll = true;
+            const on = selectAllRow.active;
+            for (const [key] of COMPONENTS)
+                settings.set_boolean(key, on);
+            updatingSelectAll = false;
+            markDirty();
+        });
+
         for (const [key, title, subtitle] of COMPONENTS) {
             const row = new Adw.SwitchRow({ title, subtitle });
             settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT);
-            row.connect('notify::active', markDirty);
+            row.connect('notify::active', () => {
+                markDirty();
+                if (updatingSelectAll)
+                    return;
+                updatingSelectAll = true;
+                selectAllRow.active = allSelected();
+                updatingSelectAll = false;
+            });
             applyGroup.add(row);
         }
         page.add(applyGroup);
