@@ -373,6 +373,7 @@ export default class ThemeDeckExtension extends Extension {
             style_class: 'system-status-icon',
         });
         this._indicator.add_child(icon);
+        this._indicator.add_style_class_name('themedeck-indicator');
         Main.panel.addToStatusArea(this.uuid, this._indicator);
         this._indicator.menu.actor.add_style_class_name('themedeck-menu');
         this._makeScrollable();
@@ -629,9 +630,11 @@ export default class ThemeDeckExtension extends Extension {
                 delete Main.panel.statusArea?.[this.uuid];
                 this._indicator.hide();
                 container.hide();
+                this._indicator.style = 'width: 0; opacity: 0;';
             } else {
                 this._indicator.show();
                 container.show();
+                this._indicator.style = '';
                 if (!container.get_parent()) {
                     delete Main.panel.statusArea?.[this.uuid];
                     Main.panel.addToStatusArea(this.uuid, this._indicator);
