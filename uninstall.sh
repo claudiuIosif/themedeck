@@ -50,35 +50,40 @@ applied() {
   fi
   [[ -z "$APPLY" || "$APPLY" == all || ",$APPLY," == *",$key,"* ]]
 }
-# Only restore manifest entries belonging to the selected component.
+# Only restore manifest entries belonging to the selected component(s).
 path_matches_only() {
   local p="$1"
   case ",$ONLY," in
     *,shell,*)   [[ "$p" == *"/themes/"*"/gnome-shell/"* || "$p" == *"/themes/"*"/index.theme" ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
     *,gtk,*)     [[ "$p" == *"/gtk-4.0/"* || "$p" == *"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-3.0/"* ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
     *,icons,*)   [[ "$p" == *"/icons/"* ]] && return 0 ;;
-    *,opencode,*) [[ "$p" == *"/opencode/"* ]] && return 0 ;;
-    *,opencode-desktop,*) [[ "$p" == *"/opencode/"* ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
+    *,opencode,*|*,opencode-desktop,*) [[ "$p" == *"/opencode/"* ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
     *,firefox,*) [[ "$p" == *"/firefox/"* ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
     *,btop,*)    [[ "$p" == *"/btop/"* ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
     *,vscode,*)  [[ "$p" == *"/Code/"* ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
     *,qbittorrent,*) [[ "$p" == *"/qBittorrent/"* ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
     *,flatpak,*) [[ "$p" == *"/flatpak/overrides/"* ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
     *,extension,*) [[ "$p" == *"/gnome-shell/extensions/themedeck@local"* ]] && return 0 ;;
   esac
-  case "$ONLY" in
-    shell)   [[ "$p" == *"/themes/"*"/gnome-shell/"* || "$p" == *"/themes/"*"/index.theme" ]] ;;
-    gtk)     [[ "$p" == *"/gtk-4.0/"* || "$p" == *"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-3.0/"* ]] ;;
-    icons)   [[ "$p" == *"/icons/"* ]] ;;
-    opencode|opencode-desktop) [[ "$p" == *"/opencode/"* ]] ;;
-    firefox) [[ "$p" == *"/firefox/"* ]] ;;
-    btop)    [[ "$p" == *"/btop/"* ]] ;;
-    vscode)  [[ "$p" == *"/Code/"* ]] ;;
-    qbittorrent) [[ "$p" == *"/qBittorrent/"* ]] ;;
-    flatpak) [[ "$p" == *"/flatpak/overrides/"* ]] ;;
-    extension) [[ "$p" == *"/gnome-shell/extensions/themedeck@local"* ]] ;;
-    *) return 1 ;;
-  esac
+  return 1
 }
 THEME_DIR="$HOME/.local/share/themes/$THEME"
 ICON_DIR="$HOME/.local/share/icons/$ICON"
@@ -172,25 +177,29 @@ fi
 if [[ $KEEP_STATE -eq 0 && -z "$ONLY" ]]; then
   rm -rf "$HOME/.local/share/gnome-shell/extensions/themedeck@local"
 fi
-rm -rf "$HOME/.config/opencode/plugins/themedeck-desktop"
-rm -f "$HOME/.config/opencode/themes/$OC_NAME.json" "$HOME/.config/opencode/themes/themedeck.json"
+if [[ -z "$ONLY" || ",$ONLY," == *,opencode,* || ",$ONLY," == *,opencode-desktop,* ]]; then
+  rm -rf "$HOME/.config/opencode/plugins/themedeck-desktop"
+  rm -f "$HOME/.config/opencode/themes/$OC_NAME.json" "$HOME/.config/opencode/themes/themedeck.json"
+fi
 # Restore the settings the user had before ThemeDeck (not a blind reset).
 RESTORED_KEYS=" "
-if [[ -f "$STATE/gsettings-prev.txt" ]]; then
-  while IFS='|' read -r key value; do
-    [[ -z "$key" ]] && continue
-    gsettings set org.gnome.desktop.interface "$key" "$value" 2>/dev/null || \
-      gsettings reset org.gnome.desktop.interface "$key" 2>/dev/null || true
-    RESTORED_KEYS+="$key "
-  done < "$STATE/gsettings-prev.txt"
-else
-  gsettings reset org.gnome.desktop.interface color-scheme 2>/dev/null || true
-  gsettings reset org.gnome.desktop.interface accent-color 2>/dev/null || true
-fi
-# Re-enable the Aura daemon only if ThemeDeck disabled it.
-if [[ -f "$STATE/aura-daemon-disabled" ]] && \
-   systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
-  systemctl --user enable --now aura-theme-daemon.service >/dev/null 2>&1 || true
+if [[ -z "$ONLY" ]]; then
+  if [[ -f "$STATE/gsettings-prev.txt" ]]; then
+    while IFS='|' read -r key value; do
+      [[ -z "$key" ]] && continue
+      gsettings set org.gnome.desktop.interface "$key" "$value" 2>/dev/null || \
+        gsettings reset org.gnome.desktop.interface "$key" 2>/dev/null || true
+      RESTORED_KEYS+="$key "
+    done < "$STATE/gsettings-prev.txt"
+  else
+    gsettings reset org.gnome.desktop.interface color-scheme 2>/dev/null || true
+    gsettings reset org.gnome.desktop.interface accent-color 2>/dev/null || true
+  fi
+  # Re-enable the Aura daemon only if ThemeDeck disabled it.
+  if [[ -f "$STATE/aura-daemon-disabled" ]] && \
+     systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
+    systemctl --user enable --now aura-theme-daemon.service >/dev/null 2>&1 || true
+  fi
 fi
 if applied gtk && [[ "$RESTORED_KEYS" != *" gtk-theme "* ]]; then
   gsettings reset org.gnome.desktop.interface gtk-theme 2>/dev/null || true

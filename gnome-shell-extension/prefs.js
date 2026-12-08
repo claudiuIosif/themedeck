@@ -11,12 +11,43 @@ const INSTALLED = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'i
 const WALLPAPER_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
 let _busy = false;
 
+const ACCENT_HEX = {
+    blue: '#3584E4', teal: '#1ABC9C', green: '#44853A', yellow: '#FDBC4B',
+    orange: '#F67400', red: '#ED1515', pink: '#D56199', purple: '#9B59B6',
+    slate: '#7F8C8D',
+};
+
+function readJson(path) {
+    try {
+        const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
+        return JSON.parse(new TextDecoder().decode(bytes));
+    } catch (e) {
+        return null;
+    }
+}
+
+// No user input needed: prefer the path recorded by the installer, then
+// check the usual checkout locations for a usable install.sh.
+function detectRepo() {
+    const candidates = [];
+    const installed = readJson(GLib.build_filenamev([
+        HOME, '.local', 'share', 'themedeck', 'installed.json']));
+    if (installed?.repo)
+        candidates.push(installed.repo);
+    candidates.push(GLib.build_filenamev([HOME, 'Projects', 'themedeck']));
+    candidates.push(GLib.build_filenamev([HOME, 'themedeck']));
+    for (const dir of candidates) {
+        if (dir && Gio.File.new_for_path(
+            GLib.build_filenamev([dir, 'install.sh'])).query_exists(null))
+            return dir;
+    }
+    return candidates[0] || GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
+}
+
 function selectedComponents(settings) {
     return COMPONENTS.filter(([key]) => settings.get_boolean(key)).map(([key]) => key);
 }
 
-// Named GNOME accents (GNOME 47+). The extension's renderer maps these to
-// hex values; here we only drive the GNOME setting, which ThemeDeck follows.
 const COMPONENTS = [
     ['apply-shell', 'GNOME Shell', 'Shell stylesheet via the User Themes extension.'],
     ['apply-gtk', 'GTK applications', 'GTK3/GTK4 stylesheets and the gtk-theme setting.'],

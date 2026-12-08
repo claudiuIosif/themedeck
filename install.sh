@@ -120,7 +120,6 @@ for _arg in "$@"; do
     -h|--help) print_help; exit 0 ;;
     --list-palettes) list_palettes; exit 0 ;;
     --check-deps) check_deps; exit 0 ;;
-    --no-restore-skipped) export THEMEDECK_NO_RESTORE_SKIPPED=1 ;;
   esac
 done
 
