@@ -103,16 +103,27 @@ function userThemeSettings() {
     }
 }
 
-function writeApplySelection(prefs) {
-    const selected = prefs
-        ? COMPONENTS.filter(([key]) => prefs.get_boolean(key)).map(([key]) => key)
-        : null;
+function readApplySelection() {
     const path = GLib.build_filenamev([
         GLib.get_home_dir(), '.local', 'share', 'themedeck', 'apply.json']);
-    try {
-        GLib.file_set_contents(path, JSON.stringify({ components: selected }));
-    } catch (e) {
-        /* best effort: the env var is still passed */
+    const data = readJson(path);
+    return Array.isArray(data?.components) ? data.components : null;
+}
+
+function writeApplySelection(prefs) {
+    // If GSettings is unavailable for this Shell instance, keep the last
+    // known UI selection instead of silently applying everything.
+    const selected = prefs
+        ? COMPONENTS.filter(([key]) => prefs.get_boolean(key)).map(([key]) => key)
+        : readApplySelection();
+    if (selected) {
+        const path = GLib.build_filenamev([
+            GLib.get_home_dir(), '.local', 'share', 'themedeck', 'apply.json']);
+        try {
+            GLib.file_set_contents(path, JSON.stringify({ components: selected }));
+        } catch (e) {
+            /* best effort: the env var is still passed */
+        }
     }
     return selected;
 }
