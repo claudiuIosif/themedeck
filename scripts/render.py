@@ -915,6 +915,31 @@ def _find_icon_theme_base(icon_name):
     return None
 
 
+def _saved_icon_theme_name():
+    # Original icon theme saved by install.sh before first apply.
+    for path in [
+        os.path.expanduser("~/.local/share/themedeck/settings-prev.txt"),
+        os.path.expanduser("~/.local/share/themedeck/gsettings-prev.txt"),
+    ]:
+        try:
+            for line in open(path):
+                line = line.rstrip("\n")
+                # settings-prev.txt: schema|key|dir|value
+                parts = line.split("|")
+                if len(parts) >= 4 and parts[1] == "icon-theme":
+                    val = parts[-1].strip().strip("'")
+                    if val and not val.startswith("Papirus-ThemeDeck"):
+                        return val
+                # gsettings-prev.txt: key|value
+                if len(parts) == 2 and parts[0] == "icon-theme":
+                    val = parts[1].strip().strip("'")
+                    if val and not val.startswith("Papirus-ThemeDeck"):
+                        return val
+        except Exception:
+            pass
+    return None
+
+
 def _active_icon_theme_name():
     try:
         value = subprocess.check_output(
@@ -924,7 +949,7 @@ def _active_icon_theme_name():
             return value
     except Exception:
         pass
-    return None
+    return _saved_icon_theme_name()
 
 
 def generate_icon_theme_from_system(dst, pairs, icon_name):
@@ -933,7 +958,10 @@ def generate_icon_theme_from_system(dst, pairs, icon_name):
     active = _active_icon_theme_name()
     if active:
         candidates.append(active)
-    candidates += ["Papirus-Dark", "Papirus", "Adwaita"]
+    saved = _saved_icon_theme_name()
+    if saved and saved not in candidates:
+        candidates.append(saved)
+    candidates += ["Papirus-Dark", "Papirus-Light", "Papirus", "Adwaita"]
     base = None
     base_name = None
     for name in candidates:
