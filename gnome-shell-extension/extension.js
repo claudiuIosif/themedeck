@@ -465,7 +465,17 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     disable() {
-        if (!_restoreTimer) {
+        // apply.sh sets this before logging out: a session restart must not
+        // run the delayed restore while GNOME Shell is shutting down.
+        const skipFlag = GLib.build_filenamev([
+            HOME, '.local', 'share', 'themedeck', 'skip-restore-once']);
+        if (Gio.File.new_for_path(skipFlag).query_exists(null)) {
+            try {
+                Gio.File.new_for_path(skipFlag).delete(null);
+            } catch (e) {
+                /* consumed either way */
+            }
+        } else if (!_restoreTimer) {
             const repo = repoPath();
             const script = GLib.build_filenamev([repo, 'uninstall.sh']);
             if (Gio.File.new_for_path(script).query_exists(null)) {

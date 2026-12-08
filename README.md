@@ -174,6 +174,21 @@ To clear any remaining Flatpak overrides completely:
 flatpak override --user --reset
 ```
 
+## Development helper
+
+For a fast edit → apply → shell reload cycle while working on the extension:
+
+```bash
+./dev/apply.sh
+```
+
+It runs `install.sh` (which pulls first), applies the current wallpaper/palette,
+then logs out so GNOME Shell reloads the extension JavaScript. The script marks
+the logout as a deliberate session restart so the disable-restore in the
+extension does not wipe the theme. With GDM auto-login, login is automatic;
+otherwise log back in manually. Extra arguments are forwarded to `install.sh`,
+e.g. `./dev/apply.sh --accent blue`.
+
 ## Repo layout
 
 ```
