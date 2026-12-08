@@ -496,6 +496,7 @@ export default class ThemeDeckExtension extends Extension {
         this._installProc = null;
         this._searchEntry = null;
         this._fixedSearchItem = null;
+        this._fixedSettingsItem = null;
         this._themeItems = [];
         invalidateRepoCache();
         // No uninstall on disable: GNOME calls disable() at logout, which would
@@ -600,6 +601,26 @@ export default class ThemeDeckExtension extends Extension {
         }
         this._fixedSearchItem = searchBox;
 
+        // Settings stays at the top, directly below the theme search box.
+        if (this._fixedSettingsItem) {
+            this._fixedSettingsItem.get_parent()?.remove_child(this._fixedSettingsItem);
+            this._fixedSettingsItem.destroy();
+            this._fixedSettingsItem = null;
+        }
+        const settingsItem = new PopupMenu.PopupMenuItem('Settings');
+        settingsItem.visible = Main.sessionMode.allowSettings;
+        settingsItem.connect('activate', () => {
+            this._indicator?.menu.close();
+            this.openPreferences();
+        });
+        if (menu._themeWrapper && menu._themeScroll) {
+            // search box is at index 0, so index 1 puts Settings right under it.
+            menu._themeWrapper.insert_child_at_index(settingsItem.actor, 1);
+        } else {
+            menu.addMenuItem(settingsItem, 0);
+        }
+        this._fixedSettingsItem = settingsItem.actor;
+
         const names = allPalettes();
         const featured = FEATURED_PALETTES.filter(p => names.includes(p));
         const extras = names.filter(p => !featured.includes(p));
@@ -613,10 +634,6 @@ export default class ThemeDeckExtension extends Extension {
 
         for (const name of [...featured, ...extras])
             this._addThemeItem(menu, name, currentTheme, light, this._paletteColorCache);
-
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        const settingsItem = menu.addAction('Settings', () => this.openPreferences());
-        settingsItem.visible = Main.sessionMode.allowSettings;
     }
 
     _filterThemes(query) {
