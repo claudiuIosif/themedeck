@@ -12,6 +12,59 @@ const WALLPAPER_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedec
 let _busy = false;
 let _pending = null;
 
+const ACCENT_HEX = {
+    blue: '#3584E4', teal: '#1ABC9C', green: '#44853A', yellow: '#FDBC4B',
+    orange: '#F67400', red: '#ED1515', pink: '#D56199', purple: '#9B59B6',
+    slate: '#7F8C8D',
+};
+
+const COMPONENTS = [
+    ['apply-shell', 'GNOME Shell', 'Shell stylesheet via the User Themes extension.'],
+    ['apply-gtk', 'GTK applications', 'GTK3/GTK4 stylesheets and the gtk-theme setting.'],
+    ['apply-icons', 'Icons', 'Generated icon theme and icon-theme setting.'],
+    ['apply-opencode', 'OpenCode CLI', 'CLI theme and cli.json theme selection.'],
+    ['apply-opencode-desktop', 'OpenCode Desktop', 'Desktop app theme plugin.'],
+    ['apply-firefox', 'Firefox', 'userChrome.css / color.css in every profile.'],
+    ['apply-btop', 'btop', 'btop theme file and color_theme setting.'],
+    ['apply-vscode', 'VS Code', 'Workbench colors in settings.json.'],
+    ['apply-qbittorrent', 'qBittorrent', 'Custom UI theme and stylesheet.'],
+    ['apply-ptyxis', 'Ptyxis', 'Terminal palette for every profile.'],
+    ['apply-flatpak', 'Flatpak apps', 'User overrides and per-app GTK stylesheets.'],
+    ['apply-dhruva', 'Dhruva dock', 'Dock colors when Dhruva is installed.'],
+    ['apply-extension', 'ThemeDeck extension', 'Keep the picker extension installed/enabled.'],
+];
+
+function readJson(path) {
+    try {
+        const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
+        return JSON.parse(new TextDecoder().decode(bytes));
+    } catch (e) {
+        return null;
+    }
+}
+
+// No user input needed: prefer the path recorded by the installer, then
+// check the usual checkout locations for a usable install.sh.
+function detectRepo() {
+    const candidates = [];
+    const installed = readJson(GLib.build_filenamev([
+        HOME, '.local', 'share', 'themedeck', 'installed.json']));
+    if (installed?.repo)
+        candidates.push(installed.repo);
+    candidates.push(GLib.build_filenamev([HOME, 'Projects', 'themedeck']));
+    candidates.push(GLib.build_filenamev([HOME, 'themedeck']));
+    for (const dir of candidates) {
+        if (dir && Gio.File.new_for_path(
+            GLib.build_filenamev([dir, 'install.sh'])).query_exists(null))
+            return dir;
+    }
+    return candidates[0] || GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
+}
+
+function selectedComponents(settings) {
+    return COMPONENTS.filter(([key]) => settings.get_boolean(key)).map(([key]) => key);
+}
+
 function runOrQueue(fn) {
     if (_busy) {
         _pending = fn; // last action wins
@@ -120,10 +173,6 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
 
         // --- General -------------------------------------------------------
         const general = new Adw.PreferencesGroup({ title: 'General' });
-        general.add(new Adw.ActionRow({
-            title: 'Colors',
-            subtitle: 'Accent and light/dark mode follow GNOME Settings. Use "Generate from wallpaper" in Theme or the panel menu to derive them from the wallpaper instead.',
-        }));
         const hideRow = new Adw.SwitchRow({
             title: 'Hide icon from top bar',
             subtitle: 'Reopen Preferences from GNOME Extensions to show it again.',
