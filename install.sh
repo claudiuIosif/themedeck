@@ -1096,9 +1096,11 @@ PY
 fi
 
 ###############################################################################
-if [[ $WITH_EXTENSION -eq 1 ]] && component_enabled extension; then
+if [[ $WITH_EXTENSION -eq 1 ]]; then
   log "15/16  GNOME Shell picker extension"
   EXT_DST="$HOME/.local/share/gnome-shell/extensions/themedeck@local"
+  # Always sync files: the running Shell needs the new JS/schema even when
+  # the user unchecked "ThemeDeck extension" in the component list.
   if [[ -d "$EXT_DST" ]] && diff -qr "$ROOT/gnome-shell-extension" "$EXT_DST" >/dev/null 2>&1; then
     log "15/16  GNOME Shell picker extension (already up to date)"
   else
@@ -1111,9 +1113,13 @@ if [[ $WITH_EXTENSION -eq 1 ]] && component_enabled extension; then
     glib-compile-schemas "$EXT_DST/schemas" >/dev/null 2>&1 || \
       warn "could not compile extension settings schema"
   fi
-  if ! gsettings get org.gnome.shell enabled-extensions 2>/dev/null | grep -q 'themedeck@local'; then
-    gnome-extensions enable themedeck@local 2>/dev/null || \
-      warn "could not enable themedeck@local - enable it in GNOME Extensions"
+  if component_enabled extension; then
+    if ! gsettings get org.gnome.shell enabled-extensions 2>/dev/null | grep -q 'themedeck@local'; then
+      gnome-extensions enable themedeck@local 2>/dev/null || \
+        warn "could not enable themedeck@local - enable it in GNOME Extensions"
+    fi
+  else
+    log "15/16  GNOME Shell picker extension kept installed, not enabled"
   fi
 else
   log "15/16  GNOME Shell picker extension - skipped"
