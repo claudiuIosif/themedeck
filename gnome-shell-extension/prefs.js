@@ -208,6 +208,12 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             title: 'Colors',
             subtitle: 'Accent and light/dark mode follow GNOME Settings. Enable "Generate from wallpaper" in the panel menu to derive them from the wallpaper instead.',
         }));
+        const hideRow = new Adw.SwitchRow({
+            title: 'Hide icon from top bar',
+            subtitle: 'Reopen Preferences from GNOME Extensions to show it again.',
+        });
+        settings.bind('hide-icon', hideRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        general.add(hideRow);
 
         page.add(general);
 

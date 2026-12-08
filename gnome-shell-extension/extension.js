@@ -349,6 +349,9 @@ export default class ThemeDeckExtension extends Extension {
         Main.panel.addToStatusArea(this.uuid, this._indicator);
         this._indicator.menu.actor.add_style_class_name('themedeck-menu');
         this._makeScrollable();
+        this._hideIconId = this._prefs?.connect('changed::hide-icon', () =>
+            this._syncIconVisibility());
+        this._syncIconVisibility();
 
         this._accentSettings = new Gio.Settings({
             schema_id: 'org.gnome.desktop.interface',
@@ -500,6 +503,10 @@ export default class ThemeDeckExtension extends Extension {
             this._indicator.destroy();
             this._indicator = null;
         }
+        if (this._hideIconId) {
+            this._prefs?.disconnect(this._hideIconId);
+            this._hideIconId = 0;
+        }
         if (this._accentChangedId) {
             this._accentSettings?.disconnect(this._accentChangedId);
             this._accentChangedId = 0;
@@ -534,6 +541,12 @@ export default class ThemeDeckExtension extends Extension {
         invalidateRepoCache();
         // No uninstall on disable: GNOME calls disable() at logout, which would
         // wipe the theme/state. Use ./uninstall.sh explicitly to restore.
+    }
+
+    _syncIconVisibility() {
+        if (!this._indicator)
+            return;
+        this._indicator.visible = !this._prefs?.get_boolean('hide-icon');
     }
 
     _refreshThemeColors() {

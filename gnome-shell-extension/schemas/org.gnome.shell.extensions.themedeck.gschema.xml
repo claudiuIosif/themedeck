@@ -2,6 +2,11 @@
 <schemalist gettext-domain="themedeck">
   <schema id="org.gnome.shell.extensions.themedeck"
           path="/org/gnome/shell/extensions/themedeck/">
+    <key name="hide-icon" type="b">
+      <default>false</default>
+      <summary>Hide the ThemeDeck icon from the top bar</summary>
+      <description>Reopen Preferences from GNOME Extensions to show it again.</description>
+    </key>
     <key name="apply-shell" type="b">
       <default>true</default>
       <summary>Theme GNOME Shell</summary>
