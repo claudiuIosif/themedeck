@@ -251,6 +251,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             title: 'Theme',
             description: 'Same controls as the panel menu.',
         });
+        let internalWallpaperChange = false;
         const wallpaperRow = new Adw.SwitchRow({
             title: 'Generate from wallpaper',
             subtitle: 'Rebuild the theme whenever the wallpaper changes.',
@@ -258,6 +259,8 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         settings.bind('wallpaper-mode', wallpaperRow, 'active',
             Gio.SettingsBindFlags.DEFAULT);
         wallpaperRow.connect('notify::active', () => {
+            if (internalWallpaperChange)
+                return;
             const on = wallpaperRow.active;
             try {
                 const path = GLib.build_filenamev([
@@ -292,15 +295,27 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             if (!name)
                 return;
             settings.set_string('last-theme', name);
+            // Picking a concrete theme means the user does not want the
+            // wallpaper-driven theme any more: switch that off automatically.
+            if (settings.get_boolean('wallpaper-mode')) {
+                internalWallpaperChange = true;
+                settings.set_boolean('wallpaper-mode', false);
+                internalWallpaperChange = false;
+            }
             try {
-                GLib.file_set_contents(GLib.build_filenamev([
-                    HOME, '.local', 'share', 'themedeck', 'theme.json']),
+                const base = GLib.build_filenamev([
+                    HOME, '.local', 'share', 'themedeck']);
+                GLib.file_set_contents(GLib.build_filenamev([base, 'theme.json']),
                     JSON.stringify({ theme: name }));
+                const wp = GLib.build_filenamev([base, 'wallpaper.json']);
+                const state = readJson(wp) || {};
+                state.enabled = false;
+                state.lastTheme = name;
+                GLib.file_set_contents(wp, JSON.stringify(state));
             } catch (e) {
                 /* best effort */
             }
-            if (!settings.get_boolean('wallpaper-mode'))
-                runApply(settings);
+            runApply(settings);
         });
         themeRow.add_suffix(combo);
         themeGroup.add(themeRow);
