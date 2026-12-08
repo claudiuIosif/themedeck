@@ -276,9 +276,10 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             button.connect('toggled', () => {
                 if (updating || !button.get_active())
                     return;
+                // The extension watches accent-color and reapplies on its own,
+                // so this change needs no Apply press.
                 iface.set_string('accent-color', name);
                 syncAccent();
-                markDirty();
             });
             swatches.append(button);
             buttons.push(button);
