@@ -123,15 +123,16 @@ Installed by default: `./install.sh` puts `themedeck@local` into `~/.local/share
 
 ### Preferences and the "Apply to" checkboxes
 
-The extension now has a real Preferences window (**Settings** at the bottom of
-the panel menu, or GNOME Extensions → ThemeDeck → gear icon). It provides:
+The extension now has a real Preferences window (**Settings** near the top of
+the panel menu, just below the theme search, or GNOME Extensions → ThemeDeck →
+gear icon). It provides:
 
+- **Accent color** — GNOME's named accents as swatches; selecting one changes the same GNOME setting used in Appearance → Accent Color.
 - **Apply theme to** — one switch per component (Shell, GTK, icons, OpenCode,
   Firefox, btop, VS Code, qBittorrent, Ptyxis, Flatpak, Dhruva, the extension
   itself). The same selection is available as a checkmark submenu in the panel
   menu. Both are stored in GSettings and passed to the installer through
   `THEMEDECK_APPLY`; changes take effect on the next theme apply.
-- **Repository** — read-only, auto-detected from `installed.json` or the usual `~/Projects/themedeck` / `~/themedeck` locations.
 - **Dependencies** — the output of `install.sh --check-deps`, with a Re-check button.
 
 Disabling the extension restores the pre-install state after a short delay

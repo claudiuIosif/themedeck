@@ -1,5 +1,6 @@
 /* ThemeDeck - extension preferences (GNOME 45+) */
 import Adw from 'gi://Adw';
+import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
@@ -7,6 +8,23 @@ import Gtk from 'gi://Gtk';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 const HOME = GLib.get_home_dir();
+
+// Named GNOME accents (GNOME 47+). The extension's renderer maps these to
+// hex values; here we only drive the GNOME setting, which ThemeDeck follows.
+const ACCENTS = [
+    ['default', 'Default', '#3584E4'],
+    ['blue', 'Blue', '#3584E4'],
+    ['teal', 'Teal', '#1ABC9C'],
+    ['green', 'Green', '#44853A'],
+    ['yellow', 'Yellow', '#FDBC4B'],
+    ['orange', 'Orange', '#F67400'],
+    ['red', 'Red', '#ED1515'],
+    ['pink', 'Pink', '#D56199'],
+    ['purple', 'Purple', '#9B59B6'],
+    ['slate', 'Slate', '#7F8C8D'],
+];
+
+let _accentCssProvider = null;
 
 function readJson(path) {
     try {
@@ -67,12 +85,70 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             subtitle: 'Accent and light/dark mode follow GNOME Settings. Enable "Generate from wallpaper" in the panel menu to derive them from the wallpaper instead.',
         }));
 
-        const repoRow = new Adw.ActionRow({
-            title: 'Repository',
-            subtitle: detectRepo() + ' (auto-detected)',
-        });
-        general.add(repoRow);
         page.add(general);
+
+        // --- GNOME accent color -------------------------------------------
+        const iface = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+        const accentGroup = new Adw.PreferencesGroup({
+            title: 'Accent color',
+            description: 'Same setting as GNOME Settings → Appearance → Accent Color. ThemeDeck follows it automatically.',
+        });
+        const accentRow = new Adw.ActionRow({ title: 'GNOME accent' });
+        const swatches = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: 8,
+            valign: Gtk.Align.CENTER,
+        });
+        if (!_accentCssProvider) {
+            _accentCssProvider = new Gtk.CssProvider();
+            const css = ACCENTS.map(([name, , hex]) =>
+                `.themedeck-accent-${name} { background-color: ${hex}; }`).join('\n') +
+                '\n.themedeck-accent { min-width: 26px; min-height: 26px; ' +
+                'border-radius: 999px; padding: 0; border: 2px solid transparent; }\n' +
+                '.themedeck-accent:checked { border-color: #ffffff; }\n';
+            _accentCssProvider.load_from_data(new TextEncoder().encode(css));
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(), _accentCssProvider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+        const buttons = [];
+        let updating = false;
+        const syncAccent = () => {
+            const current = iface.get_string('accent-color');
+            updating = true;
+            for (const [name] of ACCENTS) {
+                const button = buttons.find(b => b._accentName === name);
+                if (button)
+                    button.set_active(name === current);
+            }
+            accentRow.subtitle = current;
+            updating = false;
+        };
+        for (const [name, label] of ACCENTS) {
+            const button = new Gtk.ToggleButton({
+                tooltip_text: label,
+                valign: Gtk.Align.CENTER,
+            });
+            button._accentName = name;
+            button.add_css_class('themedeck-accent');
+            button.add_css_class('themedeck-accent-' + name);
+            button.connect('toggled', () => {
+                if (updating || !button.get_active())
+                    return;
+                iface.set_string('accent-color', name);
+                syncAccent();
+            });
+            swatches.append(button);
+            buttons.push(button);
+        }
+        accentRow.add_suffix(swatches);
+        accentGroup.add(accentRow);
+        page.add(accentGroup);
+        syncAccent();
+        const accentChangedId = iface.connect('changed::accent-color', syncAccent);
+        window.connect('close-request', () => {
+            iface.disconnect(accentChangedId);
+        });
 
         // --- Where to apply ------------------------------------------------
         const applyGroup = new Adw.PreferencesGroup({
