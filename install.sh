@@ -347,7 +347,9 @@ should_apply() {
 declare -A APPLY_SET=()
 # The extension and Preferences also write this file, so the selection works
 # even if a caller does not pass the environment variable.
-if [[ -z "${THEMEDECK_APPLY:-}" && -f "$STATE/apply.json" ]]; then
+# apply.json is written by the extension/Preferences right before every
+# apply, so it is the authoritative selection when present.
+if [[ -f "$STATE/apply.json" ]]; then
   THEMEDECK_APPLY="$(python3 - "$STATE/apply.json" <<'SEL'
 import json, sys
 try:

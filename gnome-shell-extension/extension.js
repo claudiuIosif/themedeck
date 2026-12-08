@@ -942,8 +942,9 @@ export default class ThemeDeckExtension extends Extension {
 
             if (this._indicator) {
                 this._updateCurrent();
+                const parts = (selected || []).join(', ') || 'none';
                 Main.notify('ThemeDeck', ok
-                    ? label + ' applied. GTK4/Firefox need a restart.'
+                    ? label + ' applied [' + parts + ']. GTK4/Firefox need a restart.'
                     : 'Install failed: ' + output.slice(-200));
             }
             this._busy = false;
