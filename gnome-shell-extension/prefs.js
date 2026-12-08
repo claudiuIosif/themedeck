@@ -122,7 +122,8 @@ function checkForUpdates(repo, row, button) {
     row.subtitle = 'Checking…';
     let proc;
     try {
-        proc = Gio.Subprocess.new(['git', '-C', repo, 'pull', '--ff-only'],
+        proc = Gio.Subprocess.new(
+            ['timeout', '20', 'git', '-C', repo, 'pull', '--ff-only'],
             Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
     } catch (e) {
         row.subtitle = e.message;
@@ -261,6 +262,25 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             Gio.SettingsBindFlags.DEFAULT);
         themeGroup.add(wallpaperRow);
 
+        // A Gtk.DropDown emits notify::selected while the user types/searches;
+        // debounce so we do not start an installer for every intermediate row.
+        let applyTimer = 0;
+        const scheduleApply = () => {
+            if (applyTimer)
+                GLib.source_remove(applyTimer);
+            applyTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 700, () => {
+                applyTimer = 0;
+                runApply(settings);
+                return GLib.SOURCE_REMOVE;
+            });
+        };
+        window.connect('close-request', () => {
+            if (applyTimer) {
+                GLib.source_remove(applyTimer);
+                applyTimer = 0;
+            }
+        });
+
         const names = allPalettes(detectRepo());
         const themeRow = new Adw.ActionRow({
             title: 'Palette',
@@ -299,7 +319,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 // The extension's handler applies state.lastTheme for us.
                 settings.set_boolean('wallpaper-mode', false);
             } else {
-                runApply(settings);
+                scheduleApply();
             }
         });
         themeRow.add_suffix(combo);

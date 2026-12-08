@@ -69,7 +69,7 @@ fi
 log "Applying ThemeDeck (installer pulls the repo first)..."
 if command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   log "Pulling ThemeDeck repo..."
-  git -C "$ROOT" pull --ff-only --quiet || \
+  timeout 20 git -C "$ROOT" pull --ff-only --quiet || \
     echo "[!] pull skipped (offline/diverged); applying local version" >&2
 fi
 

@@ -224,8 +224,9 @@ function previewHex(color, fg, pct = 0.07) {
 }
 
 function themeColors(name, light, cache) {
-    if (cache?.has(name))
-        return cache.get(name);
+    const key = name + (light ? ':light' : ':dark');
+    if (cache?.has(key))
+        return cache.get(key);
     const fallback = { bg: '#1E2229', fg: '#BBBBBB' };
     try {
         const path = GLib.build_filenamev([repoPath(), 'palettes', name + '.palette']);
@@ -299,10 +300,10 @@ function themeColors(name, light, cache) {
             bg,
             fg: ensureReadable(fg, bg),
         };
-        cache?.set(name, result);
+        cache?.set(key, result);
         return result;
     } catch (e) {
-        cache?.set(name, fallback);
+        cache?.set(key, fallback);
         return fallback;
     }
 }
@@ -605,8 +606,6 @@ export default class ThemeDeckExtension extends Extension {
             return;
         const light = isLightMode(this._accentSettings);
         this._lastColorScheme = this._accentSettings?.get_string('color-scheme');
-        this._paletteColorCacheKey = light ? '1' : '0';
-        this._paletteColorCache = new Map();
         for (const entry of this._themeItems) {
             const c = themeColors(entry.name, light, this._paletteColorCache);
             entry.c = c;
@@ -723,11 +722,8 @@ export default class ThemeDeckExtension extends Extension {
         const extras = names.filter(p => !featured.includes(p));
         const light = isLightMode(this._accentSettings);
         this._lastColorScheme = this._accentSettings?.get_string('color-scheme');
-        const cacheKey = light ? '1' : '0';
-        if (this._paletteColorCacheKey !== cacheKey) {
+        if (!this._paletteColorCache)
             this._paletteColorCache = new Map();
-            this._paletteColorCacheKey = cacheKey;
-        }
 
         for (const name of [...featured, ...extras])
             this._addThemeItem(menu, name, currentTheme, light, this._paletteColorCache);
