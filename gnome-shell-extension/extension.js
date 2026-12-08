@@ -570,7 +570,26 @@ export default class ThemeDeckExtension extends Extension {
     _syncIconVisibility() {
         if (!this._indicator)
             return;
-        this._indicator.visible = !this._prefs?.get_boolean('hide-icon');
+        const hide = this._prefs?.get_boolean('hide-icon') ?? false;
+        const apply = () => {
+            try {
+                const actor = this._indicator.actor ?? this._indicator;
+                actor.visible = !hide;
+                if (hide)
+                    actor.hide();
+                else
+                    actor.show();
+                const status = Main.panel.statusArea?.[this.uuid];
+                if (status)
+                    (status.actor ?? status).visible = !hide;
+            } catch (e) {
+                logError(e);
+            }
+            return GLib.SOURCE_REMOVE;
+        };
+        apply();
+        // The panel may finish laying out the indicator after enable().
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, apply);
     }
 
     _refreshThemeColors() {
