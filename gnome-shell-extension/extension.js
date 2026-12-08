@@ -814,6 +814,7 @@ export default class ThemeDeckExtension extends Extension {
             logError(e);
         }
         this._wallpaperMode = on;
+        this._prefs?.set_boolean('wallpaper-mode', on);
         if (on)
             this._applyWallpaper();
         else if (restore && state.lastTheme)
@@ -866,6 +867,15 @@ export default class ThemeDeckExtension extends Extension {
             }
             const ok = p.get_successful();
             this._current = readJson(STATE) || this._current;
+            const wpState = readJson(WALLPAPER_STATE);
+            if (wpState) {
+                this._wallpaperMode = wpState.enabled === true;
+                if (this._wallpaperSwitch)
+                    this._wallpaperSwitch.state = this._wallpaperMode;
+                this._prefs?.set_boolean('wallpaper-mode', this._wallpaperMode);
+            }
+            if (this._current.terminal && this._prefs)
+                this._prefs.set_string('last-theme', this._current.terminal);
             invalidateRepoCache();
             this._expectedAccent = this._accentSettings?.get_string('accent-color')
                 ?? this._expectedAccent;

@@ -81,6 +81,26 @@ function detectRepo() {
     return candidates[0] || GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
 }
 
+function allPalettes(repo) {
+    const names = [];
+    try {
+        const dir = Gio.File.new_for_path(GLib.build_filenamev([repo, 'palettes']));
+        const iter = dir.enumerate_children('standard::name',
+            Gio.FileQueryInfoFlags.NONE, null);
+        let info;
+        while ((info = iter.next_file(null)) !== null) {
+            const name = info.get_name();
+            if (name.endsWith('.palette'))
+                names.push(name.slice(0, -8));
+        }
+        iter.close(null);
+    } catch (e) {
+        /* repo missing */
+    }
+    names.sort((a, b) => a.localeCompare(b));
+    return names;
+}
+
 const COMPONENTS = [
     ['apply-shell', 'GNOME Shell', 'Shell stylesheet via the User Themes extension.'],
     ['apply-gtk', 'GTK applications', 'GTK3/GTK4 stylesheets and the gtk-theme setting.'],
@@ -150,8 +170,10 @@ function runApply(settings) {
             uri = bg.get_string('picture-uri');
         if (uri)
             argv.push('--wallpaper', uri);
-    } else if (state.terminal) {
-        argv.push('--palette', state.terminal);
+    } else {
+        const themeName = settings.get_string('last-theme') || state.terminal;
+        if (themeName)
+            argv.push('--palette', themeName);
     }
 
     const accent = iface.get_string('accent-color');
@@ -223,6 +245,66 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         general.add(hideRow);
 
         page.add(general);
+
+        // --- Theme ---------------------------------------------------------
+        const themeGroup = new Adw.PreferencesGroup({
+            title: 'Theme',
+            description: 'Same controls as the panel menu.',
+        });
+        const wallpaperRow = new Adw.SwitchRow({
+            title: 'Generate from wallpaper',
+            subtitle: 'Rebuild the theme whenever the wallpaper changes.',
+        });
+        settings.bind('wallpaper-mode', wallpaperRow, 'active',
+            Gio.SettingsBindFlags.DEFAULT);
+        wallpaperRow.connect('notify::active', () => {
+            const on = wallpaperRow.active;
+            try {
+                const path = GLib.build_filenamev([
+                    HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
+                const state = readJson(path) || {};
+                if (on && !state.lastTheme)
+                    state.lastTheme = settings.get_string('last-theme');
+                state.enabled = on;
+                GLib.file_set_contents(path, JSON.stringify(state));
+            } catch (e) {
+                /* best effort */
+            }
+            runApply(settings);
+        });
+        themeGroup.add(wallpaperRow);
+
+        const names = allPalettes(detectRepo());
+        const themeRow = new Adw.ActionRow({
+            title: 'Palette',
+            subtitle: 'Select a bundled terminal palette.',
+        });
+        const model = new Gtk.StringList();
+        for (const name of names)
+            model.append(name);
+        const combo = new Gtk.DropDown({ model, valign: Gtk.Align.CENTER });
+        const currentTheme = settings.get_string('last-theme') || 'Breath Silverfox';
+        const selectedIndex = names.indexOf(currentTheme);
+        if (selectedIndex >= 0)
+            combo.selected = selectedIndex;
+        combo.connect('notify::selected', () => {
+            const name = names[combo.selected];
+            if (!name)
+                return;
+            settings.set_string('last-theme', name);
+            try {
+                GLib.file_set_contents(GLib.build_filenamev([
+                    HOME, '.local', 'share', 'themedeck', 'theme.json']),
+                    JSON.stringify({ theme: name }));
+            } catch (e) {
+                /* best effort */
+            }
+            if (!settings.get_boolean('wallpaper-mode'))
+                runApply(settings);
+        });
+        themeRow.add_suffix(combo);
+        themeGroup.add(themeRow);
+        page.add(themeGroup);
 
         // --- Updates -------------------------------------------------------
         const updatesGroup = new Adw.PreferencesGroup({ title: 'Updates' });

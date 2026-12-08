@@ -127,6 +127,7 @@ The extension now has a real Preferences window (**Settings** near the top of
 the panel menu, just below the theme search, or GNOME Extensions → ThemeDeck →
 gear icon). It provides:
 
+- **Theme** — palette selector and the **Generate from wallpaper** switch, the same controls as the panel menu.
 - **Hide icon from top bar** — hides the panel indicator; reopen Preferences from GNOME Extensions to show it again.
 - **Accent color** — GNOME's named accents as swatches; selecting one changes the same GNOME setting used in Appearance → Accent Color.
 - **Check for updates** — explicitly pulls the repo (`git pull --ff-only`) and
