@@ -573,15 +573,23 @@ export default class ThemeDeckExtension extends Extension {
         const hide = this._prefs?.get_boolean('hide-icon') ?? false;
         const apply = () => {
             try {
-                const actor = this._indicator.actor ?? this._indicator;
-                actor.visible = !hide;
+                // GNOME adds indicator.container to the panel, not the
+                // button itself (see panel.js _addToPanelBox).
+                const container = this._indicator.container ??
+                    this._indicator.actor ?? this._indicator;
+                container.visible = !hide;
                 if (hide)
-                    actor.hide();
+                    container.hide();
                 else
-                    actor.show();
+                    container.show();
                 const status = Main.panel.statusArea?.[this.uuid];
-                if (status)
-                    (status.actor ?? status).visible = !hide;
+                if (status?.container && status.container !== container) {
+                    status.container.visible = !hide;
+                    if (hide)
+                        status.container.hide();
+                    else
+                        status.container.show();
+                }
             } catch (e) {
                 logError(e);
             }
