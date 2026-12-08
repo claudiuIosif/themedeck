@@ -381,8 +381,12 @@ export default class ThemeDeckExtension extends Extension {
                 if (on !== this._wallpaperMode)
                     this._setWallpaperMode(on);
             });
-        this._hideIconId = this._prefs?.connect('changed::hide-icon', () =>
-            this._syncIconVisibility());
+        try {
+            this._hideIconId = this._prefs?.connect('changed::hide-icon', () =>
+                this._syncIconVisibility());
+        } catch (e) {
+            this._hideIconId = 0;
+        }
         this._syncIconVisibility();
 
         this._accentSettings = new Gio.Settings({
@@ -593,33 +597,27 @@ export default class ThemeDeckExtension extends Extension {
         } catch (e) {
             /* old schema without the key: keep the icon visible */
         }
-        const apply = () => {
-            try {
-                // GNOME adds indicator.container to the panel, not the
-                // button itself (see panel.js _addToPanelBox).
-                const container = this._indicator.container ??
-                    this._indicator.actor ?? this._indicator;
-                container.visible = !hide;
-                if (hide)
-                    container.hide();
-                else
-                    container.show();
-                const status = Main.panel.statusArea?.[this.uuid];
-                if (status?.container && status.container !== container) {
-                    status.container.visible = !hide;
-                    if (hide)
-                        status.container.hide();
-                    else
-                        status.container.show();
+        const container = this._indicator.container ??
+            this._indicator.actor ?? this._indicator;
+        try {
+            if (hide) {
+                // Remove it from the panel entirely: some Shell versions keep
+                // re-showing a merely hidden container during layout.
+                container.get_parent()?.remove_child(container);
+                delete Main.panel.statusArea?.[this.uuid];
+                this._indicator.hide();
+                container.hide();
+            } else {
+                this._indicator.show();
+                container.show();
+                if (!container.get_parent()) {
+                    delete Main.panel.statusArea?.[this.uuid];
+                    Main.panel.addToStatusArea(this.uuid, this._indicator);
                 }
-            } catch (e) {
-                logError(e);
             }
-            return GLib.SOURCE_REMOVE;
-        };
-        apply();
-        // The panel may finish laying out the indicator after enable().
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, apply);
+        } catch (e) {
+            logError(e);
+        }
     }
 
     _refreshThemeColors() {
