@@ -128,6 +128,7 @@ the panel menu, just below the theme search, or GNOME Extensions → ThemeDeck �
 gear icon). It provides:
 
 - **Hide icon from top bar** — hides the panel indicator; reopen Preferences from GNOME Extensions to show it again.
+- **Accent color** — GNOME's named accents as swatches; selecting one changes the same GNOME setting used in Appearance → Accent Color.
 - **Check for updates** — explicitly pulls the repo (`git pull --ff-only`) and
   reports whether it was up to date or updated. `install.sh` itself never pulls.
 - **Apply theme to** — one switch per component (Shell, GTK, icons, OpenCode,

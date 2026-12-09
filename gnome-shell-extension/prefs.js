@@ -1,5 +1,6 @@
 /* ThemeDeck - extension preferences (GNOME 45+) */
 import Adw from 'gi://Adw';
+import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
@@ -17,6 +18,31 @@ const ACCENT_HEX = {
     orange: '#F67400', red: '#ED1515', pink: '#D56199', purple: '#9B59B6',
     slate: '#7F8C8D',
 };
+
+const ACCENTS = [
+    ['blue', 'Blue', '#3584E4'],
+    ['teal', 'Teal', '#1ABC9C'],
+    ['green', 'Green', '#44853A'],
+    ['yellow', 'Yellow', '#FDBC4B'],
+    ['orange', 'Orange', '#F67400'],
+    ['red', 'Red', '#ED1515'],
+    ['pink', 'Pink', '#D56199'],
+    ['purple', 'Purple', '#9B59B6'],
+    ['slate', 'Slate', '#7F8C8D'],
+];
+
+let _accentCssProvider = null;
+
+// The checked ring has to stay visible in both light and dark mode.
+function accentCss() {
+    const dark = Adw.StyleManager.get_default().get_dark();
+    const ring = dark ? '#ffffff' : '#1e1e1e';
+    return ACCENTS.map(([name, , hex]) =>
+        `.themedeck-accent-${name} { background-color: ${hex}; }`).join('\n') +
+        '\n.themedeck-accent { min-width: 26px; min-height: 26px; ' +
+        'border-radius: 999px; padding: 0; border: 2px solid transparent; }\n' +
+        `.themedeck-accent:checked { border-color: ${ring}; }\n`;
+}
 
 const COMPONENTS = [
     ['apply-shell', 'GNOME Shell', 'Shell stylesheet via the User Themes extension.'],
@@ -210,6 +236,73 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         updatesRow.add_suffix(updatesButton);
         updatesGroup.add(updatesRow);
         page.add(updatesGroup);
+
+        // --- GNOME accent color -------------------------------------------
+        const iface = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+        const accentGroup = new Adw.PreferencesGroup({
+            title: 'Accent color',
+            description: 'Same setting as GNOME Settings → Appearance → Accent Color. ThemeDeck follows it automatically.',
+        });
+        const accentRow = new Adw.ActionRow({ title: 'GNOME accent' });
+        const swatches = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: 8,
+            valign: Gtk.Align.CENTER,
+        });
+        if (!_accentCssProvider) {
+            _accentCssProvider = new Gtk.CssProvider();
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(), _accentCssProvider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+        _accentCssProvider.load_from_data(accentCss(), -1);
+        const styleManager = Adw.StyleManager.get_default();
+        const darkChangedId = styleManager.connect('notify::dark', () =>
+            _accentCssProvider.load_from_data(accentCss(), -1));
+        const buttons = [];
+        let updating = false;
+        const syncAccent = () => {
+            let current = iface.get_string('accent-color');
+            // GNOME's "default" accent is blue; highlight the Blue swatch.
+            if (current === 'default')
+                current = 'blue';
+            updating = true;
+            for (const [name] of ACCENTS) {
+                const button = buttons.find(b => b._accentName === name);
+                if (button)
+                    button.set_active(name === current);
+            }
+            accentRow.subtitle = iface.get_string('accent-color');
+            updating = false;
+        };
+        for (const [name, label] of ACCENTS) {
+            const button = new Gtk.ToggleButton({
+                tooltip_text: label,
+                valign: Gtk.Align.CENTER,
+            });
+            button._accentName = name;
+            button.add_css_class('themedeck-accent');
+            button.add_css_class('themedeck-accent-' + name);
+            button.connect('toggled', () => {
+                if (updating || !button.get_active())
+                    return;
+                // The extension watches accent-color and reapplies on its own,
+                // so this change needs no Apply press.
+                iface.set_string('accent-color', name);
+                syncAccent();
+            });
+            swatches.append(button);
+            buttons.push(button);
+        }
+        accentRow.add_suffix(swatches);
+        accentGroup.add(accentRow);
+        page.add(accentGroup);
+        syncAccent();
+        const accentChangedId = iface.connect('changed::accent-color', syncAccent);
+        window.connect('close-request', () => {
+            iface.disconnect(accentChangedId);
+            styleManager.disconnect(darkChangedId);
+        });
 
         // --- Where to apply ------------------------------------------------
         const applyGroup = new Adw.PreferencesGroup({
