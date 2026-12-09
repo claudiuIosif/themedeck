@@ -366,6 +366,8 @@ if [[ -n "${THEMEDECK_APPLY:-}" ]]; then
   IFS=',' read -ra _apply_list <<< "$THEMEDECK_APPLY"
   for _c in "${_apply_list[@]}"; do
     _c="${_c//[[:space:]]/}"
+    # Older extension versions wrote GSettings-style keys (apply-shell).
+    _c="${_c#apply-}"
     [[ -n "$_c" ]] && APPLY_SET["$_c"]=1
   done
   unset _apply_list _c

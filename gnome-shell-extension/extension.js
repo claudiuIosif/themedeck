@@ -108,14 +108,17 @@ function readApplySelection() {
     const path = GLib.build_filenamev([
         GLib.get_home_dir(), '.local', 'share', 'themedeck', 'apply.json']);
     const data = readJson(path);
-    return Array.isArray(data?.components) ? data.components : null;
+    return Array.isArray(data?.components)
+        ? data.components.map(k => String(k).replace(/^apply-/, ''))
+        : null;
 }
 
 function writeApplySelection(prefs) {
     // If GSettings is unavailable for this Shell instance, keep the last
     // known UI selection instead of silently applying everything.
     const selected = prefs
-        ? COMPONENTS.filter(([key]) => prefs.get_boolean(key)).map(([key]) => key)
+        ? COMPONENTS.filter(([key]) => prefs.get_boolean(key))
+            .map(([key]) => key.replace(/^apply-/, ''))
         : readApplySelection();
     if (selected) {
         const path = GLib.build_filenamev([
@@ -545,8 +548,6 @@ export default class ThemeDeckExtension extends Extension {
                 });
             }
         }
-        _prefs = null;
-        this._prefs = null;
         if (this._indicator) {
             if (this._menuOpenId) {
                 this._indicator.menu.disconnect(this._menuOpenId);
@@ -602,8 +603,9 @@ export default class ThemeDeckExtension extends Extension {
         this._fixedSettingsItem = null;
         this._themeItems = [];
         invalidateRepoCache();
-        // No uninstall on disable: GNOME calls disable() at logout, which would
-        // wipe the theme/state. Use ./uninstall.sh explicitly to restore.
+        // Settings signals are disconnected above; drop the object last.
+        _prefs = null;
+        this._prefs = null;
     }
 
     _syncIconVisibility() {

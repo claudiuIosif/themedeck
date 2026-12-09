@@ -190,32 +190,46 @@ function themeColors(name, light) {
         let bg = data['Background'] || fallback.bg;
         let fg = data['Foreground'] || fallback.fg;
         if (light) {
-            const rgb = [1, 3, 5].map(i =>
-                parseInt((data['Background'] || fallback.bg).slice(i, i + 2), 16) / 255);
-            const lightness = (Math.max(...rgb) + Math.min(...rgb)) / 2;
-            if (lightness <= 0.6) {
-                const h = (() => {
-                    const max = Math.max(...rgb), min = Math.min(...rgb), d = max - min;
-                    if (!d) return 0;
-                    let hue;
-                    if (max === rgb[0]) hue = ((rgb[1] - rgb[2]) / d) % 6;
-                    else if (max === rgb[1]) hue = (rgb[2] - rgb[0]) / d + 2;
-                    else hue = (rgb[0] - rgb[1]) / d + 4;
-                    return (hue + 6) % 6;
-                })();
-                const max = Math.max(...rgb), min = Math.min(...rgb);
-                const lum = (max + min) / 2;
-                const chroma = max - min;
-                const s = chroma === 0 ? 0 : chroma / (1 - Math.abs(2 * lum - 1));
-                const f = (n) => {
-                    const k = (n + h) % 12;
-                    const a = s * Math.min(lum, 1 - lum);
-                    const v = lum - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-                    return Math.round(v * 255);
-                };
-                bg = '#' + [f(0), f(8), f(4)]
-                    .map(v => v.toString(16).padStart(2, '0')).join('');
-                fg = '#1E2229';
+            const srcRgb = [1, 3, 5].map(i =>
+                parseInt(bg.slice(i, i + 2), 16) / 255);
+            const srcLightness = (Math.max(...srcRgb) + Math.min(...srcRgb)) / 2;
+            if (srcLightness <= 0.6) {
+                const darkBg = (sections['Dark'] || sections['Palette'] || {})['Background'];
+                if (darkBg) {
+                    const rgb = [1, 3, 5].map(i =>
+                        parseInt(darkBg.slice(i, i + 2), 16) / 255);
+                    const max = Math.max(...rgb), min = Math.min(...rgb);
+                    let h = 0, sat = 0;
+                    const l = (max + min) / 2;
+                    if (max !== min) {
+                        const d = max - min;
+                        sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                        if (max === rgb[0]) h = (rgb[1] - rgb[2]) / d + (rgb[1] < rgb[2] ? 6 : 0);
+                        else if (max === rgb[1]) h = (rgb[2] - rgb[0]) / d + 2;
+                        else h = (rgb[0] - rgb[1]) / d + 4;
+                        h /= 6;
+                    }
+                    if (sat >= 0.04) {
+                        const s = Math.min(Math.max(sat * 1.8, 0.18), 0.40);
+                        const nl = 0.955;
+                        const hue2rgb = (p, q, t) => {
+                            if (t < 0) t += 1;
+                            if (t > 1) t -= 1;
+                            if (t < 1 / 6) return p + (q - p) * 6 * t;
+                            if (t < 1 / 2) return q;
+                            if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+                            return p;
+                        };
+                        const q = nl < 0.5 ? nl * (1 + s) : nl + s - nl * s;
+                        const p = 2 * nl - q;
+                        bg = '#' + [hue2rgb(p, q, h + 1 / 3), hue2rgb(p, q, h),
+                                    hue2rgb(p, q, h - 1 / 3)]
+                            .map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+                    } else {
+                        bg = '#FAFAFA';
+                    }
+                    fg = '#1E2229';
+                }
             }
         }
         fg = ensureReadable(fg, bg);
@@ -229,8 +243,15 @@ function themeColors(name, light) {
     }
 }
 
+// GSettings keys use the `apply-` prefix; install.sh/uninstall.sh expect the
+// short component names (shell, gtk, btop, ...).
+function applyKey(key) {
+    return key.startsWith('apply-') ? key.slice('apply-'.length) : key;
+}
+
 function selectedComponents(settings) {
-    return COMPONENTS.filter(([key]) => settings.get_boolean(key)).map(([key]) => key);
+    return COMPONENTS.filter(([key]) => settings.get_boolean(key))
+        .map(([key]) => applyKey(key));
 }
 
 function runOrQueue(fn) {
@@ -248,7 +269,7 @@ function runOrQueue(fn) {
     });
 }
 
-function baseArgs(settings) {
+function baseArgs(settings, fromPicker = false) {
     const iface = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
     const state = readJson(INSTALLED) || {};
     const argv = [GLib.build_filenamev([detectRepo(), 'install.sh']), '-y'];
@@ -268,10 +289,15 @@ function baseArgs(settings) {
         if (themeName)
             argv.push('--palette', themeName);
     }
-    const accent = iface.get_string('accent-color');
-    const hex = accent !== 'default' ? ACCENT_HEX[accent] : null;
-    if (hex)
-        argv.push('--accent-hex', hex, '--name', 'GNOME');
+    // Picking a theme auto-maps to the closest GNOME named accent (render.py
+    // handles it), exactly like the top-bar picker. An explicit hex is only
+    // for a manual GNOME accent change.
+    if (!fromPicker) {
+        const accent = iface.get_string('accent-color');
+        const hex = accent !== 'default' ? ACCENT_HEX[accent] : null;
+        if (hex)
+            argv.push('--accent-hex', hex, '--name', 'GNOME');
+    }
     return argv;
 }
 
@@ -310,10 +336,10 @@ function writeSelection(settings) {
 }
 
 // Apply a theme. If keys is null, use the current UI selection.
-function runInstaller(settings, keys = null) {
+function runInstaller(settings, keys = null, fromPicker = false) {
     runOrQueue(done => {
-        const selected = keys ?? selectedComponents(settings);
-        const argv = baseArgs(settings);
+        const selected = (keys ?? selectedComponents(settings)).map(applyKey);
+        const argv = baseArgs(settings, fromPicker);
         // Only the chosen component is installed; the others are left untouched.
         argv.push('--no-restore-skipped');
         writeSelection(settings);
@@ -325,7 +351,7 @@ function runInstaller(settings, keys = null) {
 function resetComponent(key) {
     runOrQueue(done => {
         const argv = [GLib.build_filenamev([detectRepo(), 'uninstall.sh']),
-            '--only=' + key, '--keep-state'];
+            '--only=' + applyKey(key), '--keep-state'];
         spawn(argv, null, done);
     });
 }
@@ -374,7 +400,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 GLib.source_remove(applyTimer);
             applyTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 700, () => {
                 applyTimer = 0;
-                runInstaller(settings);
+                runInstaller(settings, null, true);
                 return GLib.SOURCE_REMOVE;
             });
         };
@@ -394,7 +420,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         if (!names.includes(currentTheme))
             currentTheme = names[0] || '';
 
-        const paletteButton = new Gtk.Button({
+        const paletteButton = new Gtk.MenuButton({
             label: currentTheme,
             valign: Gtk.Align.CENTER,
             hexpand: true,

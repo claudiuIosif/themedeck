@@ -13,7 +13,7 @@ ONLY=""
 for arg in "$@"; do
   case "$arg" in
     --keep-state) KEEP_STATE=1 ;;
-    --only=*) ONLY="${ONLY:+${ONLY},}${arg#--only=}" ;;
+    --only=*) _onlyKey="${arg#--only=}"; _onlyKey="${_onlyKey#apply-}"; ONLY="${ONLY:+${ONLY},}${_onlyKey}" ;;
   esac
 done
 
@@ -42,6 +42,14 @@ PY
   [[ ${#CURRENT[@]} -ge 5 ]] && APPLY="${CURRENT[4]}"
 fi
 APPLY="${APPLY:-all}"
+# Older installers stored GSettings-style keys (apply-shell); normalize them.
+_applyNorm=""
+IFS=',' read -ra _applyParts <<< "$APPLY"
+for _a in "${_applyParts[@]}"; do
+  _a="${_a#apply-}"
+  [[ -n "$_a" ]] && _applyNorm="${_applyNorm:+${_applyNorm},}${_a}"
+done
+APPLY="${_applyNorm:-all}"
 applied() {
   local key="$1"
   if [[ -n "$ONLY" ]]; then
@@ -120,8 +128,9 @@ for f in "$THEME_DIR" "$ICON_DIR" \
     rm -rf "$f"
   fi
 done
-if [[ -e "$OC" ]] && ! grep -qF -- "$OC|" "$MANIFEST" 2>/dev/null; then
-  python3 - "$OC" <<'PY' 2>/dev/null || true
+if [[ -z "$ONLY" || ",$ONLY," == *,opencode,* || ",$ONLY," == *,opencode-desktop,* ]]; then
+  if [[ -e "$OC" ]] && ! grep -qF -- "$OC|" "$MANIFEST" 2>/dev/null; then
+    python3 - "$OC" <<'PY' 2>/dev/null || true
 import json, sys
 p = sys.argv[1]
 try:
@@ -131,29 +140,34 @@ except Exception:
 d["theme"] = {"name": "opencode", "mode": "dark"}
 json.dump(d, open(p, "w"), indent=2)
 PY
+  fi
 fi
 # Reset btop theme if it points to a ThemeDeck artifact.
 BTOP_CONF="$HOME/.config/btop/btop.conf"
-if [[ -f "$BTOP_CONF" ]] && ! grep -qF -- "$BTOP_CONF|" "$MANIFEST" 2>/dev/null; then
-  if grep -qE "color_theme *= *\"(${BTOP_NAME}|themedeck)\"" "$BTOP_CONF" 2>/dev/null; then
-    sed -i 's/^color_theme *= *.*/color_theme = "Default"/' "$BTOP_CONF" || true
+if [[ -z "$ONLY" || ",$ONLY," == *,btop,* ]]; then
+  if [[ -f "$BTOP_CONF" ]] && ! grep -qF -- "$BTOP_CONF|" "$MANIFEST" 2>/dev/null; then
+    if grep -qE "color_theme *= *\"(${BTOP_NAME}|themedeck)\"" "$BTOP_CONF" 2>/dev/null; then
+      sed -i 's/^color_theme *= *.*/color_theme = "Default"/' "$BTOP_CONF" || true
+    fi
   fi
+  for f in "$HOME/.config/btop/themes/$BTOP_NAME.theme" "$HOME/.config/btop/themes/themedeck.theme"; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    grep -qF -- "$f|" "$MANIFEST" 2>/dev/null || rm -f "$f"
+  done
 fi
-for f in "$HOME/.config/btop/themes/$BTOP_NAME.theme" "$HOME/.config/btop/themes/themedeck.theme"; do
-  [[ -e "$f" || -L "$f" ]] || continue
-  grep -qF -- "$f|" "$MANIFEST" 2>/dev/null || rm -f "$f"
-done
 # Reset qBittorrent theme if it points to a ThemeDeck artifact.
 QB_CONF="$HOME/.config/qBittorrent/qBittorrent.conf"
-if [[ -f "$QB_CONF" ]] && ! grep -qF -- "$QB_CONF|" "$MANIFEST" 2>/dev/null; then
-  if grep -qE 'CustomUIThemePath=.*(themedeck)' "$QB_CONF" 2>/dev/null; then
-    sed -i '/^General\\CustomUIThemePath=.*\(themedeck\)/d' "$QB_CONF" || true
+if [[ -z "$ONLY" || ",$ONLY," == *,qbittorrent,* ]]; then
+  if [[ -f "$QB_CONF" ]] && ! grep -qF -- "$QB_CONF|" "$MANIFEST" 2>/dev/null; then
+    if grep -qE 'CustomUIThemePath=.*(themedeck)' "$QB_CONF" 2>/dev/null; then
+      sed -i '/^General\\CustomUIThemePath=.*\(themedeck\)/d' "$QB_CONF" || true
+    fi
   fi
+  for f in "$HOME/.config/qBittorrent/themes/themedeck"; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    grep -qF -- "$f|" "$MANIFEST" 2>/dev/null || rm -rf "$f"
+  done
 fi
-for f in "$HOME/.config/qBittorrent/themes/themedeck"; do
-  [[ -e "$f" || -L "$f" ]] || continue
-  grep -qF -- "$f|" "$MANIFEST" 2>/dev/null || rm -rf "$f"
-done
 
 if [[ -d "$ICON_DIR" ]] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
