@@ -7,9 +7,14 @@ TS="$(date +%Y%m%d-%H%M%S)"
 STATE="$HOME/.local/share/themedeck"
 MANIFEST="$STATE/backups.txt"
 STAGE="$STATE/stage"
+APPLYING_FLAG="$STATE/applying"
 
 mkdir -p "$STATE"
 touch "$MANIFEST"
+# The Shell extension watches GNOME accent/scheme; tell it an install is in
+# progress so it does not reapply the old theme from a stale installed.json.
+trap 'rm -f "$APPLYING_FLAG"' EXIT
+: > "$APPLYING_FLAG"
 
 # Remember the user's original accent/scheme so uninstall restores them
 # instead of resetting to defaults. Saved once, before the first install.

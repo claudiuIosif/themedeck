@@ -15,6 +15,7 @@ const HOME = GLib.get_home_dir();
 const STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'installed.json']);
 const WALLPAPER_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
 const HIDE_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'hide-icon.json']);
+const APPLYING_FLAG = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'applying']);
 const DEFAULT_REPO = GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
 const SETTINGS_SCHEMA = 'org.gnome.shell.extensions.themedeck';
 const COMPONENTS = [
@@ -130,6 +131,12 @@ function writeApplySelection(prefs) {
         }
     }
     return selected;
+}
+
+// install.sh creates this while it runs. Accent/scheme changes coming from
+// our own installer must not trigger a reapply of the previous theme.
+function isApplying() {
+    return Gio.File.new_for_path(APPLYING_FLAG).query_exists(null);
 }
 
 function readJson(path) {
@@ -413,7 +420,7 @@ export default class ThemeDeckExtension extends Extension {
         // re-apply when the user changes the accent from GNOME Settings.
         this._accentChangedId = this._accentSettings.connect(
             'changed::accent-color', () => {
-                if (this._busy)
+                if (this._busy || isApplying())
                     return;
                 const accent = this._accentSettings.get_string('accent-color');
                 if (accent === this._expectedAccent)
@@ -439,6 +446,8 @@ export default class ThemeDeckExtension extends Extension {
                     ?? this._lastColorScheme;
                 // Refresh list colors in place: no need to recreate 244 items.
                 this._refreshThemeColors();
+                if (isApplying())
+                    return;
                 if (this._busy) {
                     this._pendingSchemeApply = true;
                     return;
