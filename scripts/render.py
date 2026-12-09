@@ -954,8 +954,68 @@ def _active_icon_theme_name():
     return _saved_icon_theme_name()
 
 
-def generate_icon_theme_from_system(dst, pairs, icon_name):
-    """Best-effort: build a small inheriting icon theme from an installed theme."""
+def _icon_accent_pairs(base, accent_hex):
+    """Map the base theme's own accent colours onto the selected accent.
+
+    An icon set has no canonical ThemeDeck tokens, so replacing the default
+    red tokens would do nothing. Instead we sample the saturated colours used
+    by the set (from its folder icons) and remap them to hues of the selected
+    accent, preserving each colour's relative lightness.
+    """
+    samples = []
+    for rel in ("scalable/places/folder.svg", "48x48/places/folder.svg",
+                "32x32/places/folder.svg"):
+        path = os.path.join(base, rel)
+        if os.path.isfile(path):
+            try:
+                samples.append(open(path, encoding="utf-8").read())
+            except Exception:
+                pass
+    if not samples:
+        for folder, _dirs, files in os.walk(base):
+            if os.path.basename(folder) != "places":
+                continue
+            for name in files:
+                if name in ("folder.svg", "user-home.svg"):
+                    try:
+                        samples.append(open(os.path.join(folder, name),
+                                            encoding="utf-8").read())
+                    except Exception:
+                        pass
+            if samples:
+                break
+    colors = set()
+    for text in samples:
+        colors.update(c.upper() for c in re.findall(r"#[0-9A-Fa-f]{6}", text))
+    ah, al, ash = colorsys.rgb_to_hls(*(c / 255 for c in parse_hex(accent_hex)))
+    pairs = []
+    for color in sorted(colors):
+        rgb = parse_hex(color)
+        h, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
+        if sat < 0.10:  # keep greys/whites/symbolic colours untouched
+            continue
+        target = colorsys.hls_to_rgb(ah, l, min(max(ash, 0.35), 0.85))
+        pairs.append((color, to_hex(tuple(int(round(c * 255)) for c in target))))
+        pairs.append((color.lower(), to_hex(tuple(int(round(c * 255)) for c in target)).lower()))
+    # A few well-known Papirus/Adwaita folder accents that may not be in the
+    # sampled file but are common across icon sets.
+    for color in ("#5294E2", "#3B78D2", "#4A90D9", "#3584E4", "#1D99F3"):
+        target = to_hex(parse_hex(accent_hex))
+        pairs.append((color, target))
+        pairs.append((color.lower(), target.lower()))
+    # Longest first, unique, so replacements cannot cascade.
+    seen = set()
+    out = []
+    for pair in pairs:
+        if pair[0] in seen or pair[0] == pair[1]:
+            continue
+        seen.add(pair[0])
+        out.append(pair)
+    return out
+
+
+def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
+    """Copy the user's icon set and recolor it with the selected accent."""
     candidates = []
     active = _active_icon_theme_name()
     if active:
@@ -975,85 +1035,47 @@ def generate_icon_theme_from_system(dst, pairs, icon_name):
         return False
     if os.path.exists(dst):
         shutil.rmtree(dst)
-    os.makedirs(dst, exist_ok=True)
-    # Papirus has ~2150 folder variants per size; copying/recoloring all of
-    # them takes seconds and adds nothing. Only the generic folder icons need
-    # the accent tint - everything else is picked up from Inherits below.
-    keep = {
-        "folder.svg", "folder-open.svg", "folder-remote.svg", "folder-locked.svg",
-        "user-home.svg", "user-home-open.svg", "user-desktop.svg",
-        "user-documents.svg", "user-downloads.svg", "user-pictures.svg",
-        "user-music.svg", "user-videos.svg",
-    }
-    sizes = ["16x16", "22x22", "24x24", "32x32", "48x48", "64x64", "scalable"]
-    dirs = []
-    kept_any = False
-    for s in sizes:
-        for scaled in (s, s + "@2x") if s != "scalable" else (s,):
-            src_places = os.path.join(base, scaled, "places")
-            if not os.path.isdir(src_places):
-                continue
-            files = [f for f in os.listdir(src_places) if f in keep]
-            if not files:
-                continue
-            dst_places = os.path.join(dst, scaled, "places")
-            os.makedirs(dst_places, exist_ok=True)
-            for f in files:
-                src_file = os.path.join(src_places, f)
-                dst_file = os.path.join(dst_places, f)
-                # copy2 follows symlinks and writes the real SVG under the
-                # canonical name, so the recoloring pass can find its colours.
-                shutil.copy2(src_file, dst_file)
-            dirs.append(f"{scaled}/places")
-            kept_any = True
-    if not kept_any:
-        # Unknown theme layout: fall back to copying its whole places dirs.
-        for folder, _subdirs, files in os.walk(base):
-            if os.path.basename(folder) != "places" or not files:
-                continue
-            rel = os.path.relpath(folder, base)
-            shutil.copytree(folder, os.path.join(dst, rel), symlinks=True)
-            dirs.append(rel)
-    if not dirs:
-        shutil.rmtree(dst, ignore_errors=True)
-        return False
-    index = [
-        "[Icon Theme]",
-        f"Name={icon_name}",
-        f"Comment={icon_name} folder icons (generated from {base_name})",
-        f"Inherits={base_name},hicolor",
-        "",
-        "Example=folder",
-        "",
-        "FollowsColorScheme=true",
-        "",
-        "# Directory list",
-        "Directories=" + ",".join(sorted(set(dirs))),
-        "",
-    ]
-    for d in sorted(set(dirs)):
-        size_part = d.split("/")[0].replace("@2x", "")
-        index.append(f"[{d}]")
-        index.append("Context=Places")
-        if size_part == "scalable" or size_part == "symbolic" or not size_part.split("x")[0].isdigit():
-            index.append("MinSize=8")
-            index.append("MaxSize=512")
-            index.append("Type=Scalable")
-        else:
-            index.append("Size=%d" % int(size_part.split("x")[0]))
-            if "@2x" in d:
-                index.append("Scale=2")
-            index.append("Type=Fixed")
-        index.append("")
-    with open(os.path.join(dst, "index.theme"), "w", encoding="utf-8") as f:
-        f.write("\n".join(index))
+    # Copy the whole set: missing icons would otherwise fall back to the base
+    # theme and look inconsistent (symbolic/plain icons in Files).
+    shutil.copytree(base, dst, symlinks=True)
+
+    # Keep the complete index (all directories/sizes) but rename the theme and
+    # inherit from the original so anything we did not copy still resolves.
+    index_path = os.path.join(dst, "index.theme")
+    try:
+        index = open(index_path, encoding="utf-8").read()
+    except Exception:
+        index = "[Icon Theme]\nName=%s\n" % icon_name
+    if not index.startswith("[Icon Theme]"):
+        index = "[Icon Theme]\n" + index
+    index = re.sub(r"(?m)^Name=.*$", "Name=" + icon_name, index, count=1)
+    index = re.sub(r"(?m)^Comment=.*$",
+                   "Comment=%s icons themed by ThemeDeck" % base_name, index, count=1)
+    if not re.search(r"(?m)^Inherits=", index):
+        index = index.replace("[Icon Theme]\n",
+                              "[Icon Theme]\nInherits=%s,hicolor\n" % base_name, 1)
+    else:
+        index = re.sub(r"(?m)^Inherits=.*$",
+                       "Inherits=%s,hicolor" % base_name, index, count=1)
+    with open(index_path, "w", encoding="utf-8") as handle:
+        handle.write(index if index.endswith("\n") else index + "\n")
+
+    recolor = _icon_accent_pairs(base, accent_hex)
     for folder, _dirs, files in os.walk(dst):
         for name in files:
-            if name.endswith(".svg") or name == "index.theme":
-                path = os.path.join(folder, name)
-                if os.path.islink(path):
-                    continue
-                render_file(path, path, pairs)
+            if not name.endswith(".svg"):
+                continue
+            path = os.path.join(folder, name)
+            if os.path.islink(path):
+                continue
+            try:
+                text = open(path, encoding="utf-8").read()
+            except Exception:
+                continue
+            for token, value in recolor + pairs:
+                text = text.replace(token, value)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
     return True
 
 
@@ -1352,7 +1374,7 @@ def main():
     if os.path.isdir(icon_src):
         render_icon_theme(icon_src, icon_dst, pairs)
     else:
-        generate_icon_theme_from_system(icon_dst, pairs, values["icon"])
+        generate_icon_theme_from_system(icon_dst, pairs, values["icon"], values["accent"])
 
     # App-specific configs
     os.makedirs(os.path.join(out, "opencode/themes"), exist_ok=True)
