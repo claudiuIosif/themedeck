@@ -87,6 +87,148 @@ function detectRepo() {
     return candidates[0] || GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
 }
 
+function repoPath() {
+    return detectRepo();
+}
+
+function allPalettes() {
+    const names = [];
+    try {
+        const dir = Gio.File.new_for_path(GLib.build_filenamev([repoPath(), 'palettes']));
+        const iter = dir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+        let info;
+        while ((info = iter.next_file(null)) !== null) {
+            const name = info.get_name();
+            if (name.endsWith('.palette'))
+                names.push(name.slice(0, -8));
+        }
+        iter.close(null);
+    } catch (e) {
+        /* repo missing */
+    }
+    names.sort((a, b) => a.localeCompare(b));
+    return names;
+}
+
+function hexLum(color) {
+    if (!/^#[0-9A-Fa-f]{6}$/.test(color))
+        return 0;
+    const channels = [1, 3, 5].map(i => {
+        const v = parseInt(color.slice(i, i + 2), 16) / 255;
+        return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function hexContrast(a, b) {
+    const la = hexLum(a), lb = hexLum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+function ensureReadable(fg, bg) {
+    if (hexContrast(fg, bg) >= 4.5)
+        return fg;
+    const toWhite = hexContrast('#FFFFFF', bg) >= hexContrast('#000000', bg);
+    const target = toWhite ? [255, 255, 255] : [0, 0, 0];
+    const from = [1, 3, 5].map(i => parseInt(fg.slice(i, i + 2), 16));
+    for (let step = 0; step <= 100; step++) {
+        const mixed = from.map((v, i) =>
+            Math.round(v * (1 - step / 100) + target[i] * (step / 100)));
+        const hex = '#' + mixed.map(v => v.toString(16).padStart(2, '0')).join('');
+        if (hexContrast(hex, bg) >= 4.6)
+            return hex;
+    }
+    return toWhite ? '#FFFFFF' : '#000000';
+}
+
+function mixHex(color, other, pct) {
+    const from = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+    const to = [1, 3, 5].map(i => parseInt(other.slice(i, i + 2), 16));
+    return '#' + from.map((v, i) =>
+        Math.round(v * (1 - pct) + to[i] * pct).toString(16).padStart(2, '0')).join('');
+}
+
+function previewHex(color, fg, pct = 0.07) {
+    if (hexLum(color) > 0.55)
+        return mixHex(color, fg, pct);
+    return mixHex(color, '#ffffff', pct);
+}
+
+function isLightPrefs() {
+    try {
+        return new Gio.Settings({
+            schema_id: 'org.gnome.desktop.interface',
+        }).get_string('color-scheme') !== 'prefer-dark';
+    } catch (e) {
+        return false;
+    }
+}
+
+const _themeColorCache = new Map();
+function themeColors(name, light) {
+    const key = name + (light ? ':light' : ':dark');
+    if (_themeColorCache.has(key))
+        return _themeColorCache.get(key);
+    const fallback = { bg: '#1E2229', fg: '#BBBBBB' };
+    try {
+        const path = GLib.build_filenamev([repoPath(), 'palettes', name + '.palette']);
+        const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
+        const sections = {};
+        let current = sections['Palette'] = {};
+        for (const line of new TextDecoder().decode(bytes).split('\n')) {
+            const text = line.trim();
+            if (text.startsWith('[') && text.endsWith(']'))
+                current = sections[text.slice(1, -1)] = {};
+            else if (text.includes('=') && !text.startsWith('#')) {
+                const [key, value] = text.split('=', 2);
+                current[key.trim()] = value.trim();
+            }
+        }
+        let data = (sections['Light'] && sections['Dark'])
+            ? (light ? sections['Light'] : sections['Dark'])
+            : (sections['Palette'] || {});
+        let bg = data['Background'] || fallback.bg;
+        let fg = data['Foreground'] || fallback.fg;
+        if (light) {
+            const rgb = [1, 3, 5].map(i =>
+                parseInt((data['Background'] || fallback.bg).slice(i, i + 2), 16) / 255);
+            const lightness = (Math.max(...rgb) + Math.min(...rgb)) / 2;
+            if (lightness <= 0.6) {
+                const h = (() => {
+                    const max = Math.max(...rgb), min = Math.min(...rgb), d = max - min;
+                    if (!d) return 0;
+                    let hue;
+                    if (max === rgb[0]) hue = ((rgb[1] - rgb[2]) / d) % 6;
+                    else if (max === rgb[1]) hue = (rgb[2] - rgb[0]) / d + 2;
+                    else hue = (rgb[0] - rgb[1]) / d + 4;
+                    return (hue + 6) % 6;
+                })();
+                const max = Math.max(...rgb), min = Math.min(...rgb);
+                const lum = (max + min) / 2;
+                const chroma = max - min;
+                const s = chroma === 0 ? 0 : chroma / (1 - Math.abs(2 * lum - 1));
+                const f = (n) => {
+                    const k = (n + h) % 12;
+                    const a = s * Math.min(lum, 1 - lum);
+                    const v = lum - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+                    return Math.round(v * 255);
+                };
+                bg = '#' + [f(0), f(8), f(4)]
+                    .map(v => v.toString(16).padStart(2, '0')).join('');
+                fg = '#1E2229';
+            }
+        }
+        fg = ensureReadable(fg, bg);
+        const hover = previewHex(bg, fg, 0.07);
+        const active = previewHex(bg, fg, 0.11);
+        const result = { bg, fg, hover, active };
+        _themeColorCache.set(key, result);
+        return result;
+    } catch (e) {
+        return fallback;
+    }
+}
+
 function selectedComponents(settings) {
     return COMPONENTS.filter(([key]) => settings.get_boolean(key)).map(([key]) => key);
 }
@@ -197,6 +339,170 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         const page = new Adw.PreferencesPage();
         window.add(page);
 
+        // --- Updates (first) -----------------------------------------------
+        const updatesGroup = new Adw.PreferencesGroup({ title: 'Updates' });
+        const updatesRow = new Adw.ActionRow({
+            title: 'ThemeDeck repository',
+            subtitle: 'Check for new commits',
+        });
+        const updatesButton = new Gtk.Button({
+            label: 'Check for updates',
+            valign: Gtk.Align.CENTER,
+        });
+        updatesButton.connect('clicked', () =>
+            checkForUpdates(detectRepo(), updatesRow, updatesButton));
+        updatesRow.add_suffix(updatesButton);
+        updatesGroup.add(updatesRow);
+        page.add(updatesGroup);
+
+        // --- Theme ---------------------------------------------------------
+        const themeGroup = new Adw.PreferencesGroup({
+            title: 'Theme',
+            description: 'Same controls as the panel menu.',
+        });
+
+        const wallpaperRow = new Adw.SwitchRow({
+            title: 'Generate from wallpaper',
+            subtitle: 'Rebuild the theme whenever the wallpaper changes.',
+        });
+        themeGroup.add(wallpaperRow);
+
+        // Debounce palette apply while the user browses the list.
+        let applyTimer = 0;
+        const scheduleApply = () => {
+            if (applyTimer)
+                GLib.source_remove(applyTimer);
+            applyTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 700, () => {
+                applyTimer = 0;
+                runInstaller(settings);
+                return GLib.SOURCE_REMOVE;
+            });
+        };
+        window.connect('close-request', () => {
+            if (applyTimer) {
+                GLib.source_remove(applyTimer);
+                applyTimer = 0;
+            }
+        });
+
+        // Theme picker with search and live colour preview, mirroring the
+        // scrollable list in the top-bar menu.
+        const names = allPalettes();
+        const stateDir = GLib.build_filenamev([
+            HOME, '.local', 'share', 'themedeck']);
+        let currentTheme = settings.get_string('last-theme') || 'Breath Silverfox';
+        if (!names.includes(currentTheme))
+            currentTheme = names[0] || '';
+
+        const paletteButton = new Gtk.Button({
+            label: currentTheme,
+            valign: Gtk.Align.CENTER,
+            hexpand: true,
+        });
+        const paletteRow = new Adw.ActionRow({
+            title: 'Palette',
+            subtitle: 'Search and preview the bundled themes.',
+        });
+        paletteRow.add_suffix(paletteButton);
+
+        const popover = new Gtk.Popover();
+        paletteButton.set_popover(popover);
+        const popBox = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 6,
+            width_request: 360,
+            height_request: 420,
+        });
+        const search = new Gtk.SearchEntry({
+            placeholder_text: 'Search themes...',
+            hexpand: true,
+        });
+        popBox.append(search);
+        const list = new Gtk.ListBox({
+            selection_mode: Gtk.SelectionMode.NONE,
+            hexpand: true,
+            vexpand: true,
+        });
+        const scroll = new Gtk.ScrolledWindow({
+            hscrollbar_policy: Gtk.PolicyType.NEVER,
+            vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+            hexpand: true,
+            vexpand: true,
+            max_content_height: 380,
+        });
+        scroll.set_child(list);
+        popBox.append(scroll);
+        popover.set_child(popBox);
+
+        let query = '';
+        const paletteRows = [];
+        const light = () => isLightPrefs();
+        const styleRow = (button, name) => {
+            const c = themeColors(name, light());
+            button.set_label(name);
+            button.set_css_class('themedeck-palette');
+            button.set_style(`background-color:${c.bg}; color:${c.fg};`);
+        };
+        for (const name of names) {
+            const button = new Gtk.Button({ label: name, hexpand: true });
+            button.connect('clicked', () => {
+                const wasWallpaper = settings.get_boolean('wallpaper-mode');
+                settings.set_string('last-theme', name);
+                currentTheme = name;
+                paletteButton.set_label(name);
+                // Selecting a theme turns wallpaper mode off, like the panel menu.
+                try {
+                    GLib.file_set_contents(GLib.build_filenamev([
+                        stateDir, 'theme.json']), JSON.stringify({ theme: name }));
+                    const wpPath = GLib.build_filenamev([stateDir, 'wallpaper.json']);
+                    const state = readJson(wpPath) || {};
+                    state.enabled = false;
+                    state.lastTheme = name;
+                    GLib.file_set_contents(wpPath, JSON.stringify(state));
+                } catch (e) {
+                    /* best effort */
+                }
+                popover.popdown();
+                if (wasWallpaper) {
+                    // The extension applies the last theme when this flips off.
+                    settings.set_boolean('wallpaper-mode', false);
+                } else {
+                    scheduleApply();
+                }
+            });
+            const row = new Gtk.ListBoxRow({ child: button, activatable: false });
+            row._name = name;
+            list.append(row);
+            paletteRows.push(row);
+            styleRow(button, name);
+        }
+        list.set_filter_func(row =>
+            !query || row._name.toLowerCase().includes(query));
+        search.connect('search-changed', () => {
+            query = search.get_text().toLowerCase().trim();
+            list.invalidate_filter();
+        });
+        themeGroup.add(paletteRow);
+
+        // Enabling wallpaper mode visually deselects the palette; disabling it
+        // brings back the last concrete selection.
+        settings.bind('wallpaper-mode', wallpaperRow, 'active',
+            Gio.SettingsBindFlags.DEFAULT);
+        wallpaperRow.connect('notify::active', () => {
+            if (wallpaperRow.active) {
+                paletteButton.set_label('Wallpaper');
+            } else {
+                const name = settings.get_string('last-theme') || currentTheme;
+                paletteButton.set_label(name || 'Breath Silverfox');
+            }
+            for (const row of paletteRows)
+                styleRow(row.get_child(), row._name);
+        });
+        if (settings.get_boolean('wallpaper-mode'))
+            paletteButton.set_label('Wallpaper');
+
+        page.add(themeGroup);
+
         // --- General -------------------------------------------------------
         const general = new Adw.PreferencesGroup({ title: 'General' });
         const hideRow = new Adw.SwitchRow({
@@ -218,24 +524,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         hideRow.connect('notify::active', writeHide);
         writeHide();
         general.add(hideRow);
-
         page.add(general);
-
-        // --- Updates -------------------------------------------------------
-        const updatesGroup = new Adw.PreferencesGroup({ title: 'Updates' });
-        const updatesRow = new Adw.ActionRow({
-            title: 'ThemeDeck repository',
-            subtitle: 'Check for new commits',
-        });
-        const updatesButton = new Gtk.Button({
-            label: 'Check for updates',
-            valign: Gtk.Align.CENTER,
-        });
-        updatesButton.connect('clicked', () =>
-            checkForUpdates(detectRepo(), updatesRow, updatesButton));
-        updatesRow.add_suffix(updatesButton);
-        updatesGroup.add(updatesRow);
-        page.add(updatesGroup);
 
         // --- GNOME accent color -------------------------------------------
         const iface = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
