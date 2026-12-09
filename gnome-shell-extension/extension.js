@@ -390,8 +390,10 @@ export default class ThemeDeckExtension extends Extension {
         this._wallpaperPrefId = this._prefs?.connect(
             'changed::wallpaper-mode', () => {
                 const on = this._prefs.get_boolean('wallpaper-mode');
-                if (on !== this._wallpaperMode)
-                    this._setWallpaperMode(on);
+                // Force even when the cached flag matches: wallpaper.json can
+                // be stale (e.g. after a direct CLI apply) and the toggle must
+                // still regenerate the theme.
+                this._setWallpaperMode(on, true, null, true);
             });
         try {
             this._hideIconId = this._prefs?.connect('changed::hide-icon', () =>
@@ -881,10 +883,11 @@ export default class ThemeDeckExtension extends Extension {
         });
     }
 
-    _setWallpaperMode(on, restore = true, lastTheme = null) {
+    _setWallpaperMode(on, restore = true, lastTheme = null, force = false) {
         // setToggleState() emits 'toggled' too; without this guard the
-        // rebuild below re-enters this handler forever.
-        if (on === this._wallpaperMode)
+        // rebuild below re-enters this handler forever. GSettings toggles
+        // force through it when the cached flag may be stale.
+        if (on === this._wallpaperMode && !force)
             return;
         const state = readJson(WALLPAPER_STATE) || {};
         if (on && !state.lastTheme) {
