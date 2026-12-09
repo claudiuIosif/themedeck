@@ -1060,10 +1060,21 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     with open(index_path, "w", encoding="utf-8") as handle:
         handle.write(index if index.endswith("\n") else index + "\n")
 
+    # Only folder/place icons are tinted; every other icon keeps the look of
+    # the user's own set (apps, mimetypes, status, symbolic, ...).
+    folder_icons = {
+        "folder.svg", "folder-open.svg", "folder-remote.svg", "folder-locked.svg",
+        "folder-documents.svg", "folder-download.svg", "folder-downloads.svg",
+        "folder-music.svg", "folder-pictures.svg", "folder-videos.svg",
+        "folder-templates.svg", "folder-publicshare.svg", "folder-favorites.svg",
+        "user-home.svg", "user-home-open.svg", "user-desktop.svg",
+        "user-documents.svg", "user-downloads.svg", "user-pictures.svg",
+        "user-music.svg", "user-videos.svg",
+    }
     recolor = _icon_accent_pairs(base, accent_hex)
     for folder, _dirs, files in os.walk(dst):
         for name in files:
-            if not name.endswith(".svg"):
+            if not name.endswith(".svg") or name not in folder_icons:
                 continue
             path = os.path.join(folder, name)
             if os.path.islink(path):
