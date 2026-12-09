@@ -200,11 +200,31 @@ switch:checked slider {
   background: #ffffff;
 }
 
-/* Darker page background, lighter raised rows in front */
+/* Darker page background, lighter raised rows in front.
+   Libadwaita apps (Disks, Files, Settings...) use `window.background` and
+   `.csd`, which outrank a plain `.background` rule, so match that specificity
+   explicitly. */
 window,
 .background,
-.adw-preferences-page {
+.adw-preferences-page,
+window.background,
+window.background.csd,
+window.background.solid-csd,
+window.adw-window,
+.adw-window,
+.adw-preferences-window {
   background-color: #1E2229;
+  color: #BBBBBB;
+}
+
+/* Libadwaita header bars and sidebars must follow the same palette. */
+headerbar,
+window > headerbar,
+.adw-header-bar,
+.navigation-sidebar,
+window > .navigation-sidebar {
+  background-color: #3A4049;
+  color: #FFFFFF;
 }
 
 /* Rows keep libadwaita's own surfaces: it handles hover, selected and
