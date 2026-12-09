@@ -56,3 +56,27 @@ plist,
   background-color: #2E3439;
   color: #BBBBBB;
 }
+
+
+/* GNOME Disks (GTK3 + libhandy) names its widgets, so target them by ID.
+   ID selectors outrank anything the app ships in its own stylesheet. */
+#disks-side-headerbar,
+#disks-main-headerbar,
+#disks-window headerbar,
+#disks-window .titlebar {
+  background-color: #3A4049;
+  background-image: none;
+  box-shadow: none;
+  color: #FFFFFF;
+}
+
+#device-tree-treeview,
+#device-tree-treeview.view,
+#device-tree-treeview > viewport,
+#device-tree-scrolledwindow,
+#device-tree-scrolledwindow > viewport,
+#main-leaflet > box:first-child {
+  background-color: #2E3439;
+  background-image: none;
+  color: #BBBBBB;
+}
