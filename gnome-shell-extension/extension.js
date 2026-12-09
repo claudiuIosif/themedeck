@@ -390,9 +390,12 @@ export default class ThemeDeckExtension extends Extension {
         this._wallpaperPrefId = this._prefs?.connect(
             'changed::wallpaper-mode', () => {
                 const on = this._prefs.get_boolean('wallpaper-mode');
-                // Force even when the cached flag matches: wallpaper.json can
-                // be stale (e.g. after a direct CLI apply) and the toggle must
-                // still regenerate the theme.
+                const state = readJson(WALLPAPER_STATE);
+                // A toggle coming from our own switch already wrote the file;
+                // skip it. A GSettings change from Preferences with a stale
+                // wallpaper.json is forced through so it actually regenerates.
+                if (on === this._wallpaperMode && state?.enabled === on)
+                    return;
                 this._setWallpaperMode(on, true, null, true);
             });
         try {
