@@ -17,3 +17,42 @@ switch slider {
   background-color: #ffffff;
   background-image: none;
 }
+
+
+/* Force ThemeDeck surfaces in every GTK3 app (Disks uses GTK3 + libhandy).
+   This file has USER priority, so it outranks CSS shipped by applications. */
+window,
+window.background,
+.background,
+window.csd,
+window.solid-csd,
+.hdy-window,
+.adw-window {
+  background-color: #1E2229;
+  color: #BBBBBB;
+}
+
+headerbar,
+headerbar.titlebar,
+.titlebar,
+window.csd > headerbar,
+window.csd > .titlebar {
+  background-color: #3A4049;
+  color: #FFFFFF;
+  box-shadow: none;
+}
+
+headerbar:backdrop,
+.titlebar:backdrop {
+  background-color: #1E2229;
+  color: #FFFFFF;
+}
+
+sidebar,
+.sidebar,
+.navigation-sidebar,
+plist,
+.places-sidebar {
+  background-color: #2E3439;
+  color: #BBBBBB;
+}
