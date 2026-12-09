@@ -430,9 +430,15 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         const names = allPalettes();
         const stateDir = GLib.build_filenamev([
             HOME, '.local', 'share', 'themedeck']);
-        let currentTheme = settings.get_string('last-theme') || 'Breath Silverfox';
+        // The real source of truth is what the installer last applied; GSettings
+        // can be stale (e.g. after dev/apply.sh applied a palette directly).
+        const installedState = readJson(INSTALLED) || {};
+        let currentTheme = installedState.terminal ||
+            settings.get_string('last-theme') || 'Breath Silverfox';
         if (!names.includes(currentTheme))
             currentTheme = names[0] || '';
+        if (installedState.terminal && installedState.terminal !== settings.get_string('last-theme'))
+            settings.set_string('last-theme', installedState.terminal);
 
         const paletteButton = new Gtk.MenuButton({
             label: currentTheme,
@@ -539,6 +545,19 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             for (const row of paletteRows)
                 styleRow(row.get_child(), row._name);
         });
+        // Keep the picker in sync if the theme changes from the top bar while
+        // Preferences is open.
+        const lastThemeChangedId = settings.connect('changed::last-theme', () => {
+            if (settings.get_boolean('wallpaper-mode'))
+                return;
+            const name = settings.get_string('last-theme');
+            if (name && names.includes(name))
+                paletteButton.set_label(name);
+        });
+        window.connect('close-request', () => {
+            settings.disconnect(lastThemeChangedId);
+        });
+
         if (settings.get_boolean('wallpaper-mode'))
             paletteButton.set_label('Wallpaper');
 
