@@ -164,6 +164,20 @@ function isLightPrefs() {
     }
 }
 
+// GTK4 has no Widget.set_style (that is St). Apply per-widget colours with a
+// CssProvider attached to that widget's style context.
+function setWidgetCss(widget, css) {
+    const ctx = widget.get_style_context();
+    if (widget._cssProvider) {
+        ctx.remove_provider(widget._cssProvider);
+        widget._cssProvider = null;
+    }
+    const provider = new Gtk.CssProvider();
+    provider.load_from_data(css, -1);
+    ctx.add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_USER);
+    widget._cssProvider = provider;
+}
+
 const _themeColorCache = new Map();
 function themeColors(name, light) {
     const key = name + (light ? ':light' : ':dark');
@@ -467,7 +481,8 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             const c = themeColors(name, light());
             button.set_label(name);
             button.add_css_class('themedeck-palette');
-            button.set_style(`background-color:${c.bg}; color:${c.fg};`);
+            setWidgetCss(button,
+                `button { background-color:${c.bg}; color:${c.fg}; }`);
         };
         for (const name of names) {
             const button = new Gtk.Button({ label: name, hexpand: true });
