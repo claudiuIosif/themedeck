@@ -466,7 +466,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         const styleRow = (button, name) => {
             const c = themeColors(name, light());
             button.set_label(name);
-            button.set_css_class('themedeck-palette');
+            button.add_css_class('themedeck-palette');
             button.set_style(`background-color:${c.bg}; color:${c.fg};`);
         };
         for (const name of names) {
