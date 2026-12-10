@@ -17,7 +17,15 @@ log() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 # otherwise the last manually selected palette. Extra arguments are passed
 # through to install.sh (for example --accent blue).
 EXTRA=()
-URI="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'" || true)"
+# Follow the current GNOME light/dark mode: dark mode uses picture-uri-dark.
+SCHEME="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)"
+URI=""
+if [[ "$SCHEME" == "prefer-dark" ]]; then
+  URI="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'" || true)"
+fi
+if [[ -z "$URI" || "$URI" == "none" ]]; then
+  URI="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'" || true)"
+fi
 if [[ -f "$STATE/wallpaper.json" ]] && python3 - "$STATE/wallpaper.json" <<'PY' >/dev/null 2>&1
 import json, sys
 sys.exit(0 if json.load(open(sys.argv[1])).get('enabled') else 1)

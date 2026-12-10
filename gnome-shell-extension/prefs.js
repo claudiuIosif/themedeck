@@ -321,9 +321,14 @@ function spawn(argv, env, done) {
         fullEnv.push(env);
     let proc;
     try {
-        proc = Gio.Subprocess.new(argv,
-            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
-            null, fullEnv, null);
+        // Gio.Subprocess.new() ignores extra arguments, so the environment has
+        // to be set on a launcher; otherwise THEMEDECK_APPLY=... is dropped.
+        const launcher = new Gio.SubprocessLauncher({
+            flags: Gio.SubprocessFlags.STDOUT_PIPE |
+                Gio.SubprocessFlags.STDERR_PIPE,
+        });
+        launcher.set_environ(fullEnv);
+        proc = launcher.spawnv(argv);
     } catch (e) {
         done?.(false, e.message);
         return;

@@ -15,6 +15,9 @@ touch "$MANIFEST"
 # progress so it does not reapply the old theme from a stale installed.json.
 trap 'rm -f "$APPLYING_FLAG"' EXIT
 : > "$APPLYING_FLAG"
+# A successful apply means the stored theme is active again; a stale "restore
+# happened" marker from the extension's disable() must not trigger another run.
+rm -f "$STATE/restore-pending"
 
 # Remember the user's original accent/scheme so uninstall restores them
 # instead of resetting to defaults. Saved once, before the first install.
@@ -1117,7 +1120,9 @@ if [[ $WITH_EXTENSION -eq 1 ]]; then
   if [[ -d "$EXT_DST" ]] && diff -qr "$ROOT/gnome-shell-extension" "$EXT_DST" >/dev/null 2>&1; then
     log "15/16  GNOME Shell picker extension (already up to date)"
   else
-    backup "$EXT_DST"
+    # Never back this directory up. uninstall.sh restores manifest backups,
+    # so a backup of our own extension would silently revert the picker to an
+    # older build every time the extension is disabled (including on logout).
     rm -rf "$EXT_DST"
     mkdir -p "$EXT_DST"
     cp -a "$ROOT/gnome-shell-extension/." "$EXT_DST/"

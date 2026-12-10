@@ -1,6 +1,6 @@
 .themedeck-heading {
   font-weight: bold;
-  color: #bbbbbb;
+  color: inherit;
 }
 
 /* The popup submenu only scrolls when the top menu has a max-height, and

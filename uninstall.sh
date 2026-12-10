@@ -103,6 +103,13 @@ log "1/3  Restoring backed-up files"
 if [[ -f "$MANIFEST" ]]; then
   while IFS='|' read -r orig bak; do
     [[ -z "$orig" ]] && continue
+    # Never restore an older ThemeDeck extension build over the installed one:
+    # that reverts extension.js/prefs.js to the version from an earlier apply
+    # and makes every fix disappear after a disable/enable cycle.
+    if [[ "$orig" == "$HOME/.local/share/gnome-shell/extensions/themedeck@local" ]]; then
+      [[ -n "$bak" ]] && rm -rf "$bak"
+      continue
+    fi
     if [[ -n "$ONLY" ]] && ! path_matches_only "$orig"; then
       continue
     fi
@@ -186,7 +193,19 @@ if applied ptyxis && [[ -f "$STATE/ptyxis-copied.txt" ]]; then
   done < "$STATE/ptyxis-copied.txt"
 fi
 if [[ -z "$ONLY" || ",$ONLY," == *,extension,* ]]; then
+  _ext_was_enabled=0
+  if [[ "$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || true)" == *themedeck@local* ]]; then
+    _ext_was_enabled=1
+    # The extension's disable() schedules its own full restore after 4s. This
+    # script already restored exactly what was asked for (a single component
+    # or everything), so tell it to skip that second run.
+    : > "$STATE/skip-restore-once"
+  fi
   gnome-extensions disable themedeck@local 2>/dev/null || true
+  if [[ $_ext_was_enabled -eq 1 && -f "$STATE/skip-restore-once" ]]; then
+    # disable() never ran (no running Shell): don't leave a stale skip flag.
+    rm -f "$STATE/skip-restore-once"
+  fi
 fi
 if [[ $KEEP_STATE -eq 0 && -z "$ONLY" ]]; then
   rm -rf "$HOME/.local/share/gnome-shell/extensions/themedeck@local"

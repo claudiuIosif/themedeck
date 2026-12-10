@@ -16,6 +16,9 @@ const STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'insta
 const WALLPAPER_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
 const HIDE_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'hide-icon.json']);
 const APPLYING_FLAG = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'applying']);
+// Written by disable() when it had to run uninstall.sh; lets a later enable()
+// restore the stored theme instead of leaving the session on the default one.
+const RESTORE_MARKER = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'restore-pending']);
 const DEFAULT_REPO = GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
 const SETTINGS_SCHEMA = 'org.gnome.shell.extensions.themedeck';
 const COMPONENTS = [
@@ -358,6 +361,27 @@ export default class ThemeDeckExtension extends Extension {
             this._prefs = null;
         }
         _prefs = this._prefs;
+        // A session logout also disables every extension. Remember whether the
+        // session is shutting down so disable() does not undo the theme (which
+        // used to disable the extension and revert it on the next login).
+        this._sessionEnding = false;
+        this._endSessionId = 0;
+        this._cancelEndSessionId = 0;
+        try {
+            this._endSessionId = Gio.DBus.session.signal_subscribe(
+                'org.gnome.SessionManager', 'org.gnome.SessionManager',
+                'EndSession', '/org/gnome/SessionManager', null,
+                Gio.DBusSignalFlags.NONE,
+                () => { this._sessionEnding = true; });
+            this._cancelEndSessionId = Gio.DBus.session.signal_subscribe(
+                'org.gnome.SessionManager', 'org.gnome.SessionManager',
+                'CancelEndSession', '/org/gnome/SessionManager', null,
+                Gio.DBusSignalFlags.NONE,
+                () => { this._sessionEnding = false; });
+        } catch (e) {
+            this._endSessionId = 0;
+            this._cancelEndSessionId = 0;
+        }
         if (_restoreTimer) {
             // Re-enabled before the restore fired: keep the theme and reapply.
             GLib.source_remove(_restoreTimer);
@@ -496,6 +520,28 @@ export default class ThemeDeckExtension extends Extension {
                     this._buildMenu();
                 }
             });
+
+        // A real disable ran uninstall.sh --keep-state and restored the default
+        // GNOME theme; re-enabling the extension should bring the stored theme
+        // back instead of leaving the session unthemed.
+        if (this._current.terminal &&
+            Gio.File.new_for_path(RESTORE_MARKER).query_exists(null)) {
+            try {
+                Gio.File.new_for_path(RESTORE_MARKER).delete(null);
+            } catch (e) {
+                /* best effort */
+            }
+            const theme = this._current.terminal;
+            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                if (this._indicator && !this._busy) {
+                    if (this._wallpaperMode)
+                        this._applyWallpaper();
+                    else
+                        this._apply(theme);
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+        }
     }
 
     _makeScrollable() {
@@ -537,22 +583,49 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     disable() {
+        if (this._endSessionId) {
+            try {
+                Gio.DBus.session.signal_unsubscribe(this._endSessionId);
+            } catch (e) {
+                /* bus already gone */
+            }
+            this._endSessionId = 0;
+        }
+        if (this._cancelEndSessionId) {
+            try {
+                Gio.DBus.session.signal_unsubscribe(this._cancelEndSessionId);
+            } catch (e) {
+                /* bus already gone */
+            }
+            this._cancelEndSessionId = 0;
+        }
         // apply.sh sets this before logging out: a session restart must not
         // run the delayed restore while GNOME Shell is shutting down.
         const skipFlag = GLib.build_filenamev([
             HOME, '.local', 'share', 'themedeck', 'skip-restore-once']);
+        let skipOnce = false;
         if (Gio.File.new_for_path(skipFlag).query_exists(null)) {
+            skipOnce = true;
             try {
                 Gio.File.new_for_path(skipFlag).delete(null);
             } catch (e) {
                 /* consumed either way */
             }
+        }
+        if (this._sessionEnding || skipOnce) {
+            // Logout/reboot: keep the theme so it survives the next login.
         } else if (!_restoreTimer) {
             const repo = repoPath();
             const script = GLib.build_filenamev([repo, 'uninstall.sh']);
             if (Gio.File.new_for_path(script).query_exists(null)) {
                 _restoreTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 4, () => {
                     _restoreTimer = 0;
+                    try {
+                        GLib.file_set_contents(RESTORE_MARKER,
+                            JSON.stringify({ at: Date.now() }));
+                    } catch (e) {
+                        /* best effort */
+                    }
                     try {
                         Gio.Subprocess.new([script, '--keep-state'], Gio.SubprocessFlags.NONE);
                     } catch (e) {
@@ -949,8 +1022,14 @@ export default class ThemeDeckExtension extends Extension {
         }
         let proc;
         try {
-            proc = Gio.Subprocess.new(runArgv, Gio.SubprocessFlags.STDOUT_PIPE |
-                Gio.SubprocessFlags.STDERR_PIPE, null, env, null);
+            // Gio.Subprocess.new() only takes (argv, flags); the environment
+            // must go through a launcher or THEMEDECK_APPLY is silently lost.
+            const launcher = new Gio.SubprocessLauncher({
+                flags: Gio.SubprocessFlags.STDOUT_PIPE |
+                    Gio.SubprocessFlags.STDERR_PIPE,
+            });
+            launcher.set_environ(env);
+            proc = launcher.spawnv(runArgv);
         } catch (e) {
             this._busy = false;
             Main.notify('ThemeDeck', 'Could not start: ' + e.message);
