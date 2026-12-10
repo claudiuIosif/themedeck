@@ -24,8 +24,10 @@ def wallpaper_candidates(uri):
     """Resolve a wallpaper URI to real image files.
 
     GNOME background XML is a playlist, not an image: it has <file> entries
-    (often relative) inside <static>/<transition> blocks. Slideshows can list
-    many images, so prefer the one covering "now", then the rest in order.
+    inside <static>/<transition> blocks. Debian-style files put the image in
+    nested <size width=... height=...> children instead of <file> text, so both
+    forms are handled. Slideshows can list many images; prefer the one covering
+    "now", then the rest in order.
     """
     path = image_path(uri)
     if not path.lower().endswith('.xml'):
@@ -41,10 +43,10 @@ def wallpaper_candidates(uri):
     def tag(elem):
         return elem.tag.split('}')[-1]
 
-    def text_of(elem, name):
-        for child in elem:
-            if tag(child) == name:
-                return child.text
+    def child(elem, name):
+        for item in elem:
+            if tag(item) == name:
+                return item
         return None
 
     def local(text):
@@ -57,6 +59,40 @@ def wallpaper_candidates(uri):
             value = os.path.join(os.path.dirname(path), value)
         value = os.path.expanduser(value)
         return value if os.path.exists(value) else None
+
+    def images_in(elem):
+        """Paths from a <file>/<from>/<to> element, plain or Debian <size>."""
+        if elem is None:
+            return []
+        found = []
+        direct = local(elem.text)
+        if direct:
+            found.append(direct)
+        sizes = []
+        for item in elem.iter():
+            if item is elem:
+                continue
+            if tag(item) == 'size' and item.text:
+                try:
+                    area = int(item.get('width') or 0) * \
+                        int(item.get('height') or 0)
+                except (TypeError, ValueError):
+                    area = 0
+                value = local(item.text)
+                if value:
+                    sizes.append((area, value))
+            else:
+                value = local(item.text)
+                if value:
+                    found.append(value)
+        # Largest resolution first: quality matters more than speed here, the
+        # image is downscaled to 96px for colour extraction anyway.
+        found.extend(value for _area, value in sorted(sizes, reverse=True))
+        return found
+
+    def first_image(elem):
+        values = images_in(elem)
+        return values[0] if values else None
 
     ordered = []
 
@@ -83,24 +119,26 @@ def wallpaper_candidates(uri):
         kind = tag(elem)
         if kind not in ('static', 'transition'):
             continue
-        raw = text_of(elem, 'duration')
+        raw = child(elem, 'duration')
+        raw = raw.text if raw is not None else None
         try:
             duration = float(raw) if raw else 0.0
         except (TypeError, ValueError):
             duration = 0.0
         if elapsed < duration:
             if kind == 'static':
-                current = local(text_of(elem, 'file'))
+                current = first_image(child(elem, 'file'))
             else:
-                current = (local(text_of(elem, 'to')) or
-                           local(text_of(elem, 'from')))
+                current = (first_image(child(elem, 'to')) or
+                           first_image(child(elem, 'from')))
             break
         elapsed -= duration
 
     add(current)
     for elem in root.iter():
-        if tag(elem) == 'file':
-            add(local(elem.text))
+        if tag(elem) in ('file', 'from', 'to'):
+            for value in images_in(elem):
+                add(value)
     return ordered or [path]
 
 
