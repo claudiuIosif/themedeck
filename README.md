@@ -145,9 +145,10 @@ gear icon). It provides:
 - **Dependencies** — the output of `install.sh --check-deps`, with a Re-check button.
 
 Disabling the extension restores the pre-install state after a short delay
-(using `uninstall.sh --keep-state`), so a logout/login — which also calls
-`disable()` — does **not** wipe the theme. Re-enabling within the grace period
-cancels the restore and re-applies the selected theme. Disabling the extension
+(using `uninstall.sh --keep-state`); a logout/login is detected through the
+session manager's `EndSession` signal and does **not** wipe the theme.
+Re-enabling the extension after a real disable re-applies the stored theme, and
+re-enabling within the grace period cancels the restore. Disabling the extension
 does **not** delete it; only `./uninstall.sh` does that.
 
 ## Wallpaper-driven theme
