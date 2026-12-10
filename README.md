@@ -40,7 +40,7 @@ GNOME settings applied: accent `red` (default), GTK theme `ThemeDeck`, shell the
 
 - GNOME **49–51** (primary target; older versions may work partially but are not the focus right now)
 - GTK 4.16+
-- GNOME **User Themes** extension (`gnome-shell-extension-user-theme`) — native (user or system) or Flatpak-installed; ThemeDeck auto-detects the copy with a usable schema.
+- GNOME **User Themes** extension (`gnome-shell-extension-user-theme`) — native (user or system) or Flatpak-installed; ThemeDeck auto-detects the copy with a usable schema. If it is missing, `install.sh` downloads the matching build from extensions.gnome.org into `~/.local/share/gnome-shell/extensions` and enables it (no root needed). Use `--no-install-user-theme` to keep applying fully offline.
 
 - Python 3 (with `python3-gi` / GdkPixbuf for wallpaper colours)
 - `glib-compile-schemas` (for the extension Preferences dialog)

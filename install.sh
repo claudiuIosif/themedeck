@@ -92,7 +92,7 @@ if not user_theme:
     user_theme = any(
         os.path.isdir(os.path.join(root, _uuid, "schemas"))
         for root in _roots)
-optional.append({"name": "User Themes (Shell theme)", "ok": user_theme})
+optional.append({"name": "User Themes (Shell theme, auto-installed)", "ok": user_theme})
 core = all(x["ok"] for x in required) and all(
     v["ok"] for k, v in files.items()
     if k not in ("preferences", "schema source"))
@@ -117,6 +117,7 @@ PY
   echo "  ./install.sh --wallpaper PATH|URI    derive colors from a wallpaper image"
   echo "  ./install.sh --tint 0.0..1.0         wallpaper colour strength (default 1)"
   echo "  ./install.sh --no-extension          skip the Shell picker extension (installed by default)"
+  echo "  ./install.sh --no-install-user-theme skip auto-installing the User Themes extension"
   echo "  ./install.sh --restart-apps          opt in to restarting Firefox/OpenCode after applying"
   echo "  ./install.sh --yes-all               apply to all detected optional apps without prompting (alias: -y, --skip-questions)"
   echo "  ./install.sh --ask-none              skip all optional app integrations"
@@ -195,6 +196,7 @@ gsettings_set() {
 }
 
 UT_SCHEMA="org.gnome.shell.extensions.user-theme"
+UT_UUID="user-theme@gnome-shell-extensions.gcampax.github.com"
 # User Themes may be installed natively (user or system) or shipped by a
 # Flatpak Shell. Find the copy that actually has a usable compiled schema.
 find_user_theme_dir() {
@@ -218,6 +220,85 @@ find_user_theme_dir() {
 }
 UT_DIR="$(find_user_theme_dir || true)"
 UT_SCHEMA_GLOBAL=""
+
+# Install User Themes into the user's extension directory when it is missing.
+# This uses extensions.gnome.org so it needs no root password (the installer is
+# also run from the GUI, where sudo cannot prompt) and no distro package.
+install_user_theme() {
+  local version tmpdir zip
+  command -v gnome-extensions >/dev/null 2>&1 || return 1
+  version="$(gnome-shell --version 2>/dev/null | awk '{print $NF}')"
+  [[ -n "$version" ]] || return 1
+  tmpdir="$(mktemp -d 2>/dev/null || true)"
+  [[ -n "$tmpdir" ]] || return 1
+  zip="$tmpdir/user-theme.zip"
+  if python3 - "$UT_UUID" "$version" "$zip" <<'PY'
+import json, sys, urllib.parse, urllib.request
+uuid, version, dest = sys.argv[1:4]
+base = 'https://extensions.gnome.org'
+parts = version.split('.')
+candidates = [version]
+for candidate in ('.'.join(parts[:2]), parts[0]):
+    if candidate and candidate not in candidates:
+        candidates.append(candidate)
+path = None
+for candidate in candidates:
+    try:
+        query = urllib.parse.urlencode({'uuid': uuid, 'shell_version': candidate})
+        with urllib.request.urlopen(
+                f'{base}/extension-info/?{query}', timeout=15) as response:
+            path = json.load(response).get('download_url')
+    except Exception:
+        path = None
+    if path:
+        break
+if not path:
+    sys.exit(1)
+try:
+    with urllib.request.urlopen(base + path, timeout=30) as response, \
+            open(dest, 'wb') as bundle:
+        bundle.write(response.read())
+except Exception:
+    sys.exit(1)
+PY
+  then
+    if gnome-extensions install --force "$zip" >/dev/null 2>&1; then
+      rm -rf "$tmpdir"
+      log "User Themes installed from extensions.gnome.org"
+      return 0
+    fi
+  fi
+  rm -rf "$tmpdir"
+  return 1
+}
+
+# Enable User Themes. Freshly installed extensions are only known to a running
+# Shell after a restart, so fall back to queuing the UUID for the next login.
+enable_user_theme() {
+  if command -v gnome-extensions >/dev/null 2>&1 && \
+     gnome-extensions enable "$UT_UUID" >/dev/null 2>&1; then
+    return 0
+  fi
+  python3 - "$UT_UUID" <<'PY'
+import re, subprocess, sys
+uuid = sys.argv[1]
+try:
+    raw = subprocess.check_output(
+        ['gsettings', 'get', 'org.gnome.shell', 'enabled-extensions'],
+        text=True).strip()
+except Exception:
+    sys.exit(1)
+if not raw.startswith('['):
+    sys.exit(1)
+items = re.findall(r"'((?:[^'\\]|\\.)*)'", raw)
+if uuid not in items:
+    items.append(uuid)
+value = '[' + ', '.join("'%s'" % item for item in items) + ']'
+subprocess.run(['gsettings', 'set', 'org.gnome.shell',
+                'enabled-extensions', value], check=False)
+PY
+  return 1
+}
 
 # The User Themes schema is shipped by the extension, not always in the global
 # schema list - fall back to its own schemas dir.
@@ -405,6 +486,7 @@ PALETTE=""
 WALLPAPER=""
 TINT=""
 WITH_EXTENSION=1
+AUTO_INSTALL_USER_THEME=1
 RESTART_APPS=0
 RESTORE_SKIPPED=1
 ASK_ALL=0
@@ -419,6 +501,8 @@ while [[ $# -gt 0 ]]; do
     --tint)         TINT="${2:-}"; shift 2 ;;
     --with-extension) WITH_EXTENSION=1; shift ;;
     --no-extension)   WITH_EXTENSION=0; shift ;;
+    --install-user-theme)    AUTO_INSTALL_USER_THEME=1; shift ;;
+    --no-install-user-theme) AUTO_INSTALL_USER_THEME=0; shift ;;
     --restart-apps)    RESTART_APPS=1; shift ;;
     --no-restart-apps) RESTART_APPS=0; shift ;;
     --no-restore-skipped) RESTORE_SKIPPED=0; shift ;;
@@ -863,8 +947,17 @@ if component_enabled icons; then
   fi
 fi
 if component_enabled shell; then
+  if [[ -z "$UT_DIR" && $AUTO_INSTALL_USER_THEME -eq 1 ]]; then
+    log "User Themes not found; installing it"
+    install_user_theme || true
+    UT_DIR="$(find_user_theme_dir || true)"
+  fi
   if [[ -n "$UT_DIR" ]]; then
-    gnome-extensions enable user-theme@gnome-shell-extensions.gcampax.github.com 2>/dev/null || true
+    if ! enable_user_theme; then
+      warn "User Themes will activate after the next login (newly installed extensions need a Shell restart)"
+    fi
+  elif [[ $AUTO_INSTALL_USER_THEME -eq 1 ]]; then
+    warn "could not install User Themes automatically - install gnome-shell-extension-user-theme or enable it from GNOME Extensions"
   fi
   if gsettings list-schemas 2>/dev/null | grep -qxF "$UT_SCHEMA"; then
     gsettings_set "$UT_SCHEMA" name "$THEME"
