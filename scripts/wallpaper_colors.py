@@ -20,6 +20,90 @@ def image_path(uri):
     return os.path.expanduser(uri)
 
 
+def wallpaper_candidates(uri):
+    """Resolve a wallpaper URI to real image files.
+
+    GNOME background XML is a playlist, not an image: it has <file> entries
+    (often relative) inside <static>/<transition> blocks. Slideshows can list
+    many images, so prefer the one covering "now", then the rest in order.
+    """
+    path = image_path(uri)
+    if not path.lower().endswith('.xml'):
+        return [path]
+    try:
+        import datetime
+        import time
+        import xml.etree.ElementTree as ET
+        root = ET.parse(path).getroot()
+    except Exception:
+        return [path]
+
+    def tag(elem):
+        return elem.tag.split('}')[-1]
+
+    def text_of(elem, name):
+        for child in elem:
+            if tag(child) == name:
+                return child.text
+        return None
+
+    def local(text):
+        if not text or not text.strip():
+            return None
+        value = text.strip()
+        if value.startswith('file://'):
+            value = unquote(urlparse(value).path)
+        elif not os.path.isabs(value):
+            value = os.path.join(os.path.dirname(path), value)
+        value = os.path.expanduser(value)
+        return value if os.path.exists(value) else None
+
+    ordered = []
+
+    def add(value):
+        if value and value not in ordered:
+            ordered.append(value)
+
+    start = None
+    for elem in root:
+        if tag(elem) == 'starttime':
+            values = {tag(c): c.text for c in elem}
+            try:
+                start = datetime.datetime(
+                    int(values.get('year', 1970)), int(values.get('month', 1)),
+                    int(values.get('day', 1)), int(values.get('hour', 0)),
+                    int(values.get('minute', 0)), int(values.get('second', 0))
+                ).timestamp()
+            except Exception:
+                start = None
+            break
+    elapsed = max(0.0, time.time() - start) if start else 0.0
+    current = None
+    for elem in root:
+        kind = tag(elem)
+        if kind not in ('static', 'transition'):
+            continue
+        raw = text_of(elem, 'duration')
+        try:
+            duration = float(raw) if raw else 0.0
+        except (TypeError, ValueError):
+            duration = 0.0
+        if elapsed < duration:
+            if kind == 'static':
+                current = local(text_of(elem, 'file'))
+            else:
+                current = (local(text_of(elem, 'to')) or
+                           local(text_of(elem, 'from')))
+            break
+        elapsed -= duration
+
+    add(current)
+    for elem in root.iter():
+        if tag(elem) == 'file':
+            add(local(elem.text))
+    return ordered or [path]
+
+
 def saturation(rgb):
     return colorsys.rgb_to_hsv(*(v / 255 for v in rgb))[1]
 
@@ -56,8 +140,18 @@ def load_pixels(uri, size=96):
     import gi
     gi.require_version('GdkPixbuf', '2.0')
     from gi.repository import GdkPixbuf
-    path = image_path(uri)
-    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, size, size, True)
+    last_error = None
+    pixbuf = None
+    path = None
+    for path in wallpaper_candidates(uri):
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                path, size, size, True)
+            break
+        except Exception as exc:
+            last_error = exc
+    if pixbuf is None:
+        raise last_error or ValueError('no wallpaper image found: %s' % uri)
     channels = pixbuf.get_n_channels()
     stride = pixbuf.get_rowstride()
     data = pixbuf.get_pixels()
