@@ -422,6 +422,8 @@ export default class ThemeDeckExtension extends Extension {
                     return;
                 this._setWallpaperMode(on, true, null, true);
             });
+        this._wallpaperTintId = this._prefs?.connect(
+            'changed::wallpaper-tint', () => this._onWallpaperTintChanged());
         try {
             this._hideIconId = this._prefs?.connect('changed::hide-icon', () =>
                 this._syncIconVisibility());
@@ -466,6 +468,7 @@ export default class ThemeDeckExtension extends Extension {
 
         // Follow GNOME light/dark: re-render both faces of every palette.
         this._pendingSchemeApply = false;
+        this._pendingTintApply = false;
         this._styleChangedId = this._styleSettings.connect(
             'changed::color-scheme', () => {
                 if (!this._current.terminal)
@@ -647,6 +650,10 @@ export default class ThemeDeckExtension extends Extension {
             this._prefs?.disconnect(this._wallpaperPrefId);
             this._wallpaperPrefId = 0;
         }
+        if (this._wallpaperTintId) {
+            this._prefs?.disconnect(this._wallpaperTintId);
+            this._wallpaperTintId = 0;
+        }
         if (this._hideIconId) {
             this._prefs?.disconnect(this._hideIconId);
             this._hideIconId = 0;
@@ -676,6 +683,10 @@ export default class ThemeDeckExtension extends Extension {
         if (this._wallpaperTimer) {
             GLib.source_remove(this._wallpaperTimer);
             this._wallpaperTimer = 0;
+        }
+        if (this._tintTimer) {
+            GLib.source_remove(this._tintTimer);
+            this._tintTimer = 0;
         }
         this._wallpaperSwitch?.destroy();
         this._wallpaperSwitch = null;
@@ -959,6 +970,33 @@ export default class ThemeDeckExtension extends Extension {
         });
     }
 
+    _onWallpaperTintChanged() {
+        if (!this._wallpaperMode)
+            return;
+        // Dragging the slider emits many changes; apply once after it settles.
+        if (this._busy) {
+            this._pendingTintApply = true;
+            return;
+        }
+        if (this._tintTimer)
+            GLib.source_remove(this._tintTimer);
+        this._tintTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 600, () => {
+            this._tintTimer = 0;
+            this._applyWallpaper();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _wallpaperTint() {
+        try {
+            if (this._prefs?.settings_schema.has_key('wallpaper-tint'))
+                return this._prefs.get_double('wallpaper-tint');
+        } catch (e) {
+            /* older schema */
+        }
+        return 1.0;
+    }
+
     _setWallpaperMode(on, restore = true, lastTheme = null, force = false) {
         // setToggleState() emits 'toggled' too; without this guard the
         // rebuild below re-enters this handler forever. GSettings toggles
@@ -995,6 +1033,7 @@ export default class ThemeDeckExtension extends Extension {
             return;
         }
         const argv = [GLib.build_filenamev([repoPath(), 'install.sh']), '-y', '--wallpaper', uri];
+        argv.push('--tint', String(this._wallpaperTint()));
         const accentName = this._accentSettings?.get_string('accent-color');
         const accentHex = accentName ? ACCENT_HEX[accentName] : null;
         if (accentHex)
@@ -1111,9 +1150,11 @@ export default class ThemeDeckExtension extends Extension {
             const accentChanged = pendingAccent !== this._expectedAccent;
             const schemeChanged = this._pendingSchemeApply ||
                 (pendingScheme !== this._lastColorScheme);
+            const tintChanged = this._pendingTintApply;
             this._pendingSchemeApply = false;
+            this._pendingTintApply = false;
             if (!isNone && this._current.terminal && this._indicator &&
-                (accentChanged || schemeChanged)) {
+                (accentChanged || schemeChanged || tintChanged)) {
                 this._expectedAccent = pendingAccent;
                 this._lastColorScheme = pendingScheme ?? this._lastColorScheme;
                 if (this._wallpaperMode)

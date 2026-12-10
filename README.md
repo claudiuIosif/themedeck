@@ -132,7 +132,10 @@ gear icon). It provides:
   `install.sh` itself never pulls.
 - **Theme** — a searchable dropdown with live colour previews (same palette list
   as the top-bar menu) plus **Generate from wallpaper**. Selecting a theme turns
-  wallpaper mode off; enabling wallpaper mode clears the theme selection.
+  wallpaper mode off; enabling wallpaper mode clears the theme selection. A
+  **Wallpaper colour strength** slider (0–100%) controls how strongly the
+  wallpaper's colours tint the generated surfaces: 0 gives neutral grey, 100
+  keeps the full extracted tint.
 - **Hide icon from top bar** — hides the panel indicator; reopen Preferences from GNOME Extensions to show it again.
 - **Accent color** — GNOME's named accents as swatches; selecting one changes the same GNOME setting used in Appearance → Accent Color.
 - **Apply theme to** — one switch per component (Shell, GTK, icons, OpenCode,
@@ -160,6 +163,7 @@ From the command line:
 ```bash
 ./install.sh -y --wallpaper 'file:///path/to/wallpaper.jpg'
 ./install.sh -y --wallpaper ~/Pictures/wallpaper.png
+./install.sh -y --wallpaper ~/Pictures/wallpaper.png --tint 0.5
 ```
 
 Colour extraction uses GdkPixbuf (`python3-gi`), which ships with GNOME; no Pillow or ImageMagick is needed. The extracted palette is also installed as a Ptyxis palette named `Wallpaper`, so the terminal follows the same colours. Wallpaper mode state lives in `~/.local/share/themedeck/wallpaper.json` and is removed by `./uninstall.sh`.

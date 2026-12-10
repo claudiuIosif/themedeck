@@ -165,15 +165,22 @@ def pick_hue_source(scored, colors, total):
     return colors[0][0]
 
 
-def _tinted_base(hue_rgb, dark):
-    """A dark or light base carrying a visible but readable wallpaper tint."""
+def _tinted_base(hue_rgb, dark, tint=1.0):
+    """A dark or light base carrying a visible but readable wallpaper tint.
+
+    ``tint`` scales the wallpaper hue's saturation: 1 keeps the current look,
+    0 produces a neutral grey base with no wallpaper colour at all.
+    """
     h, _l, s = colorsys.rgb_to_hls(*(v / 255 for v in hue_rgb))
+    tint = max(0.0, min(1.0, float(tint)))
     if dark:
         sat = 0.10 if s < 0.08 else min(max(s * 0.45, 0.10), 0.28)
+        sat *= tint
         bg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.08, sat))
         fg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.93, min(sat * 0.25, 0.05)))
     else:
         sat = 0.06 if s < 0.08 else min(max(s * 0.35, 0.08), 0.18)
+        sat *= tint
         bg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.965, sat))
         fg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.13, min(sat * 0.35, 0.06)))
     return bg, fg
@@ -192,12 +199,12 @@ def to_rgb(value):
     return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
 
 
-def extract_colors(uri, dark=None):
+def extract_colors(uri, dark=None, tint=1.0):
     """Return a Ptyxis-style palette dict plus an accent key.
 
     dark=True gives a dark base, dark=False a light base, dark=None follows the
     wallpaper average tone. In both explicit modes the base is tinted with the
-    dominant wallpaper hue.
+    dominant wallpaper hue. ``tint`` (0..1) controls how strong that hue is.
     """
     pixels = load_pixels(uri)
     colors = quantize(pixels)
@@ -208,7 +215,7 @@ def extract_colors(uri, dark=None):
 
     scored = score_colors(colors, total)
     hue_source = pick_hue_source(scored, colors, total)
-    bg, fg = _tinted_base(hue_source, dark)
+    bg, fg = _tinted_base(hue_source, dark, tint)
     # Keep the base in a sane range and make sure text is readable.
     bg = with_luminance(bg, 0.015 if dark else 0.955)
     fg = readable(fg, bg, 10.0)
@@ -257,9 +264,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('uri', help='wallpaper path or file:// URI')
     parser.add_argument('--palette-out', help='also write a .palette file here')
+    parser.add_argument('--tint', type=float, default=1.0,
+                        help='wallpaper colour strength, 0..1 (default 1)')
     args = parser.parse_args()
     try:
-        colors = extract_colors(args.uri)
+        colors = extract_colors(args.uri, tint=args.tint)
     except Exception as exc:
         sys.exit('wallpaper_colors.py: %s' % exc)
     if args.palette_out:

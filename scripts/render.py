@@ -1281,6 +1281,8 @@ def main():
     parser.add_argument("--name", help="theme label for a custom accent")
     parser.add_argument("--palette", help="Ptyxis palette name (see --list-palettes)")
     parser.add_argument("--wallpaper", help="wallpaper path or file:// URI; derive the palette from its colors")
+    parser.add_argument("--tint", type=float, default=1.0,
+                        help="wallpaper colour strength, 0..1 (default 1; only used with --wallpaper)")
     parser.add_argument("--list-palettes", action="store_true",
                         help="print all available Ptyxis palettes and exit")
     parser.add_argument("--out", required=True, help="staging directory")
@@ -1298,10 +1300,11 @@ def main():
     wallpaper_colors = None
     wallpaper_light_source = False
     wallpaper_term = None
+    tint = max(0.0, min(1.0, args.tint))
     if args.wallpaper:
         # Always extract a dark-tinted source; the lighten pipeline converts
         # it for light/default mode (one conversion, no double-lighten).
-        wallpaper_colors = extract_colors(args.wallpaper, dark=True)
+        wallpaper_colors = extract_colors(args.wallpaper, dark=True, tint=tint)
         if not args.accent_hex and not args.accent:
             gnome = current_gnome_accent_name()
             if gnome in GNOME_ACCENTS:
@@ -1312,7 +1315,7 @@ def main():
         args.accent = None
         scheme = current_scheme()
         want_light = scheme != 'prefer-dark'
-        wallpaper_term = extract_colors(args.wallpaper, dark=not want_light)
+        wallpaper_term = extract_colors(args.wallpaper, dark=not want_light, tint=tint)
 
     term = load_ptyxis_palette(args.palette) if args.palette else wallpaper_colors
     if not args.accent and not args.accent_hex and not args.name:

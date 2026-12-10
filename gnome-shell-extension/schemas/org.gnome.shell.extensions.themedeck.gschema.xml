@@ -67,6 +67,12 @@
       <default>false</default>
       <summary>Generate the theme from the wallpaper</summary>
     </key>
+    <key name="wallpaper-tint" type="d">
+      <default>1.0</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Wallpaper colour strength</summary>
+      <description>How strongly the wallpaper colours tint the generated surfaces (0 = neutral grey, 1 = full tint).</description>
+    </key>
     <key name="last-theme" type="s">
       <default>'Breath Silverfox'</default>
       <summary>Last selected palette</summary>

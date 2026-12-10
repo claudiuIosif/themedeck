@@ -296,8 +296,12 @@ function baseArgs(settings, fromPicker = false) {
             uri = bg.get_string('picture-uri-dark');
         if (!uri)
             uri = bg.get_string('picture-uri');
-        if (uri)
+        if (uri) {
             argv.push('--wallpaper', uri);
+            const tint = settings.settings_schema.has_key('wallpaper-tint')
+                ? settings.get_double('wallpaper-tint') : 1.0;
+            argv.push('--tint', String(tint));
+        }
     } else {
         const themeName = settings.get_string('last-theme') || state.terminal;
         if (themeName)
@@ -411,6 +415,63 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             subtitle: 'Rebuild the theme whenever the wallpaper changes.',
         });
         themeGroup.add(wallpaperRow);
+
+        // Wallpaper colour strength: 0 = neutral grey, 1 = full wallpaper tint.
+        const tintRow = new Adw.ActionRow({
+            title: 'Wallpaper colour strength',
+            subtitle: 'How strongly the wallpaper colours tint the theme.',
+        });
+        const tintScale = new Gtk.Scale({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            adjustment: new Gtk.Adjustment({
+                lower: 0,
+                upper: 100,
+                step_increment: 1,
+                page_increment: 10,
+            }),
+            digits: 0,
+            draw_value: false,
+            hexpand: true,
+            width_request: 240,
+            valign: Gtk.Align.CENTER,
+        });
+        const tintPercent = () =>
+            Math.round(settings.get_double('wallpaper-tint') * 100);
+        tintScale.set_value(tintPercent());
+        const tintValue = new Gtk.Label({
+            label: `${tintPercent()}%`,
+            width_chars: 4,
+            xalign: 1,
+        });
+        tintRow.add_suffix(tintScale);
+        tintRow.add_suffix(tintValue);
+        themeGroup.add(tintRow);
+
+        let tintTimer = 0;
+        tintScale.connect('value-changed', () => {
+            const value = Math.round(tintScale.get_value());
+            tintValue.set_label(`${value}%`);
+            if (tintTimer)
+                GLib.source_remove(tintTimer);
+            tintTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+                tintTimer = 0;
+                settings.set_double('wallpaper-tint', value / 100);
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        // Only meaningful while wallpaper mode is on.
+        const syncTintSensitivity = () =>
+            tintRow.set_sensitive(settings.get_boolean('wallpaper-mode'));
+        syncTintSensitivity();
+        const tintModeId = settings.connect(
+            'changed::wallpaper-mode', syncTintSensitivity);
+        window.connect('close-request', () => {
+            settings.disconnect(tintModeId);
+            if (tintTimer) {
+                GLib.source_remove(tintTimer);
+                tintTimer = 0;
+            }
+        });
 
         // Debounce palette apply while the user browses the list.
         let applyTimer = 0;

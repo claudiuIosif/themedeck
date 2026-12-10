@@ -115,6 +115,7 @@ PY
   echo "  ./install.sh --list-palettes         list them all"
   echo "  ./install.sh --palette 'Tokyo Night'  use a Ptyxis palette"
   echo "  ./install.sh --wallpaper PATH|URI    derive colors from a wallpaper image"
+  echo "  ./install.sh --tint 0.0..1.0         wallpaper colour strength (default 1)"
   echo "  ./install.sh --no-extension          skip the Shell picker extension (installed by default)"
   echo "  ./install.sh --restart-apps          opt in to restarting Firefox/OpenCode after applying"
   echo "  ./install.sh --yes-all               apply to all detected optional apps without prompting (alias: -y, --skip-questions)"
@@ -402,6 +403,7 @@ ACCENT_HEX=""
 NAME=""
 PALETTE=""
 WALLPAPER=""
+TINT=""
 WITH_EXTENSION=1
 RESTART_APPS=0
 RESTORE_SKIPPED=1
@@ -414,6 +416,7 @@ while [[ $# -gt 0 ]]; do
     --name)         NAME="${2:-}"; shift 2 ;;
     --palette)      PALETTE="${2:-}"; shift 2 ;;
     --wallpaper)    WALLPAPER="${2:-}"; shift 2 ;;
+    --tint)         TINT="${2:-}"; shift 2 ;;
     --with-extension) WITH_EXTENSION=1; shift ;;
     --no-extension)   WITH_EXTENSION=0; shift ;;
     --restart-apps)    RESTART_APPS=1; shift ;;
@@ -472,7 +475,13 @@ import json, sys
 sys.exit(0 if json.load(open(sys.argv[1])).get('enabled') else 1)
 PY
   then
-    WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'")"
+    _wp_scheme="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'")"
+    WALLPAPER=""
+    if [[ "$_wp_scheme" == "prefer-dark" ]]; then
+      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'")"
+    fi
+    [[ -z "$WALLPAPER" || "$WALLPAPER" == "none" ]] && \
+      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'")"
     PALETTE=""
   else
     PALETTE=""
@@ -485,6 +494,7 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -n "$NAME" ]] && RENDER_ARGS+=(--name "$NAME")
 [[ -n "$PALETTE" ]] && RENDER_ARGS+=(--palette "$PALETTE")
 [[ -n "$WALLPAPER" ]] && RENDER_ARGS+=(--wallpaper "$WALLPAPER")
+[[ -n "$WALLPAPER" && -n "$TINT" ]] && RENDER_ARGS+=(--tint "$TINT")
 
 # Read the GNOME colour scheme once and share it with the renderer and the
 # embedded Python blocks instead of spawning gsettings repeatedly.
