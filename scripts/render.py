@@ -1748,7 +1748,7 @@ def main():
     parser.add_argument("--blur", action="store_true",
                         help="coloured blur: translucent palette surfaces + backdrop-filter on Shell/GTK4 surfaces")
     parser.add_argument("--blur-intensity", type=float, default=None,
-                        help="blur strength 0..1 (implies --blur; 0.5 = 32px radius / 82%% alpha, 1 = 64px / 65%%)")
+                        help="blur strength 0..1 (implies --blur; 0.5 = 8px radius / 82%% alpha, 1 = 16px / 65%%, radius capped for performance)")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2043,8 +2043,8 @@ def main():
         # cheap translucent tint only; nested headerbar/sidebar/card
         # filters likewise re-blurred the window backdrop every frame
         # for no visible gain, so they never had one either.
-        _brad = int(round(_blur_i * 64))
-        _bsat = int(round(100 + 250 * _blur_i))
+        _brad = int(round(_blur_i * 16))
+        _bsat = int(round(100 + 150 * _blur_i))
         _alpha = 1.0 - 0.35 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)
         _alpha_pop = min(0.96, _alpha + 0.06)
