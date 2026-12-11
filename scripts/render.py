@@ -1748,9 +1748,7 @@ def main():
     parser.add_argument("--blur", action="store_true",
                         help="coloured blur: translucent palette surfaces + backdrop-filter on Shell/GTK4 surfaces")
     parser.add_argument("--blur-intensity", type=float, default=None,
-                        help="blur strength 0..1 (implies --blur; 0.5 = 12px radius / 72%% alpha, 1 = 24px / 45%%, radius capped for performance)")
-    parser.add_argument("--perf-cap", action="store_true",
-                        help="software-rendering detected: cap blur radius at 12px (window) regardless of intensity")
+                        help="blur strength 0..1 (implies --blur; 0.5 = 8px radius / 82%% alpha, 1 = 16px / 65%%, radius capped for performance)")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2030,21 +2028,19 @@ def main():
         # (GTK >= 4.22 backdrop-filter; St may ignore the property on
         # some Shell versions, leaving the translucent glass look).
         # Performance-first strong blur: hide detail with a moderate
-        # radius (caps at 24px, 12px on software renderers; blur cost
-        # grows with radius, worst on
-        # llvmpipe/VMs), but keep surfaces translucent enough that the
-        # blur actually shows - at 78-89% opacity the backdrop blur is
-        # buried (apps read solid, the earlier complaints). 72% at the
-        # midpoint / 45% at max keeps the blur plainly visible while
-        # the palette colour still dominates the surface.
+        # radius (caps at 16px everywhere; blur cost grows with
+        # radius, worst on llvmpipe/VMs), but keep surfaces
+        # translucent enough that the blur actually shows - at 78-89%
+        # opacity the backdrop blur is buried (apps read solid, the
+        # earlier complaints). 82% at the midpoint / 65% at max keeps
+        # the blur visible while the palette colour dominates and
+        # detail stays hidden by opacity more than by kernel size.
         # backdrop-filter only on the window and popover/dialog surfaces:
         # nested headerbar/sidebar/card filters re-blurred the already
         # blurred window backdrop every frame for no visible gain.
-        _brad = int(round(_blur_i * 24))
-        if args.perf_cap:
-            _brad = min(_brad, 12)
+        _brad = int(round(_blur_i * 16))
         _bsat = int(round(100 + 250 * _blur_i))
-        _alpha = 1.0 - 0.55 * _blur_i
+        _alpha = 1.0 - 0.35 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)
         _alpha_pop = min(0.96, _alpha + 0.06)
         _alpha_fg = min(0.97, _alpha + 0.08)

@@ -748,23 +748,6 @@ if [[ "$BLUR" == 1 && -n "$BLUR_INTENSITY" ]]; then
 elif [[ "$BLUR" == 1 ]]; then
   RENDER_ARGS+=(--blur)
 fi
-# Software rendering (llvmpipe/SVGA in VMs) makes backdrop blur
-# brutally expensive per repaint; cap the radius there. Opacity
-# still hides detail, so the look barely changes.
-if [[ "$BLUR" == 1 ]] && command -v glxinfo >/dev/null 2>&1; then
-  _sw_renderer="$(glxinfo -B 2>/dev/null | grep -i renderer | head -1 || true)"
-  case "$_sw_renderer" in
-    *llvmpipe*|*softpipe*|*SVGA*|*VirtualBox*|*Software*)
-      RENDER_ARGS+=(--perf-cap)
-      : > "$STATE/blur-perf-cap"
-      log "Software rendering detected (${_sw_renderer##*: }); blur radius capped at 32px for performance"
-      ;;
-    *)
-      rm -f "$STATE/blur-perf-cap"
-      ;;
-  esac
-  unset _sw_renderer
-fi
 # Generating the icon set is the slowest render step; skip it entirely
 # when the icons component is not selected. Guarded: a partially updated
 # checkout (new install.sh, old render.py) must not pass unknown flags.
@@ -1326,7 +1309,7 @@ PY
     fi
     _bi="${BLUR_INTENSITY:-0.5}"
     if [[ "$BLUR" == 1 ]] && awk -v i="$_bi" 'BEGIN { exit !(i >= 0.08) }' 2>/dev/null; then
-      _op="$(awk -v i="$_bi" 'BEGIN { v = 1 - 0.55 * i; if (v < 0.45) v = 0.45; printf "%.2f", v }')"
+      _op="$(awk -v i="$_bi" 'BEGIN { v = 1 - 0.35 * i; if (v < 0.65) v = 0.65; printf "%.2f", v }')"
       for uuid in $UUIDS; do
         gsettings set "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
           opacity "$_op" 2>/dev/null || true

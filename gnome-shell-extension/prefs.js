@@ -646,7 +646,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
 
         const blurIntensityRow = new Adw.ActionRow({
             title: 'Blur intensity',
-            subtitle: '0% = no blur, 50% = 12px radius, 100% = 24px (performance-capped).',
+            subtitle: '0% = no blur, 50% = 8px radius, 100% = 16px (performance-capped).',
         });
         const blurScale = new Gtk.Scale({
             orientation: Gtk.Orientation.HORIZONTAL,
@@ -671,7 +671,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
 
         // Live preview: while dragging, temporarily restyle THIS window
         // with the would-be blur values (same formulas as render.py,
-        // perf-cap honoured), so the effect is visible immediately
+        // radius capped at 16px), so the effect is visible immediately
         // instead of after a full reapply + app restart. The provider
         // lives on the window's style context and dies with it.
         let blurPreviewProvider = null;
@@ -686,16 +686,8 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 }
                 if (!prefBool(settings, 'theme-blur', false) || v < 0.08)
                     return;
-                let radius = Math.round(v * 64);
-                try {
-                    if (Gio.File.new_for_path(GLib.build_filenamev([
-                        HOME, '.local', 'share', 'themedeck',
-                        'blur-perf-cap'])).query_exists(null))
-                        radius = Math.min(radius, 32);
-                } catch (e) {
-                    /* uncapped */
-                }
-                const alphaPct = Math.round(Math.max(0.45, 1 - 0.55 * v) * 100);
+                const radius = Math.round(v * 16);
+                const alphaPct = Math.round(Math.max(0.65, 1 - 0.35 * v) * 100);
                 const sat = Math.round(100 + 250 * v);
                 blurPreviewProvider = new Gtk.CssProvider();
                 blurPreviewProvider.load_from_data(
