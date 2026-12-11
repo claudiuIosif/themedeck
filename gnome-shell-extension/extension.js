@@ -1208,8 +1208,12 @@ export default class ThemeDeckExtension extends Extension {
         if (this._ensureBlurShown(blurActor, target))
             return;
         GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
-            if (!blurActor.get_parent())
-                return GLib.SOURCE_REMOVE; // torn down meanwhile
+            try {
+                if (!blurActor.get_parent())
+                    return GLib.SOURCE_REMOVE; // torn down meanwhile
+            } catch (e) {
+                return GLib.SOURCE_REMOVE; // actor disposed: stop retrying
+            }
             if (!this._ensureBlurShown(blurActor, target))
                 this._retryShowBlur(blurActor, target, tries - 1);
             return GLib.SOURCE_REMOVE;
