@@ -263,6 +263,21 @@ window.ssd headerbar.titlebar {
   box-shadow: none;
 }
 
+/* Same for the scroll-undershoot band libadwaita lays over the content
+   top/bottom edge when a ToolbarView page is scrolled under its bar
+   (Settings' sidebar and preferences pages): an inset line plus a
+   shaded gradient from --shade-color. On coloured palettes that reads
+   as the same dark strip under the headerbar, so it goes too. */
+toolbarview.undershoot-top > .top-bar,
+toolbarview.undershoot-bottom > .bottom-bar,
+toolbarview.undershoot-top headerbar,
+toolbarview.undershoot-bottom headerbar,
+scrolledwindow > undershoot.top,
+scrolledwindow > undershoot.bottom {
+  background: none;
+  box-shadow: none;
+}
+
 /* Window frame border (decoration node) blends into the window background
    instead of a dark line around floating CSD windows. The inset shadow
    that draws that border (and the outer drop shadow with it) is off:
