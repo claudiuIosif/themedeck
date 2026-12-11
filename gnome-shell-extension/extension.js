@@ -584,7 +584,10 @@ export default class ThemeDeckExtension extends Extension {
                         if (!this._indicator)
                             return;
                         this._syncPanelBlur();
-                        this._trackPopupMenusBlur();
+                        if (prefBool(this._prefs, 'theme-blur', false))
+                            this._trackPopupMenusBlur();
+                        else
+                            this._teardownPopupBlurs();
                         if (this._wallpaperMode)
                             this._applyWallpaper();
                         else if (this._current?.terminal)
