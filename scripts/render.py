@@ -2074,31 +2074,12 @@ def main():
         else:
             _blur_rgb = (30, 34, 41)
         _r, _g, _b = _blur_rgb
-        # Terminal surface: the Ptyxis viewport paints from the palette
-        # Background, not CSS, so give that colour the same alpha there
-        # (written to the stage palette, which install.sh prefers over
-        # both the bundled file and Ptyxis' built-in palettes).
-        _pal_name = values.get("terminal")
-        if _pal_name:
-            _src_pal = os.path.join(out, "palettes", _pal_name + ".palette")
-            if not os.path.isfile(_src_pal):
-                _src_pal = os.path.join(ROOT, "palettes",
-                                        _pal_name + ".palette")
-            if os.path.isfile(_src_pal):
-                _aa = int(round(_alpha * 255))
-                _out_lines = []
-                for _line in open(_src_pal, encoding="utf-8"):
-                    _stripped = _line.strip()
-                    if _stripped.startswith("Background="):
-                        _val = _stripped.split("=", 1)[1].strip()
-                        if re.fullmatch(r"#[0-9A-Fa-f]{6}", _val):
-                            _line = f"Background={_val}{_aa:02X}\n"
-                    _out_lines.append(_line)
-                os.makedirs(os.path.join(out, "palettes"), exist_ok=True)
-                with open(os.path.join(out, "palettes",
-                                       _pal_name + ".palette"), "w",
-                          encoding="utf-8") as handle:
-                    handle.write("".join(_out_lines))
+        # NOTE: the Ptyxis viewport is deliberately NOT made
+        # translucent via an 8-digit alpha in the palette Background:
+        # Ptyxis rejects/falls back on such palettes and the terminal
+        # stopped taking the theme at all. The terminal keeps its
+        # opaque palette colours; blur applies to the window chrome
+        # (headerbar/popovers) around it instead.
         # Panel/menus stay much more transparent than windows: that is
         # the range where the Shell blur was actually visible when
         # first shipped (35% at the old maximum). At 82% the backdrop
