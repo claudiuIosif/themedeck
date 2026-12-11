@@ -1323,7 +1323,8 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
         handle.write(text)
 
 
-def tweak_headerbar_colors(out_dir, hb_hex, ansi1_hex=None):
+def tweak_headerbar_colors(out_dir, hb_hex, ansi1_hex=None, ansi2_hex=None,
+                           ansi3_hex=None):
     """Pull headerbar/sidebar backgrounds close to the theme background.
 
     The canonical Breath headerbar token (#3A4049) maps to a raised surface
@@ -1351,7 +1352,27 @@ def tweak_headerbar_colors(out_dir, hb_hex, ansi1_hex=None):
     # instead of Adwaita's white-overlay grey.
     card_define = (r'(@define-color card_bg_color )[^;]+;',
                    r'\g<1>' + hb_hex + ';')
-    sub_file(os.path.join(out_dir, "theme", "gtk-3.0", "gtk.css"), [define, card_define])
+    theme_subs = [define, card_define]
+    if ansi1_hex:
+        theme_subs.append(
+            (r'(@define-color error_color )#[0-9A-Fa-f]{6}',
+             r'\g<1>' + ansi1_hex))
+    if ansi2_hex:
+        theme_subs.append(
+            (r'(@define-color success_color )#[0-9A-Fa-f]{6}',
+             r'\g<1>' + ansi2_hex))
+    if ansi3_hex:
+        theme_subs.append(
+            (r'(@define-color warning_color )#[0-9A-Fa-f]{6}',
+             r'\g<1>' + ansi3_hex))
+    # Mutter SSD window colours follow the headerbar shade.
+    _hb_rgb = parse_hex(hb_hex)
+    _wm_b = to_hex(tuple(int(round(v * 0.9)) for v in _hb_rgb))
+    theme_subs.append(
+        (r'(@define-color wm_bg_a )#[0-9A-Fa-f]{6}', r'\g<1>' + hb_hex))
+    theme_subs.append(
+        (r'(@define-color wm_bg_b )#[0-9A-Fa-f]{6}', r'\g<1>' + _wm_b))
+    sub_file(os.path.join(out_dir, "theme", "gtk-3.0", "gtk.css"), theme_subs)
     gtk4_subs = [
         define,
         card_define,
@@ -1812,7 +1833,9 @@ def main():
         _hb = None
     if _hb:
         _ansi1 = term.get("Color1") if term else None
-        tweak_headerbar_colors(out, _hb, _ansi1)
+        _ansi2 = term.get("Color2") if term else None
+        _ansi3 = term.get("Color3") if term else None
+        tweak_headerbar_colors(out, _hb, _ansi1, _ansi2, _ansi3)
 
     ensure_firefox_contrast(out, values["accent_fg"])
 

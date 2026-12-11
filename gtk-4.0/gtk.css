@@ -276,6 +276,19 @@ button.suggested-action {
   background-image: none;
 }
 
+/* Flat/titlebar buttons stay transparent (see GTK3 stylesheet). */
+button.flat,
+button.titlebutton {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.flat:hover,
+button.titlebutton:hover {
+  background-color: alpha(#BBBBBB, 0.08);
+}
+
 entry {
   background-color: #21252B;
   background-image: none;

@@ -130,6 +130,21 @@ button.suggested-action {
   color: #FFFFFF;
 }
 
+/* Flat/titlebar buttons stay transparent; the generic fill above must not
+   turn window controls (min/max/close) into filled squares. */
+button.flat,
+button.titlebutton {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+button.flat:hover,
+button.titlebutton:hover {
+  background-color: alpha(#BBBBBB, 0.08);
+}
+
 entry,
 spinbutton:not(.vertical) {
   background-color: #21252B;
