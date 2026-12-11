@@ -301,40 +301,6 @@ install_user_theme() {
   install_ego_extension "$UT_UUID" "User Themes"
 }
 
-# St CSS has no backdrop-filter for arbitrary actors, so real Shell
-# blur (panel/menus) needs Blur my Shell's Shell.BlurEffect actors.
-# Install it from EGO when blur is on (opt out with
-# --no-install-blur-my-shell) and turn on its panel/popup blur with
-# background override off, so our palette tint stays on top.
-configure_bms_blur() {
-  local uuid="blur-my-shell@aunetx.me" dir="" root
-  for root in "$HOME/.local/share/gnome-shell/extensions" \
-              /usr/share/gnome-shell/extensions; do
-    [[ -d "$root/$uuid/schemas" ]] && dir="$root/$uuid"
-  done
-  if [[ -z "$dir" && $INSTALL_BMS -eq 1 ]]; then
-    install_ego_extension "$uuid" "Blur my Shell" || return 1
-    for root in "$HOME/.local/share/gnome-shell/extensions" \
-                /usr/share/gnome-shell/extensions; do
-      [[ -d "$root/$uuid/schemas" ]] && dir="$root/$uuid"
-    done
-  fi
-  [[ -n "$dir" && -d "$dir/schemas" ]] || return 1
-  if command -v glib-compile-schemas >/dev/null 2>&1; then
-    glib-compile-schemas "$dir/schemas" >/dev/null 2>&1 || true
-  fi
-  enable_extension_uuid "$uuid" >/dev/null 2>&1 || true
-  local S="org.gnome.shell.extensions.blur-my-shell" DS="$dir/schemas"
-  GSETTINGS_SCHEMA_DIR="$DS" gsettings set "$S.panel" blur true >/dev/null 2>&1 || true
-  GSETTINGS_SCHEMA_DIR="$DS" gsettings set "$S.panel" static-blur true >/dev/null 2>&1 || true
-  GSETTINGS_SCHEMA_DIR="$DS" gsettings set "$S.panel" override-background false >/dev/null 2>&1 || true
-  GSETTINGS_SCHEMA_DIR="$DS" gsettings set "$S.popup" blur true >/dev/null 2>&1 || true
-  GSETTINGS_SCHEMA_DIR="$DS" gsettings set "$S.popup" static-blur false >/dev/null 2>&1 || true
-  GSETTINGS_SCHEMA_DIR="$DS" gsettings set "$S.popup" override-background false >/dev/null 2>&1 || true
-  GSETTINGS_SCHEMA_DIR="$DS" gsettings set "$S.popup" preserve-shell-theme true >/dev/null 2>&1 || true
-  return 0
-}
-
 # Enable an extension by UUID. Freshly installed extensions are only known
 # to a running Shell after a restart, so if `gnome-extensions enable` cannot
 # do it now, queue the UUID in enabled-extensions (and out of
@@ -635,7 +601,6 @@ BLUR=""
 BLUR_INTENSITY=""
 WITH_EXTENSION=1
 AUTO_INSTALL_USER_THEME=1
-INSTALL_BMS=1
 RESTART_APPS=0
 RESTORE_SKIPPED=1
 ASK_ALL=0
@@ -662,7 +627,6 @@ while [[ $# -gt 0 ]]; do
     --no-extension)   WITH_EXTENSION=0; shift ;;
     --install-user-theme)    AUTO_INSTALL_USER_THEME=1; shift ;;
     --no-install-user-theme) AUTO_INSTALL_USER_THEME=0; shift ;;
-    --no-install-blur-my-shell) INSTALL_BMS=0; shift ;;
     --restart-apps)    RESTART_APPS=1; shift ;;
     --no-restart-apps) RESTART_APPS=0; shift ;;
     --no-restore-skipped) RESTORE_SKIPPED=0; shift ;;
@@ -1521,13 +1485,6 @@ if [[ $WITH_EXTENSION -eq 1 ]]; then
   fi
 else
   log "15/16  GNOME Shell picker extension - skipped"
-fi
-
-# Shell panel/popup blur comes from Blur my Shell (St CSS cannot blur
-# backdrops); GTK4 blur is pure CSS and needs no extension.
-if [[ "$BLUR" == 1 ]]; then
-  log "15b/16 Blur my Shell (panel/popup blur)"
-  configure_bms_blur || warn "Blur my Shell unavailable - Shell surfaces stay translucent without backdrop blur (GTK4 blur unaffected)"
 fi
 
 ###############################################################################

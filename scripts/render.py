@@ -2088,12 +2088,13 @@ def main():
                                        _pal_name + ".palette"), "w",
                           encoding="utf-8") as handle:
                     handle.write("".join(_out_lines))
-        # Panel/menus stay more transparent than windows on purpose:
-        # at 82%+ the backdrop blur is buried under the surface tint
-        # and the top bar reads solid. 45% at max keeps the blurred
-        # wallpaper visible there while windows stay whiter.
-        _panel_a = 1.0 - 0.55 * _blur_i
-        _menu_a = min(0.96, _panel_a + 0.04)
+        # Panel/menus stay much more transparent than windows: that is
+        # the range where the Shell blur was actually visible when
+        # first shipped (35% at the old maximum). At 82% the backdrop
+        # blur is buried under the tint and the top bar reads solid -
+        # windows/terminal keep the whiter values, these do not.
+        _panel_a = max(0.20, 1.0 - 1.3 * _blur_i)
+        _menu_a = min(0.96, _panel_a + 0.07)
         with open(os.path.join(out, "theme", "gnome-shell",
                                "gnome-shell.css"), "a",
                   encoding="utf-8") as handle:
@@ -2101,7 +2102,7 @@ def main():
                 "\n/* ThemeDeck coloured blur (opt-in) */\n"
                 f"#panel {{ background-color: rgba({_r},{_g},{_b},{_panel_a:.2f}); "
                 f"backdrop-filter: blur({_brad}px) saturate({_bsat}%); }}\n"
-                f".popup-menu-content, .quick-settings, .modal-dialog, "
+                f".popup-menu-content, .datemenu-menu, .quick-settings, .modal-dialog, "
                 f".app-folder-dialog, .quick-toggle:not(:checked), .message {{ background-color: "
                 f"rgba({_r},{_g},{_b},{_menu_a:.2f}); "
                 f"backdrop-filter: blur({_brad + 4}px) saturate({_bsat}%); }}\n")
