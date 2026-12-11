@@ -1141,12 +1141,36 @@ export default class ThemeDeckExtension extends Extension {
                 return;
             if (!this._popupBlurMenus)
                 this._popupBlurMenus = new Map();
-            for (const entry of Object.values(area)) {
-                const menu = entry?.menu || entry?._menu;
-                if (menu?.actor && menu.connect &&
-                    !this._popupBlurMenus.has(menu))
+            // Quick Settings / aggregate menu objects nest their PopupMenu
+            // at different depths per Shell version (entry.menu,
+            // entry._quickSettingsMenu, menu._quickSettingsMenu, ...),
+            // so collect every candidate shape and dedupe.
+            const candidates = new Set();
+            const collect = entry => {
+                if (!entry)
+                    return;
+                for (const menu of [entry.menu, entry._menu,
+                                    entry._quickSettingsMenu,
+                                    entry.quickSettingsMenu,
+                                    entry.menu?._quickSettingsMenu,
+                                    entry.menu?.quickSettingsMenu])
+                    if (menu?.actor && menu.connect)
+                        candidates.add(menu);
+            };
+            for (const entry of Object.values(area))
+                collect(entry);
+            collect(area.quickSettings);
+            collect(area.aggregateMenu);
+            collect(area.dateMenu);
+            let tracked = 0;
+            for (const menu of candidates) {
+                if (!this._popupBlurMenus.has(menu)) {
                     this._trackOnePopupBlur(menu);
+                    tracked++;
+                }
             }
+            if (tracked)
+                log(`ThemeDeck: popup blur tracking ${this._popupBlurMenus.size} menu(s)`);
         } catch (e) {
             logError(e);
         }
