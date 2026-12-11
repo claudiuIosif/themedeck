@@ -1082,41 +1082,45 @@ export default class ThemeDeckExtension extends Extension {
     // tint from the shell theme sits on top of it. Every failure path
     // degrades to no actor (translucent CSS look only).
     _makeNativeBlurEffect(radius) {
-        // GNOME >= 46: properties are radius/mode/brightness with enum
-        // Shell.BlurMode (BACKGROUND=1; pre-52 GI may expose it only via
-        // the mode property type, not as a JS enum member). Older shells
-        // used sigma/blur_radius spellings. A wrong guess here used to
-        // silently produce an ACTOR-mode, radius-0 (invisible) effect,
-        // so force mode/radius/brightness via setters after creation.
-        const modeBg = Shell.BlurMode?.BACKGROUND ?? Shell.BlurEffectMode?.BACKGROUND;
-        const attempts = [];
-        if (modeBg !== undefined)
-            attempts.push({ mode: modeBg, radius, brightness: 1.0 });
-        attempts.push({ radius, brightness: 1.0 });
-        attempts.push({ blur_radius: radius, brightness: 1.0 });
-        attempts.push({ sigma: Math.max(1, radius / 2), brightness: 1.0 });
-        for (const props of attempts) {
+        // Report what this Shell actually accepts instead of guessing:
+        // every constructor spelling that throws is logged once with its
+        // error, and a created effect's real property values are logged
+        // once per session by the caller-facing flag in _reportBlurApi().
+        const modeBg = Shell.BlurMode?.BACKGROUND ??
+            Shell.BlurEffectMode?.BACKGROUND ?? 1; // SHELL_BLUR_MODE_BACKGROUND
+        const attempts = [
+            { mode: modeBg, radius, brightness: 1.0 },
+            { radius, brightness: 1.0 },
+            { blur_radius: radius, brightness: 1.0 },
+            { sigma: Math.max(1, Math.round(radius / 2)), brightness: 1.0 },
+            {},
+        ];
+        for (let i = 0; i < attempts.length; i++) {
+            const props = attempts[i];
             try {
                 const effect = new Shell.BlurEffect(props);
-                try {
-                    if (modeBg !== undefined)
-                        effect.mode = modeBg;
-                } catch (e) {
-                    /* setter absent on this Shell */
+                const got = {};
+                for (const key of ['mode', 'radius', 'blur_radius', 'sigma', 'brightness']) {
+                    try {
+                        got[key] = effect[key];
+                    } catch (e) {
+                        got[key] = '<err:' + e.message + '>';
+                    }
                 }
-                try {
-                    effect.radius = radius;
-                } catch (e) {
-                    /* older property spelling: constructor already set it */
+                if (!this._blurApiLogged) {
+                    this._blurApiLogged = true;
+                    log(`ThemeDeck: BlurEffect via attempt#${i} got ` +
+                        Object.entries(got).map(([k, v]) => `${k}=${v}`).join(' '));
                 }
-                try {
-                    effect.brightness = 1.0;
-                } catch (e) {
-                    /* optional */
-                }
+                // Force the real values through setters when present.
+                try { effect.mode = modeBg; } catch (e) { /* no mode prop */ }
+                try { effect.radius = radius; } catch (e) { /* no radius prop */ }
+                try { effect.sigma = Math.max(1, Math.round(radius / 2)); } catch (e) { /* no sigma prop */ }
+                try { effect.brightness = 1.0; } catch (e) { /* optional */ }
                 return effect;
             } catch (e) {
-                /* try the next property spelling */
+                log(`ThemeDeck: BlurEffect attempt#${i} ` +
+                    JSON.stringify(props) + ' failed: ' + e.message);
             }
         }
         return null;
