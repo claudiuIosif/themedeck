@@ -617,6 +617,15 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         tintRow.add_suffix(tintValue);
         themeGroup.add(tintRow);
 
+        // Blurred wallpaper background (same average colours, soft detail).
+        const blurRow = new Adw.SwitchRow({
+            title: 'Blur wallpaper',
+            subtitle: 'Blurred copy as background, colours preserved (wallpaper mode only).',
+        });
+        settings.bind('wallpaper-blur', blurRow, 'active',
+            Gio.SettingsBindFlags.DEFAULT);
+        themeGroup.add(blurRow);
+
         let tintTimer = 0;
         let tintSyncing = false;
         tintScale.connect('value-changed', () => {
@@ -642,8 +651,11 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             tintSyncing = false;
         });
         // Only meaningful while wallpaper mode is on.
-        const syncTintSensitivity = () =>
-            tintRow.set_sensitive(prefBool(settings, 'wallpaper-mode', false));
+        const syncTintSensitivity = () => {
+            const on = prefBool(settings, 'wallpaper-mode', false);
+            tintRow.set_sensitive(on);
+            blurRow.set_sensitive(on);
+        };
         syncTintSensitivity();
         const tintModeId = settings.connect(
             'changed::wallpaper-mode', syncTintSensitivity);

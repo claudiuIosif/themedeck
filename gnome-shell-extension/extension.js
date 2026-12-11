@@ -3,6 +3,7 @@
  */
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
@@ -557,10 +558,30 @@ export default class ThemeDeckExtension extends Extension {
             this._wallpaperTintId =
                 this._prefs?.settings_schema.has_key('wallpaper-tint')
                     ? this._prefs.connect(
-                        'changed::wallpaper-tint', () => this._onWallpaperTintChanged())
+                        'changed::wallpaper-tint', () => {
+                            this._syncPanelTintSlider();
+                            this._onWallpaperTintChanged();
+                        })
                     : 0;
         } catch (e) {
             this._wallpaperTintId = 0;
+        }
+        try {
+            this._wallpaperBlurId =
+                this._prefs?.settings_schema.has_key('wallpaper-blur')
+                    ? this._prefs.connect('changed::wallpaper-blur', () => {
+                        if (!this._wallpaperMode || !this._indicator)
+                            return;
+                        if (this._wallpaperBlurEnabled()) {
+                            const src = this._sourceWallpaperUris();
+                            this._applyBlurredBackground(src.light, src.dark);
+                        } else {
+                            this._restoreWallpaperBackground();
+                        }
+                    })
+                    : 0;
+        } catch (e) {
+            this._wallpaperBlurId = 0;
         }
         try {
             this._hideIconId = this._prefs?.connect('changed::hide-icon', () =>
@@ -891,6 +912,10 @@ export default class ThemeDeckExtension extends Extension {
             this._prefs?.disconnect(this._wallpaperTintId);
             this._wallpaperTintId = 0;
         }
+        if (this._wallpaperBlurId) {
+            this._prefs?.disconnect(this._wallpaperBlurId);
+            this._wallpaperBlurId = 0;
+        }
         if (this._hideIconId) {
             this._prefs?.disconnect(this._hideIconId);
             this._hideIconId = 0;
@@ -932,6 +957,9 @@ export default class ThemeDeckExtension extends Extension {
         // above. Calling destroy() here on the already-disposed GObject throws
         // during lock/suspend and leaves the extension in ERROR state.
         this._wallpaperSwitch = null;
+        this._tintSlider = null;
+        this._tintSliderPct = null;
+        this._tintRowActor = null;
         this._styleChangedId = 0;
         this._wallpaperChangedId = 0;
         this._wallpaperDarkChangedId = 0;
@@ -1056,6 +1084,54 @@ export default class ThemeDeckExtension extends Extension {
         switchActor.get_parent()?.remove_child(switchActor);
         if (menu._themeWrapper)
             menu._themeWrapper.insert_child_at_index(switchActor, 0);
+
+        // Intensity (wallpaper tint) slider, fixed under the switch like
+        // in Preferences. Created once and reused across rebuilds; the
+        // value-changed handler writes the shared GSettings key, whose
+        // change handler debounces and reapplies (busy-safe).
+        if (menu._themeWrapper && !this._tintRowActor) {
+            try {
+                const row = new St.BoxLayout({
+                    style_class: 'themedeck-tint-row', x_expand: true,
+                });
+                const label = new St.Label({
+                    text: 'Intensity', y_align: Clutter.ActorAlign.CENTER,
+                });
+                const pct = new St.Label({
+                    text: Math.round(this._wallpaperTint() * 100) + '%',
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                const slider = new St.Slider(this._wallpaperTint());
+                slider.x_expand = true;
+                slider.connect('value-changed', () => {
+                    if (this._tintSliderSyncing)
+                        return;
+                    const v = Math.max(0, Math.min(1, slider.value));
+                    pct.text = Math.round(v * 100) + '%';
+                    try {
+                        if (this._prefs?.settings_schema.has_key('wallpaper-tint'))
+                            this._prefs.set_double('wallpaper-tint', v);
+                    } catch (e) {
+                        /* older schema */
+                    }
+                });
+                row.add_child(label);
+                row.add_child(slider);
+                row.add_child(pct);
+                this._tintRowActor = row;
+                this._tintSlider = slider;
+                this._tintSliderPct = pct;
+            } catch (e) {
+                this._tintRowActor = null;
+                this._tintSlider = null;
+                this._tintSliderPct = null;
+            }
+        }
+        if (menu._themeWrapper && this._tintRowActor && this._tintSlider) {
+            this._tintRowActor.get_parent()?.remove_child(this._tintRowActor);
+            this._syncPanelTintSlider();
+            menu._themeWrapper.insert_child_at_index(this._tintRowActor, 1);
+        }
 
         // Quick access to the same selection exposed in Preferences.
         // Inline section, NOT a PopupSubMenuMenuItem: on GNOME 51 the
@@ -1251,19 +1327,146 @@ export default class ThemeDeckExtension extends Extension {
         this._runInstall(argv, theme, only ? { only } : {});
     }
 
+    _syncPanelTintSlider() {
+        if (!this._tintSlider)
+            return;
+        const v = this._wallpaperTint();
+        this._tintSliderSyncing = true;
+        try {
+            this._tintSlider.value = v;
+        } catch (e) {
+            /* slider gone */
+        }
+        this._tintSliderSyncing = false;
+        if (this._tintSliderPct)
+            this._tintSliderPct.text = Math.round(v * 100) + '%';
+        if (this._tintRowActor)
+            this._tintRowActor.reactive = this._wallpaperMode === true;
+    }
+
+    _wallpaperBlurEnabled() {
+        return prefBool(this._prefs, 'wallpaper-blur', false);
+    }
+
+    // Original (unblurred) wallpaper URIs. While blur is active the
+    // desktop picture-uri point at our blurred copies; the originals are
+    // remembered in wallpaper.json. A fresh user-set wallpaper (not one
+    // of our blurred files) always wins as the new source.
+    _sourceWallpaperUris() {
+        let light = '', dark = '';
+        try {
+            light = this._backgroundSettings?.get_string('picture-uri') || '';
+            dark = this._backgroundSettings?.settings_schema.has_key('picture-uri-dark')
+                ? this._backgroundSettings.get_string('picture-uri-dark') || light
+                : light;
+        } catch (e) {
+            /* no background settings */
+        }
+        if (this._wallpaperBlurEnabled()) {
+            const state = readJson(WALLPAPER_STATE);
+            const isBlurred = u => !!u && u.includes('/themedeck/blurred/');
+            if (state?.sourceLight && isBlurred(light))
+                return { light: state.sourceLight, dark: state.sourceDark || state.sourceLight };
+        }
+        return { light, dark };
+    }
+
+    // Blurred copy via extreme downscale + smooth upscale: detail is
+    // softened, average colours are preserved. Cached by source
+    // size+mtime under ~/.local/share/themedeck/blurred/.
+    _blurredWallpaperFile(uri) {
+        try {
+            const path = uri.startsWith('file://')
+                ? GLib.filename_from_uri(uri)[0] : uri;
+            const file = Gio.File.new_for_path(path);
+            const info = file.query_info('standard::size,time::modified',
+                Gio.FileQueryInfoFlags.NONE, null);
+            const stamp = info.get_modification_date_time();
+            const key = `${info.get_size()}-${stamp ? stamp.to_unix() : 0}`;
+            const dir = GLib.build_filenamev([
+                HOME, '.local', 'share', 'themedeck', 'blurred']);
+            GLib.mkdir_with_parents(dir, 0o755);
+            const base = GLib.path_get_basename(path).replace(/\.[^.]+$/, '');
+            const out = GLib.build_filenamev([dir, `${base}-${key}.jpg`]);
+            if (Gio.File.new_for_path(out).query_exists(null))
+                return GLib.filename_to_uri(out, null)[0];
+            const small = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 64, 64, true);
+            const targetW = 1280;
+            const targetH = Math.max(1, Math.round(
+                targetW * small.get_height() / Math.max(1, small.get_width())));
+            const big = small.scale_simple(targetW, targetH,
+                GdkPixbuf.InterpType.BILINEAR);
+            big.savev(out, 'jpeg', ['quality'], ['90']);
+            return GLib.filename_to_uri(out, null)[0];
+        } catch (e) {
+            logError(e);
+            return null;
+        }
+    }
+
+    _applyBlurredBackground(lightUri, darkUri) {
+        if (!lightUri || !this._backgroundSettings)
+            return;
+        const blurredLight = this._blurredWallpaperFile(lightUri);
+        if (!blurredLight)
+            return;
+        const blurredDark = darkUri && darkUri !== lightUri
+            ? this._blurredWallpaperFile(darkUri) || blurredLight
+            : blurredLight;
+        try {
+            const state = readJson(WALLPAPER_STATE) || {};
+            state.sourceLight = lightUri;
+            state.sourceDark = darkUri || lightUri;
+            writeJsonAtomic(WALLPAPER_STATE, state);
+        } catch (e) {
+            /* best effort */
+        }
+        this._internalBgChange = true;
+        try {
+            this._backgroundSettings.set_string('picture-uri', blurredLight);
+            if (this._backgroundSettings.settings_schema.has_key('picture-uri-dark'))
+                this._backgroundSettings.set_string('picture-uri-dark', blurredDark);
+        } catch (e) {
+            logError(e);
+        }
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
+            this._internalBgChange = false;
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _restoreWallpaperBackground() {
+        const state = readJson(WALLPAPER_STATE);
+        if (!state?.sourceLight || !this._backgroundSettings)
+            return;
+        this._internalBgChange = true;
+        try {
+            this._backgroundSettings.set_string('picture-uri', state.sourceLight);
+            if (state.sourceDark &&
+                this._backgroundSettings.settings_schema.has_key('picture-uri-dark'))
+                this._backgroundSettings.set_string('picture-uri-dark', state.sourceDark);
+        } catch (e) {
+            logError(e);
+        }
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
+            this._internalBgChange = false;
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _currentWallpaperUri() {
         if (!this._backgroundSettings || !this._accentSettings)
             return '';
+        const src = this._sourceWallpaperUris();
         const scheme = this._accentSettings.get_string('color-scheme');
-        if (scheme === 'prefer-dark' &&
-            this._backgroundSettings.settings_schema.has_key('picture-uri-dark') &&
-            this._backgroundSettings.get_string('picture-uri-dark')) {
-            return this._backgroundSettings.get_string('picture-uri-dark');
-        }
-        return this._backgroundSettings.get_string('picture-uri');
+        if (scheme === 'prefer-dark' && src.dark)
+            return src.dark;
+        return src.light;
     }
 
     _onWallpaperChanged() {
+        if (this._internalBgChange)
+            return; // our own blurred-background switch, not a user change
         if (!this._wallpaperMode || !this._indicator)
             return;
         if (this._busy) {
@@ -1351,10 +1554,14 @@ export default class ThemeDeckExtension extends Extension {
         }
         this._wallpaperMode = on;
         prefSetBool(this._prefs, 'wallpaper-mode', on);
+        this._syncPanelTintSlider();
         if (on)
             this._applyWallpaper();
-        else if (restore && state.lastTheme)
-            this._apply(state.lastTheme);
+        else {
+            this._restoreWallpaperBackground();
+            if (restore && state.lastTheme)
+                this._apply(state.lastTheme);
+        }
     }
 
     _applyWallpaper(only = null) {
@@ -1374,7 +1581,10 @@ export default class ThemeDeckExtension extends Extension {
         const accentHex = accentName ? ACCENT_HEX[accentName] : null;
         if (accentHex)
             argv.push('--accent-hex', accentHex, '--name', 'GNOME');
-        this._runInstall(argv, 'Wallpaper', only ? { only } : {});
+        const opts = { wallpaperUris: this._sourceWallpaperUris() };
+        if (only)
+            opts.only = only;
+        this._runInstall(argv, 'Wallpaper', opts);
     }
 
     // Panel-menu "Apply to" toggles, mirroring Preferences: ON installs just
@@ -1581,6 +1791,10 @@ export default class ThemeDeckExtension extends Extension {
                 prefSetString(this._prefs, 'last-theme', this._current.terminal);
             invalidateRepoCache();
             this._paletteColorCache?.clear();
+            if (ok && !isUninstallRun && this._wallpaperMode &&
+                opts.wallpaperUris && this._wallpaperBlurEnabled())
+                this._applyBlurredBackground(opts.wallpaperUris.light,
+                    opts.wallpaperUris.dark);
             this._expectedAccent = this._accentSettings?.get_string('accent-color')
                 ?? this._expectedAccent;
             this._lastColorScheme = this._accentSettings?.get_string('color-scheme')
