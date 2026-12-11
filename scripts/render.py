@@ -1405,6 +1405,17 @@ def tweak_headerbar_colors(out_dir, hb_hex, ansi1_hex=None, ansi2_hex=None,
         gtk4_subs.append(
             (r'(@define-color destructive_bg_color )[^;]+;',
              r'\g<1>' + ansi1_hex + ';'))
+        gtk4_subs.append(
+            (r'(@define-color error_color )#[0-9A-Fa-f]{6}',
+             r'\g<1>' + ansi1_hex))
+    if ansi2_hex:
+        gtk4_subs.append(
+            (r'(@define-color success_color )#[0-9A-Fa-f]{6}',
+             r'\g<1>' + ansi2_hex))
+    if ansi3_hex:
+        gtk4_subs.append(
+            (r'(@define-color warning_color )#[0-9A-Fa-f]{6}',
+             r'\g<1>' + ansi3_hex))
     sub_file(os.path.join(out_dir, "gtk-4.0", "gtk.css"), gtk4_subs)
     if ansi1_hex:
         # GTK3 resolves destructive buttons from Adwaita's literal red;

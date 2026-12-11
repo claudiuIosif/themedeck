@@ -141,6 +141,23 @@
 @define-color popover_bg_color #454C55;
 @define-color popover_fg_color white;
 @define-color popover_shade_color RGB(0 0 0 / 25%);
+
+/* Legacy GTK3 colour names. Chromium/Brave's GTK theme integration queries
+   these (theme_bg/base/text/selected, borders, insensitive_*) from the
+   GTK4 theme; without them the omnibox and text fields fall back to
+   Adwaita's neutral greys instead of the palette. */
+@define-color theme_bg_color #1E2229;
+@define-color theme_fg_color #BBBBBB;
+@define-color theme_text_color #BBBBBB;
+@define-color theme_base_color #21252B;
+@define-color theme_selected_bg_color #ED1515;
+@define-color theme_selected_fg_color #FFFFFF;
+@define-color borders shade(#1E2229, 0.7);
+@define-color insensitive_fg_color alpha(#BBBBBB, 0.55);
+@define-color insensitive_bg_color shade(#1E2229, 1.25);
+@define-color insensitive_base_color shade(#21252B, 1.15);
+@define-color menu_color #21252B;
+@define-color link_color #1D99F3;
 @define-color thumbnail_bg_color #454C55;
 @define-color thumbnail_fg_color white;
 @define-color shade_color RGB(0 0 0 / 25%);
