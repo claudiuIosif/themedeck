@@ -250,6 +250,12 @@ window.ssd decoration {
   color: #FFFFFF;
 }
 
+/* Window frame border (decoration node) blends into the window background
+   instead of a dark line around floating CSD windows. */
+decoration {
+  border-color: transparent;
+}
+
 /* Flat/titlebar buttons stay transparent (see GTK3 stylesheet). */
 button.flat,
 button.titlebutton {
