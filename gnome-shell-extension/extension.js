@@ -584,6 +584,7 @@ export default class ThemeDeckExtension extends Extension {
                         if (!this._indicator)
                             return;
                         this._syncPanelBlur();
+                        this._syncDockBlur();
                         if (prefBool(this._prefs, 'theme-blur', false))
                             this._trackPopupMenusBlur();
                         else
@@ -612,6 +613,7 @@ export default class ThemeDeckExtension extends Extension {
                                 if (gen !== this._enableGen || !this._indicator)
                                     return GLib.SOURCE_REMOVE;
                                 this._syncPanelBlur();
+                                this._syncDockBlur();
                                 this._refreshPopupBlurs();
                                 if (this._wallpaperMode)
                                     this._applyWallpaper();
@@ -739,6 +741,7 @@ export default class ThemeDeckExtension extends Extension {
 
         this._syncPanelBlur();
         this._trackPopupMenusBlur();
+        this._syncDockBlur();
 
         // A real disable ran uninstall.sh --keep-state and restored the default
         // GNOME theme; re-enabling the extension should bring the stored theme
@@ -869,6 +872,7 @@ export default class ThemeDeckExtension extends Extension {
             }
         }
         this._teardownPanelBlur();
+        this._teardownDockBlur();
         this._teardownPopupBlurs();
         if (this._endSessionId) {
             try {
@@ -1344,6 +1348,94 @@ export default class ThemeDeckExtension extends Extension {
             }
             this._panelBlurActor = null;
         }
+    }
+
+    // Dash to Dock gets the same native treatment as the panel: a
+    // BACKGROUND-mode blur actor below its container, geometry-synced
+    // while it lives. The dock actor is found by name in the uiGroup
+    // tree (DTD may load after us, so this is re-run on every
+    // blur-setting change, not only at enable).
+    _findDockActor() {
+        try {
+            const ui = Main.layoutManager?.uiGroup;
+            const search = (actor, depth) => {
+                if (!actor || depth > 5)
+                    return null;
+                if (actor.name === 'dashtodockContainer')
+                    return actor;
+                for (const child of actor.get_children()) {
+                    const found = search(child, depth + 1);
+                    if (found)
+                        return found;
+                }
+                return null;
+            };
+            return search(ui, 0);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    _syncDockBlur() {
+        this._teardownDockBlur();
+        if (!prefBool(this._prefs, 'theme-blur', false))
+            return;
+        if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
+            return;
+        try {
+            const dock = this._findDockActor();
+            if (!dock)
+                return;
+            const effect = this._makeNativeBlurEffect(this._blurRadius());
+            if (!effect)
+                return;
+            const actor = new Clutter.Actor({
+                name: 'themedeck-dock-blur', reactive: false,
+            });
+            actor.add_effect(effect);
+            const parent = dock.get_parent();
+            if (!parent)
+                return;
+            parent.insert_child_below(actor, dock);
+            this._dockBlurActor = actor;
+            this._dockBlurTarget = dock;
+            this._syncBlurActorGeometry(actor, dock);
+            this._dockBlurAllocId = dock.connect('allocation-changed',
+                () => this._syncBlurActorGeometry(this._dockBlurActor, dock));
+            this._dockBlurDestroyId = dock.connect('destroy',
+                () => this._teardownDockBlur());
+        } catch (e) {
+            logError(e);
+            this._dockBlurActor = null;
+        }
+    }
+
+    _teardownDockBlur() {
+        if (this._dockBlurAllocId) {
+            try {
+                this._dockBlurTarget?.disconnect(this._dockBlurAllocId);
+            } catch (e) {
+                /* dock gone */
+            }
+            this._dockBlurAllocId = 0;
+        }
+        if (this._dockBlurDestroyId) {
+            try {
+                this._dockBlurTarget?.disconnect(this._dockBlurDestroyId);
+            } catch (e) {
+                /* dock gone */
+            }
+            this._dockBlurDestroyId = 0;
+        }
+        if (this._dockBlurActor) {
+            try {
+                this._dockBlurActor.destroy();
+            } catch (e) {
+                /* already gone */
+            }
+            this._dockBlurActor = null;
+        }
+        this._dockBlurTarget = null;
     }
 
     _syncIconVisibility() {

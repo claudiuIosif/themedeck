@@ -2114,7 +2114,8 @@ def main():
                 f"#panel {{ background-color: rgba({_r},{_g},{_b},{_panel_a:.2f}); "
                 f"backdrop-filter: blur({_brad}px) saturate({_bsat}%); }}\n"
                 f".popup-menu-content, .datemenu-menu, .quick-settings, .modal-dialog, "
-                f".app-folder-dialog, .quick-toggle:not(:checked), .message {{ background-color: "
+                f".app-folder-dialog, .quick-toggle:not(:checked), .message, "
+                f"#dashtodockContainer .dash-background, #overviewGroup {{ background-color: "
                 f"rgba({_r},{_g},{_b},{_menu_a:.2f}); "
                 f"backdrop-filter: blur({_brad + 4}px) saturate({_bsat}%); }}\n")
 
