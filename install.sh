@@ -706,18 +706,34 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -z "$BLUR_INTENSITY" && -n "${THEMEDECK_BLUR_INTENSITY:-}" ]] && \
   BLUR_INTENSITY="$THEMEDECK_BLUR_INTENSITY"
 if [[ -z "$BLUR" || -z "$BLUR_INTENSITY" ]]; then
-  _td_schema="$HOME/.local/share/gnome-shell/extensions/themedeck@local/schemas"
-  if [[ -d "$_td_schema" ]]; then
+  # Read the stored values straight from dconf: schema-independent, so
+  # this also works mid dev/apply cycle, when the uninstall step has
+  # already deleted the installed extension (and its schemas dir).
+  if command -v dconf >/dev/null 2>&1; then
     if [[ -z "$BLUR" ]]; then
-      _b="$(GSETTINGS_SCHEMA_DIR="$_td_schema" gsettings get \
-        org.gnome.shell.extensions.themedeck theme-blur 2>/dev/null || true)"
+      _b="$(dconf read /org/gnome/shell/extensions/themedeck/theme-blur 2>/dev/null || true)"
       [[ "$_b" == true ]] && BLUR=1
       [[ "$_b" == false ]] && BLUR=0
     fi
     if [[ -z "$BLUR_INTENSITY" ]]; then
-      _bi="$(GSETTINGS_SCHEMA_DIR="$_td_schema" gsettings get \
-        org.gnome.shell.extensions.themedeck blur-intensity 2>/dev/null || true)"
+      _bi="$(dconf read /org/gnome/shell/extensions/themedeck/blur-intensity 2>/dev/null || true)"
       [[ -n "$_bi" ]] && BLUR_INTENSITY="$_bi"
+    fi
+  fi
+  if [[ -z "$BLUR" || -z "$BLUR_INTENSITY" ]]; then
+    _td_schema="$HOME/.local/share/gnome-shell/extensions/themedeck@local/schemas"
+    if [[ -d "$_td_schema" ]]; then
+      if [[ -z "$BLUR" ]]; then
+        _b="$(GSETTINGS_SCHEMA_DIR="$_td_schema" gsettings get \
+          org.gnome.shell.extensions.themedeck theme-blur 2>/dev/null || true)"
+        [[ "$_b" == true ]] && BLUR=1
+        [[ "$_b" == false ]] && BLUR=0
+      fi
+      if [[ -z "$BLUR_INTENSITY" ]]; then
+        _bi="$(GSETTINGS_SCHEMA_DIR="$_td_schema" gsettings get \
+          org.gnome.shell.extensions.themedeck blur-intensity 2>/dev/null || true)"
+        [[ -n "$_bi" ]] && BLUR_INTENSITY="$_bi"
+      fi
     fi
   fi
   unset _td_schema _b _bi
