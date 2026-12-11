@@ -1137,7 +1137,7 @@ export default class ThemeDeckExtension extends Extension {
             gear.set_child(new St.Icon({
                 icon_name: 'preferences-system-symbolic',
                 style_class: 'popup-menu-icon',
-                icon_size: 16,
+                icon_size: 24,
             }));
             gear.visible = Main.sessionMode.allowSettings;
             gear.connect('clicked', () => {
