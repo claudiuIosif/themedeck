@@ -233,6 +233,71 @@ window.ssd decoration {
   color: #FFFFFF;
 }
 
+/* Widget surfaces restated from the palette: Adwaita/libadwaita ship
+   literal neutral gradients and a fixed selection blue in places. */
+label selection,
+entry selection,
+row:selected,
+.view:selected {
+  background-color: #ED1515;
+}
+
+progressbar progress,
+scale trough progress {
+  background-color: #ED1515;
+  background-image: none;
+}
+
+progressbar trough,
+scale trough {
+  background-color: shade(#21252B, 0.8);
+  background-image: none;
+}
+
+button {
+  background-color: shade(#21252B, 1.35);
+  background-image: none;
+  border-color: shade(#21252B, 0.65);
+}
+
+button:hover {
+  background-color: shade(#21252B, 1.5);
+  background-image: none;
+}
+
+button:active,
+button:checked {
+  background-color: shade(#21252B, 0.9);
+  background-image: none;
+}
+
+button.suggested-action {
+  background-color: #ED1515;
+  background-image: none;
+}
+
+entry {
+  background-color: #21252B;
+  background-image: none;
+  border-color: shade(#21252B, 0.7);
+}
+
+scale slider {
+  background-color: shade(#BBBBBB, 0.8);
+}
+
+scrollbar slider {
+  background-color: shade(#BBBBBB, 0.45);
+  background-image: none;
+  border-color: transparent;
+}
+
+tooltip {
+  background-color: shade(#21252B, 1.3);
+  background-image: none;
+  border-color: shade(#21252B, 0.75);
+}
+
 /* Rows keep libadwaita's own surfaces: it handles hover, selected and
    backdrop states consistently. Overriding every row with one flat colour
    made them stay bright while an unfocused window dimmed. */
