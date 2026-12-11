@@ -118,6 +118,20 @@ treeview.view {
   background-color: @sidebar_bg_color;
 }
 
+/* Inline toolbars (e.g. the Disks volume-grid toolbar strip) and the Disks
+   volume grid blocks: foreground surfaces, not Adwaita neutral greys. The
+   grid's selected block keeps the app's accent gradient. */
+.inline-toolbar,
+#devtab-grid-toolbar {
+  background-color: shade(@theme_base_color, 1.35);
+  background-image: none;
+}
+
+.gnome-disk-utility-grid {
+  background-color: shade(@theme_base_color, 1.35);
+  background-image: none;
+}
+
 /* Adwaita's precompiled stylesheet hardcodes literal colors for most
    widgets (selection blue #15539e, neutral button gradients, #2d2d2d lists,
    grey switches/scrollbars). Our @define-color values only reach rules

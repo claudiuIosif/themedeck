@@ -60,6 +60,23 @@ treeview.view {
   background-image: none;
 }
 
+/* GNOME Disks volume grid: unselected blocks as raised foreground surfaces
+   (like libadwaita list rows), not flat background colour. The selected
+   block keeps the app's accent gradient. Doubled class beats the app's own
+   stylesheet by specificity (GTK3 has no !important). */
+.gnome-disk-utility-grid.gnome-disk-utility-grid {
+  background-color: shade(#21252B, 1.35);
+  background-image: none;
+}
+
+/* The grid's bottom toolbar strip (play/gear ... delete buttons) sits on
+   Adwaita's neutral inline-toolbar grey; make it the same foreground shade. */
+#devtab-grid-toolbar,
+.inline-toolbar {
+  background-color: shade(#21252B, 1.35);
+  background-image: none;
+}
+
 sidebar,
 .sidebar,
 .navigation-sidebar,
