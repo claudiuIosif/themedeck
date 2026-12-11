@@ -465,6 +465,27 @@ backup() {
     return 0
   fi
   if [[ -e "$f" || -L "$f" ]]; then
+    # Reuse the newest existing backup when it is identical to the
+    # current file. A clean uninstall wipes the manifest, so without
+    # this every dev apply cycle archived a fresh timestamped copy of
+    # the same restored original in ~/.config and Flatpak sandboxes.
+    local _latest="" _cand
+    for _cand in "$f".bak.*; do
+      [[ -e "$_cand" || -L "$_cand" ]] || continue
+      [[ "$_cand" > "$_latest" ]] && _latest="$_cand"
+    done
+    if [[ -n "$_latest" ]]; then
+      if [[ -L "$f" && -L "$_latest" && "$(readlink "$f")" == "$(readlink "$_latest")" ]]; then
+        printf '%s|%s\n' "$f" "$_latest" >> "$MANIFEST"
+        return 0
+      elif [[ -f "$f" && -f "$_latest" ]] && cmp -s "$f" "$_latest"; then
+        printf '%s|%s\n' "$f" "$_latest" >> "$MANIFEST"
+        return 0
+      elif [[ -d "$f" && -d "$_latest" ]] && diff -qr --exclude=icon-theme.cache "$f" "$_latest" >/dev/null 2>&1; then
+        printf '%s|%s\n' "$f" "$_latest" >> "$MANIFEST"
+        return 0
+      fi
+    fi
     local b="$f.bak.$TS"
     cp -a "$f" "$b"
     printf '%s|%s\n' "$f" "$b" >> "$MANIFEST"
@@ -842,8 +863,6 @@ if component_enabled icons; then
     if [[ -z "$_icon_broken" && -d "$ICON_DIR" && -f "$STAGE/icons/$ICON/.themedeck-stamp" && \
           -f "$ICON_DIR/.themedeck-stamp" ]] && \
        cmp -s "$STAGE/icons/$ICON/.themedeck-stamp" "$ICON_DIR/.themedeck-stamp"; then
-      log "4/16  Papirus icons ($ICON) - already up to date"
-    elif [[ -z "$_icon_broken" && -d "$ICON_DIR" ]] && diff -qr --exclude=icon-theme.cache --exclude=.themedeck-stamp "$STAGE/icons/$ICON" "$ICON_DIR" >/dev/null 2>&1; then
       log "4/16  Papirus icons ($ICON) - already up to date"
     else
       CHANGED=1

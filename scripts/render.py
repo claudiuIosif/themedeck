@@ -1008,7 +1008,7 @@ def _accent_pairs_from_texts(texts, accent_hex):
     return pairs
 
 
-def _walk_follow(base):
+def _walk_follow(base, only_dirs=None):
     """Yield (dirpath, filenames) following symlinked dirs.
 
     Papirus-Dark is mostly symlinks into ../Papirus (whole size dirs), so
@@ -1017,8 +1017,15 @@ def _walk_follow(base):
     alias paths (e.g. 64x64 -> 48x48) is visited under both paths, because
     the overlay must contain a recoloured file at every alias path -
     otherwise that size falls back to the unrecoloured base via Inherits.
+
+    ``only_dirs`` prunes the descent: below the top-level size dirs only
+    subdirs with those names are entered. Icon generation only ever looks
+    at places/mimetypes/actions, so this cuts an 86k-entry Papirus walk
+    (apps, categories, devices, panel, status, ...) down to the folders
+    that can actually contain folder icons - without their file lists,
+    colours, or the resulting overlay changing at all.
     """
-    def rec(folder, ancestors):
+    def rec(folder, ancestors, depth):
         try:
             st = os.stat(folder)
         except OSError:
@@ -1036,6 +1043,9 @@ def _walk_follow(base):
         for entry in entries:
             try:
                 if entry.is_dir(follow_symlinks=True):
+                    if only_dirs is not None and depth >= 1 \
+                            and entry.name not in only_dirs:
+                        continue
                     dirs.append(entry.path)
                 elif entry.is_file(follow_symlinks=True):
                     files.append(entry.name)
@@ -1043,9 +1053,9 @@ def _walk_follow(base):
                 continue
         yield folder, files
         for d in dirs:
-            yield from rec(d, ancestors)
+            yield from rec(d, ancestors, depth + 1)
 
-    yield from rec(base, frozenset())
+    yield from rec(base, frozenset(), 0)
 
 
 def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
@@ -1067,6 +1077,7 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
             break
     if not base:
         return False
+    _icon_dirs = {"places", "mimetypes", "actions", "status"}
     if os.path.exists(dst):
         shutil.rmtree(dst)
     os.makedirs(dst)
@@ -1116,7 +1127,7 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     # Pass 1: collect every folder SVG (through symlinked size dirs, which
     # is where Papirus keeps most of them) for colour sampling.
     svg_entries = []
-    for folder, files in _walk_follow(base):
+    for folder, files in _walk_follow(base, only_dirs=_icon_dirs):
         for name in files:
             if not name.endswith(".svg") or not _is_folder_name(name, name[:-4]):
                 continue
@@ -1150,7 +1161,7 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     # per-size PNGs in Papirus-style sets) must match the recoloured SVGs:
     # shift the hue of saturated pixels to the accent, keeping lightness -
     # the same trade the SVG pairs make. Only folder icons, only in places/.
-    for folder, files in _walk_follow(base):
+    for folder, files in _walk_follow(base, only_dirs=_icon_dirs):
         if os.path.basename(folder) != "places":
             continue
         for name in files:
