@@ -1498,7 +1498,7 @@ def tweak_headerbar_colors(out_dir, hb_hex, ansi1_hex=None, ansi2_hex=None,
     gtk4_subs = [
         define,
         card_define,
-        (r'(headerbar,\s*window > headerbar,.*?background-color:\s*)#[0-9A-Fa-f]{6}',
+        (r'(?s)(headerbar,\s*window > headerbar,.*?background-color:\s*)#[0-9A-Fa-f]{6}',
          r'\g<1>' + hb_hex),
     ] + shade_subs
     if ansi1_hex:

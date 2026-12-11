@@ -164,6 +164,18 @@
 @define-color scrollbar_outline_color RGB(0 0 0 / 95%);
 
 :root {
+  /* libadwaita >= 1.7 paints window/headerbar/sidebar surfaces from these
+     variables; pin them to our tokens so every surface the bar sits on
+     (sidebar below it, view beside it) follows the same palette values
+     instead of libadwaita's stock greys or derived mixes. */
+  --window-bg-color: @window_bg_color;
+  --view-bg-color: @view_bg_color;
+  --headerbar-bg-color: @headerbar_bg_color;
+  --sidebar-bg-color: @headerbar_bg_color;
+  --secondary-sidebar-bg-color: @headerbar_bg_color;
+  --headerbar-backdrop-color: @headerbar_backdrop_color;
+  --sidebar-backdrop-color: @headerbar_backdrop_color;
+  --secondary-sidebar-backdrop-color: @headerbar_backdrop_color;
   --destructive-color: #f66151;
   --success-color: #8ff0a4;
   --warning-color: #f6d32d;
@@ -240,12 +252,17 @@ window > headerbar,
 .adw-header-bar,
 .navigation-sidebar,
 window > .navigation-sidebar,
+.sidebar,
 /* Mutter SSD titlebars are styled through the GTK3 theme, but keep the
    same selectors here for GTK4-based decoration contexts. */
 window.ssd headerbar.titlebar,
 decoration.ssd,
 window.ssd decoration {
-  background-color: #3A4049;
+  /* Token reference, not a hex literal: tweak_headerbar_colors rewrites
+     the @headerbar_bg_color definition per palette, and the rule must
+     follow it exactly (its old regex rewrite never matched across the
+     multi-line selector, leaving bar and sidebar on different colours). */
+  background-color: @headerbar_bg_color;
   background-image: none;
   color: #FFFFFF;
 }
