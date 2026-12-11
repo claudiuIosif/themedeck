@@ -1081,6 +1081,72 @@ export default class ThemeDeckExtension extends Extension {
     // this is what actually produces the panel blur; the CSS alpha
     // tint from the shell theme sits on top of it. Every failure path
     // degrades to no actor (translucent CSS look only).
+    _blurSmallWidth() {
+        const i = prefDouble(this._prefs, 'blur-intensity', 0.5);
+        return Math.max(24, Math.min(320, Math.round(320 - 288 * i)));
+    }
+
+    // Pre-blurred wallpaper texture (downscale/upscale via GdkPixbuf),
+    // cached by source stat + downscale width + monitor size. Plain
+    // JS/GdkPixbuf only - no native background objects to crash on,
+    // and the texture is drawn once (potato-cheap per frame).
+    _blurredWallpaperFile() {
+        try {
+            const uri = this._currentWallpaperUri();
+            if (!uri)
+                return null;
+            const path = uri.startsWith('file://')
+                ? GLib.filename_from_uri(uri)[0] : uri;
+            const file = Gio.File.new_for_path(path);
+            const info = file.query_info('standard::size,time::modified',
+                Gio.FileQueryInfoFlags.NONE, null);
+            const mon = Main.layoutManager?.primaryMonitor;
+            const mw = mon?.width ?? global.stage.width;
+            const mh = mon?.height ?? global.stage.height;
+            const smallW = this._blurSmallWidth();
+            const stamp = info.get_modification_date_time();
+            const key = `${smallW}-${mw}x${mh}-${info.get_size()}-${stamp ? stamp.to_unix() : 0}`;
+            const dir = GLib.build_filenamev([
+                HOME, '.local', 'share', 'themedeck', 'blurred-gen']);
+            GLib.mkdir_with_parents(dir, 0o755);
+            const out = GLib.build_filenamev([dir, `blur-${key}.jpg`]);
+            if (Gio.File.new_for_path(out).query_exists(null))
+                return GLib.filename_to_uri(out, null)[0];
+            const probe = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                path, 64, 64, true);
+            const smallH = Math.max(1, Math.round(
+                smallW * probe.get_height() / Math.max(1, probe.get_width())));
+            const small = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                path, smallW, smallH, true);
+            const big = small.scale_simple(mw, mh,
+                GdkPixbuf.InterpType.BILINEAR);
+            big.savev(out, 'jpeg', ['quality'], ['88']);
+            return GLib.filename_to_uri(out, null)[0];
+        } catch (e) {
+            logError(e);
+            return null;
+        }
+    }
+
+    _applyStaticBlurImage(container) {
+        try {
+            const uri = this._blurredWallpaperFile();
+            if (uri && container?._tdBg)
+                container._tdBg.set_style(
+                    `background-image: url("${uri}");`);
+        } catch (e) {
+            /* actor gone */
+        }
+    }
+
+    _refreshStaticBackgrounds() {
+        for (const c of [this._panelBlurActor, this._dockBlurActor,
+                         this._popupBlurActor]) {
+            if (c)
+                this._applyStaticBlurImage(c);
+        }
+    }
+
     _makeStaticBlurContainer(name, radius, target = null) {
         let monitorIndex = 0;
         try {
