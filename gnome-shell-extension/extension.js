@@ -4,7 +4,6 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -583,12 +582,6 @@ export default class ThemeDeckExtension extends Extension {
                         // Blur CSS is baked in at render time; reapply.
                         if (!this._indicator)
                             return;
-                        this._syncPanelBlur();
-                        this._syncDockBlur();
-                        if (prefBool(this._prefs, 'theme-blur', false))
-                            this._trackPopupMenusBlur();
-                        else
-                            this._teardownPopupBlurs();
                         if (this._wallpaperMode)
                             this._applyWallpaper();
                         else if (this._current?.terminal)
@@ -605,22 +598,6 @@ export default class ThemeDeckExtension extends Extension {
                         if (!this._indicator)
                             return;
                         const gen = this._enableGen;
-                        // Live native preview while dragging: update the
-                        // panel/popup/dock blur radii immediately
-                        // (throttled), independent of the full reapply
-                        // debounced below.
-                        if (this._blurNativeTimer)
-                            GLib.source_remove(this._blurNativeTimer);
-                        this._blurNativeTimer = GLib.timeout_add(
-                            GLib.PRIORITY_DEFAULT, 100, () => {
-                                this._blurNativeTimer = 0;
-                                if (gen !== this._enableGen || !this._indicator)
-                                    return GLib.SOURCE_REMOVE;
-                                this._syncPanelBlur();
-                                this._syncDockBlur();
-                                this._refreshPopupBlurs();
-                                return GLib.SOURCE_REMOVE;
-                            });
                         if (this._blurTimer)
                             GLib.source_remove(this._blurTimer);
                         this._blurTimer = GLib.timeout_add(
@@ -628,9 +605,6 @@ export default class ThemeDeckExtension extends Extension {
                                 this._blurTimer = 0;
                                 if (gen !== this._enableGen || !this._indicator)
                                     return GLib.SOURCE_REMOVE;
-                                this._syncPanelBlur();
-                                this._syncDockBlur();
-                                this._refreshPopupBlurs();
                                 if (this._wallpaperMode)
                                     this._applyWallpaper();
                                 else if (this._current?.terminal)
@@ -755,9 +729,6 @@ export default class ThemeDeckExtension extends Extension {
                 }
             });
 
-        this._syncPanelBlur();
-        this._trackPopupMenusBlur();
-        this._syncDockBlur();
 
         // A real disable ran uninstall.sh --keep-state and restored the default
         // GNOME theme; re-enabling the extension should bring the stored theme
@@ -877,7 +848,7 @@ export default class ThemeDeckExtension extends Extension {
         // Invalidate every idle/timeout closure captured during enable().
         this._enableGen = (this._enableGen || 0) + 1;
         for (const field of ['_restoreIdleId', '_markerIdleId', '_markerRetryId',
-                             '_applyingWatchdog', '_installWatchdog', '_blurNativeTimer']) {
+                             '_applyingWatchdog', '_installWatchdog']) {
             if (this[field]) {
                 try {
                     GLib.source_remove(this[field]);
@@ -887,9 +858,6 @@ export default class ThemeDeckExtension extends Extension {
                 this[field] = 0;
             }
         }
-        this._teardownPanelBlur();
-        this._teardownDockBlur();
-        this._teardownPopupBlurs();
         if (this._endSessionId) {
             try {
                 Gio.DBus.session.signal_unsubscribe(this._endSessionId);
@@ -1074,469 +1042,6 @@ export default class ThemeDeckExtension extends Extension {
         invalidateRepoCache();
         // Settings signals are disconnected above; drop the object last.
         this._prefs = null;
-    }
-
-    // Native panel blur (no external extension): a Shell.BlurEffect in
-    // BACKGROUND mode on a transparent actor inserted directly below
-    // Main.panel, so it blurs whatever is behind the top bar. St CSS
-    // backdrop-filter is ignored by some Shell versions for actors, so
-    // this is what actually produces the panel blur; the CSS alpha
-    // tint from the shell theme sits on top of it. Every failure path
-    // degrades to no actor (translucent CSS look only).
-    _makeNativeBlurEffect(radius) {
-        // GNOME 51 renamed the enum to Shell.BlurMode (BACKGROUND/ACTOR)
-        // and the property to `radius`; older shells used other names.
-        // A wrong guess here used to silently produce an ACTOR-mode,
-        // radius-0 (invisible) effect - hence no blur anywhere despite
-        // the actors existing. Try the spellings, then force the real
-        // values through the setters after construction.
-        const modeBg = Shell.BlurMode?.BACKGROUND ?? Shell.BlurEffectMode?.BACKGROUND;
-        const attempts = [];
-        if (modeBg !== undefined)
-            attempts.push({ mode: modeBg, radius, brightness: 1.0 });
-        attempts.push({ radius, brightness: 1.0 });
-        attempts.push({ blur_radius: radius, brightness: 1.0 });
-        attempts.push({ sigma: Math.max(1, radius / 2), brightness: 1.0 });
-        for (const props of attempts) {
-            try {
-                const effect = new Shell.BlurEffect(props);
-                try {
-                    if (modeBg !== undefined)
-                        effect.mode = modeBg;
-                } catch (e) {
-                    /* setter absent on this Shell */
-                }
-                try {
-                    effect.radius = radius;
-                } catch (e) {
-                    /* older property spelling: constructor already set it */
-                }
-                try {
-                    effect.brightness = 1.0;
-                } catch (e) {
-                    /* optional */
-                }
-                return effect;
-            } catch (e) {
-                /* try the next property spelling */
-            }
-        }
-        return null;
-    }
-
-    _syncPanelBlur() {
-        this._teardownPanelBlur();
-        if (!prefBool(this._prefs, 'theme-blur', false) || !Main.panel)
-            return;
-        if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
-            return; // bottom of the slider: no native blur cost at all
-        try {
-            const effect = this._makeNativeBlurEffect(this._blurRadius());
-            if (!effect) {
-                if (!this._panelFxLogged) {
-                    this._panelFxLogged = true;
-                    logError(new Error(
-                        'ThemeDeck: Shell.BlurEffect unavailable for panel blur'));
-                }
-                return;
-            }
-            const actor = new Clutter.Actor({
-                name: 'themedeck-panel-blur', reactive: false,
-            });
-            actor.add_effect(effect);
-            // Insert below the panel's top-level uiGroup container, not
-            // into the panel's own (layout-managed) parent: a layout
-            // parent would allocate the blur actor a slot and fight
-            // our explicit geometry on every allocation-changed.
-            let container = Main.panel;
-            while (container.get_parent() &&
-                   container.get_parent() !== Main.layoutManager.uiGroup)
-                container = container.get_parent();
-            const parent = container.get_parent() || Main.panel.get_parent();
-            if (!parent)
-                return;
-            parent.insert_child_below(actor, container);
-            this._panelBlurActor = actor;
-            this._syncPanelBlurGeometry();
-            this._panelBlurAllocId = Main.panel.connect('allocation-changed',
-                () => this._syncPanelBlurGeometry());
-            this._panelBlurMonitorsId =
-                Main.layoutManager?.connect('monitors-changed',
-                    () => this._syncPanelBlurGeometry()) || 0;
-        } catch (e) {
-            logError(e);
-            this._panelBlurActor = null;
-        }
-    }
-
-    _blurRadius() {
-        // Same radius everywhere: round(intensity * 64), capped at 32px
-        // when the installer detected software rendering (it writes
-        // $STATE/blur-perf-cap). Matches the CSS radius exactly.
-        let r = Math.round(prefDouble(this._prefs, 'blur-intensity', 0.5) * 64);
-        try {
-            const capFile = Gio.File.new_for_path(GLib.build_filenamev([
-                HOME, '.local', 'share', 'themedeck', 'blur-perf-cap']));
-            if (capFile.query_exists(null))
-                r = Math.min(r, 32);
-        } catch (e) {
-            /* no cap file: uncapped */
-        }
-        return Math.max(2, r);
-    }
-
-    _syncBlurActorGeometry(blurActor, target) {
-        if (!blurActor || !target)
-            return;
-        try {
-            const [x, y] = target.get_transformed_position();
-            const box = target.get_allocation_box();
-            const w = box.x2 - box.x1, h = box.y2 - box.y1;
-            // Only touch the actor when geometry actually changed:
-            // unconditional set_size in an allocation-changed handler
-            // can fight the parent layout and spin repaints at 60fps.
-            if (blurActor.x !== x || blurActor.y !== y)
-                blurActor.set_position(x, y);
-            if (blurActor.width !== w || blurActor.height !== h)
-                blurActor.set_size(w, h);
-        } catch (e) {
-            /* target gone */
-        }
-    }
-
-    _syncPanelBlurGeometry() {
-        this._syncBlurActorGeometry(this._panelBlurActor, Main.panel);
-    }
-
-    // Same BACKGROUND-mode blur actor behind every panel popup menu
-    // (calendar/notifications, quick settings, ThemeDeck's own menu,
-    // system indicators): created on open, destroyed on close,
-    // geometry-synced while open. Menus present at enable time are
-    // tracked; anything failing here just leaves the CSS translucency.
-    _trackPopupMenusBlur() {
-        try {
-            const area = Main.panel?.statusArea;
-            if (!area)
-                return;
-            if (!this._popupBlurMenus)
-                this._popupBlurMenus = new Map();
-            // Quick Settings / aggregate menu objects nest their PopupMenu
-            // at different depths per Shell version (entry.menu,
-            // entry._quickSettingsMenu, menu._quickSettingsMenu, ...),
-            // so collect every candidate shape and dedupe.
-            const candidates = new Set();
-            const collect = entry => {
-                if (!entry)
-                    return;
-                for (const menu of [entry.menu, entry._menu,
-                                    entry._quickSettingsMenu,
-                                    entry.quickSettingsMenu,
-                                    entry.menu?._quickSettingsMenu,
-                                    entry.menu?.quickSettingsMenu])
-                    if (menu?.actor && menu.connect)
-                        candidates.add(menu);
-            };
-            // statusArea is a Map on newer Shells, a plain object on older
-            // ones; Object.values() on a Map yields nothing (the bug that
-            // left Quick Settings untracked), so normalize first.
-            const entries = area instanceof Map
-                ? [...area.values()] : Object.values(area);
-            for (const entry of entries)
-                collect(entry);
-            const byKey = key => area instanceof Map ? area.get(key) : area[key];
-            collect(byKey('quickSettings'));
-            collect(byKey('aggregateMenu'));
-            collect(byKey('dateMenu'));
-            let tracked = 0;
-            for (const menu of candidates) {
-                if (!this._popupBlurMenus.has(menu)) {
-                    this._trackOnePopupBlur(menu);
-                    tracked++;
-                }
-            }
-            // Generic catch-all: the panel PopupMenuManager reports every
-            // popup open/close (Quick Settings included, whatever object
-            // shape it lives under this Shell version). Entries created
-            // here are deduped against the enumerated ones above.
-            try {
-                const mgr = Main.panel?.menuManager;
-                if (mgr && !this._popupMgrId) {
-                    this._popupMgrId = mgr.connect('open-state-changed',
-                        (_m, menu, open) => {
-                            try {
-                                if (!menu?.actor)
-                                    return;
-                                let entry = this._popupBlurMenus.get(menu);
-                                if (open) {
-                                    if (!entry) {
-                                        entry = { menu, actor: null, allocId: 0, openId: 0, retried: false };
-                                        this._popupBlurMenus.set(menu, entry);
-                                    }
-                                    this._showPopupBlur(entry);
-                                } else if (entry) {
-                                    this._hidePopupBlur(entry);
-                                }
-                            } catch (e) {
-                                logError(e);
-                            }
-                        });
-                }
-            } catch (e) {
-                logError(e);
-            }
-            if (tracked)
-                log(`ThemeDeck: popup blur tracking ${this._popupBlurMenus.size} menu(s)`);
-        } catch (e) {
-            logError(e);
-        }
-    }
-
-    _trackOnePopupBlur(menu) {
-        const entry = { menu, actor: null, allocId: 0, openId: 0, retried: false };
-        try {
-            entry.openId = menu.connect('open-state-changed', (_m, open) => {
-                if (open)
-                    this._showPopupBlur(entry);
-                else
-                    this._hidePopupBlur(entry);
-            });
-            this._popupBlurMenus.set(menu, entry);
-        } catch (e) {
-            logError(e);
-        }
-    }
-
-    _showPopupBlur(entry) {
-        this._hidePopupBlur(entry);
-        if (!prefBool(this._prefs, 'theme-blur', false))
-            return;
-        if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
-            return; // bottom of the slider: no native blur cost at all
-        const menu = entry.menu;
-        try {
-            const parent = menu.actor.get_parent();
-            if (!parent) {
-                if (!entry.retried) {
-                    entry.retried = true;
-                    GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                        entry.retried = false;
-                        if (menu.isOpen)
-                            this._showPopupBlur(entry);
-                        return GLib.SOURCE_REMOVE;
-                    });
-                }
-                return;
-            }
-            const effect = this._makeNativeBlurEffect(this._blurRadius());
-            if (!effect) {
-                if (!entry._fxLogged) {
-                    entry._fxLogged = true;
-                    logError(new Error(
-                        'ThemeDeck: Shell.BlurEffect unavailable for popup blur'));
-                }
-                return;
-            }
-            const actor = new Clutter.Actor({
-                name: 'themedeck-popup-blur', reactive: false,
-            });
-            actor.add_effect(effect);
-            parent.insert_child_below(actor, menu.actor);
-            entry.actor = actor;
-            this._syncBlurActorGeometry(actor, menu.actor);
-            entry.allocId = menu.actor.connect('allocation-changed',
-                () => this._syncBlurActorGeometry(entry.actor, menu.actor));
-            if (!entry._dbgLogged) {
-                entry._dbgLogged = true;
-                try {
-                    const [gx, gy] = menu.actor.get_transformed_position();
-                    const bx = menu.actor.get_allocation_box();
-                    log(`ThemeDeck: popup blur actor ${bx.x2 - bx.x1}x${bx.y2 - bx.y1} at ${gx},${gy} parent=${parent.name || '(unnamed)'}`);
-                } catch (e) {
-                    logError(e);
-                }
-            }
-            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                this._syncBlurActorGeometry(entry.actor, menu.actor);
-                return GLib.SOURCE_REMOVE;
-            });
-        } catch (e) {
-            logError(e);
-            entry.actor = null;
-        }
-    }
-
-    _hidePopupBlur(entry) {
-        if (entry.allocId) {
-            try {
-                entry.menu.actor.disconnect(entry.allocId);
-            } catch (e) {
-                /* menu gone */
-            }
-            entry.allocId = 0;
-        }
-        if (entry.actor) {
-            try {
-                entry.actor.destroy();
-            } catch (e) {
-                /* already gone */
-            }
-            entry.actor = null;
-        }
-    }
-
-    _refreshPopupBlurs() {
-        if (!this._popupBlurMenus)
-            return;
-        for (const entry of this._popupBlurMenus.values()) {
-            if (entry.actor) {
-                try {
-                    if (entry.menu.isOpen)
-                        this._showPopupBlur(entry);
-                } catch (e) {
-                    /* menu gone */
-                }
-            }
-        }
-    }
-
-    _teardownPopupBlurs() {
-        if (this._popupMgrId) {
-            try {
-                Main.panel?.menuManager?.disconnect(this._popupMgrId);
-            } catch (e) {
-                /* manager gone */
-            }
-            this._popupMgrId = 0;
-        }
-        if (!this._popupBlurMenus)
-            return;
-        for (const entry of this._popupBlurMenus.values()) {
-            this._hidePopupBlur(entry);
-            if (entry.openId) {
-                try {
-                    entry.menu.disconnect(entry.openId);
-                } catch (e) {
-                    /* menu gone */
-                }
-                entry.openId = 0;
-            }
-        }
-        this._popupBlurMenus.clear();
-    }
-
-    _teardownPanelBlur() {
-        if (this._panelBlurAllocId) {
-            try {
-                Main.panel?.disconnect(this._panelBlurAllocId);
-            } catch (e) {
-                /* panel gone */
-            }
-            this._panelBlurAllocId = 0;
-        }
-        if (this._panelBlurMonitorsId) {
-            try {
-                Main.layoutManager?.disconnect(this._panelBlurMonitorsId);
-            } catch (e) {
-                /* layout manager gone */
-            }
-            this._panelBlurMonitorsId = 0;
-        }
-        if (this._panelBlurActor) {
-            try {
-                this._panelBlurActor.destroy();
-            } catch (e) {
-                /* already gone */
-            }
-            this._panelBlurActor = null;
-        }
-    }
-
-    // Dash to Dock gets the same native treatment as the panel: a
-    // BACKGROUND-mode blur actor below its container, geometry-synced
-    // while it lives. The dock actor is found by name in the uiGroup
-    // tree (DTD may load after us, so this is re-run on every
-    // blur-setting change, not only at enable).
-    _findDockActor() {
-        try {
-            const ui = Main.layoutManager?.uiGroup;
-            const search = (actor, depth) => {
-                if (!actor || depth > 5)
-                    return null;
-                if (actor.name === 'dashtodockContainer')
-                    return actor;
-                for (const child of actor.get_children()) {
-                    const found = search(child, depth + 1);
-                    if (found)
-                        return found;
-                }
-                return null;
-            };
-            return search(ui, 0);
-        } catch (e) {
-            return null;
-        }
-    }
-
-    _syncDockBlur() {
-        this._teardownDockBlur();
-        if (!prefBool(this._prefs, 'theme-blur', false))
-            return;
-        if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
-            return;
-        try {
-            const dock = this._findDockActor();
-            if (!dock)
-                return;
-            const effect = this._makeNativeBlurEffect(this._blurRadius());
-            if (!effect)
-                return;
-            const actor = new Clutter.Actor({
-                name: 'themedeck-dock-blur', reactive: false,
-            });
-            actor.add_effect(effect);
-            const parent = dock.get_parent();
-            if (!parent)
-                return;
-            parent.insert_child_below(actor, dock);
-            this._dockBlurActor = actor;
-            this._dockBlurTarget = dock;
-            this._syncBlurActorGeometry(actor, dock);
-            this._dockBlurAllocId = dock.connect('allocation-changed',
-                () => this._syncBlurActorGeometry(this._dockBlurActor, dock));
-            this._dockBlurDestroyId = dock.connect('destroy',
-                () => this._teardownDockBlur());
-        } catch (e) {
-            logError(e);
-            this._dockBlurActor = null;
-        }
-    }
-
-    _teardownDockBlur() {
-        if (this._dockBlurAllocId) {
-            try {
-                this._dockBlurTarget?.disconnect(this._dockBlurAllocId);
-            } catch (e) {
-                /* dock gone */
-            }
-            this._dockBlurAllocId = 0;
-        }
-        if (this._dockBlurDestroyId) {
-            try {
-                this._dockBlurTarget?.disconnect(this._dockBlurDestroyId);
-            } catch (e) {
-                /* dock gone */
-            }
-            this._dockBlurDestroyId = 0;
-        }
-        if (this._dockBlurActor) {
-            try {
-                this._dockBlurActor.destroy();
-            } catch (e) {
-                /* already gone */
-            }
-            this._dockBlurActor = null;
-        }
-        this._dockBlurTarget = null;
     }
 
     _syncIconVisibility() {
