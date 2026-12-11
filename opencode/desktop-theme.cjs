@@ -91,5 +91,28 @@ module.exports = Plugin.define({
   setup(ctx) {
     for (const [id, label, accent, info] of accents)
       ctx.add(Theme, variant(id, label, accent, info))
+
+    // Auto-select the variant matching the ThemeDeck accent. The host
+    // registers plugin themes as "<plugin-id>:<variant-id>" (the plugin id
+    // is this directory's name) and persists the selection in localStorage;
+    // the theme provider also reacts to `storage` events, so setting the
+    // key + dispatching one applies it in this window too. Retry until the
+    // provider has applied it (dataset.theme is set on apply), because
+    // registration may finish after setup() runs.
+    const SELECTED_ID = "themedeck-desktop:__THEMEDECK_VARIANT__"
+    try {
+      let tries = 0
+      const attempt = () => {
+        try {
+          if (document.documentElement.dataset.theme === SELECTED_ID) return
+          localStorage.setItem("opencode-theme-id", SELECTED_ID)
+          window.dispatchEvent(new StorageEvent("storage", {
+            key: "opencode-theme-id", newValue: SELECTED_ID,
+          }))
+        } catch (e) { /* not a renderer window */ }
+        if (++tries < 25) setTimeout(attempt, 400)
+      }
+      attempt()
+    } catch (e) { /* nothing to select from */ }
   },
 })

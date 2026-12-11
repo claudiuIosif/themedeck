@@ -1172,7 +1172,7 @@ def current_gnome_accent_name():
     return out
 
 
-def rewrite_desktop_surfaces(path, term):
+def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
     """Point the OpenCode Desktop plugin surfaces at the palette colours.
 
     The plugin file is skipped by recolor_tree (so its accent variants keep
@@ -1227,6 +1227,19 @@ def rewrite_desktop_surfaces(path, term):
     for key, value in surfaces.items():
         text = re.sub(r'("%s": ")#[0-9A-Fa-f]{6}' % re.escape(key),
                       r'\g<1>' + value, text, count=1)
+    # Auto-select the variant matching the applied accent (the plugin's
+    # setup() switches opencode-theme-id to it on startup).
+    variant_id = "red"
+    variants = re.findall(
+        r'\["(\w+)",\s*"ThemeDeck \([^)]*\)",\s*"(#[0-9A-Fa-f]{6})"', text)
+    if preset and any(vid == preset for vid, _vacc in variants):
+        variant_id = preset
+    elif accent_hex:
+        for vid, vaccent in variants:
+            if vaccent.lower() == accent_hex.lower():
+                variant_id = vid
+                break
+    text = text.replace("__THEMEDECK_VARIANT__", variant_id)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(text)
 
@@ -1563,7 +1576,8 @@ def main():
             recolor_term, values["accent"],
             protect_accent=bool(args.accent or args.accent_hex)))
         rewrite_desktop_surfaces(
-            os.path.join(out, "opencode", "desktop-theme.cjs"), recolor_term)
+            os.path.join(out, "opencode", "desktop-theme.cjs"), recolor_term,
+            values["accent"], values.get("preset"))
 
     if args.wallpaper and not is_light:
         ensure_dark_text_contrast(

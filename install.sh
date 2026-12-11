@@ -870,7 +870,7 @@ if [[ -x /opt/OpenCode/ai.opencode ]] || [[ -d "$HOME/.config/opencode" ]]; then
     backup "$PLUG/gui-experimental.cjs"
     mkdir -p "$PLUG"
     cp -a "$STAGE/opencode/desktop-theme.cjs" "$PLUG/gui-experimental.cjs"
-    log "OpenCode Desktop: pick a ThemeDeck variant in Settings > Appearance > Theme (restart the app if it is running)"
+    log "OpenCode Desktop: the matching ThemeDeck variant auto-selects on app start (restart the app if it is running)"
     OC_CONFIG="$HOME/.config/opencode/opencode.json"
     backup "$OC_CONFIG"
     python3 - <<'PY' || warn "could not enable the Desktop theme plugin"
