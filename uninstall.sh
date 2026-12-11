@@ -423,6 +423,15 @@ if [[ $KEEP_STATE -eq 1 ]]; then
   fi
   echo "Restored. ThemeDeck settings kept."
 elif [[ -z "$ONLY" ]]; then
+  # install.sh links gtk-dark.css -> gtk.css without a backup when the
+  # path was already a symlink (or absent); remove our link on full
+  # uninstall so no installer-created files remain.
+  _dd="$HOME/.config/gtk-4.0/gtk-dark.css"
+  if [[ -L "$_dd" && "$(readlink "$_dd")" == "$HOME/.config/gtk-4.0/gtk.css" ]] && \
+     ! grep -qF -- "$_dd|" "$MANIFEST" 2>/dev/null; then
+    rm -f "$_dd"
+  fi
+  unset _dd
   rm -rf "$STATE"   # includes wallpaper.json and saved original settings
   echo "Done. Log out/in to apply."
 else
