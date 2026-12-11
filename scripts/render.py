@@ -2022,15 +2022,15 @@ def main():
         # with a saturated backdrop blur where the toolkit honours it
         # (GTK >= 4.22 backdrop-filter; St may ignore the property on
         # some Shell versions, leaving the translucent glass look).
-        # Performance-first strong blur: hide detail with opacity, not
-        # with a huge kernel. Radius caps at 64px (blur cost grows with
-        # radius - the old 240px/8% scaling was both see-through and the
-        # most expensive option, especially on llvmpipe/VMs); even at
-        # 100% surfaces stay 78% opaque, so the backdrop reads as a soft
-        # whiter colour wash instead of a transparent window.
+        # Performance-first strong blur: hide detail with a moderate
+        # radius (caps at 64px; blur cost grows with radius, worst on
+        # llvmpipe/VMs), but keep surfaces translucent enough that the
+        # blur actually shows - at 78-89% opacity the backdrop blur is
+        # buried (apps read solid, the earlier complaints), at 64% (max)
+        # it is plainly visible while still mostly palette-coloured.
         _brad = int(round(_blur_i * 64))
         _bsat = int(round(100 + 80 * _blur_i))
-        _alpha = 1.0 - 0.22 * _blur_i
+        _alpha = 1.0 - 0.36 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)
         _alpha_pop = min(0.96, _alpha + 0.06)
         _alpha_fg = min(0.97, _alpha + 0.08)
