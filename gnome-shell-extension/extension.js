@@ -1226,6 +1226,36 @@ export default class ThemeDeckExtension extends Extension {
                     tracked++;
                 }
             }
+            // Generic catch-all: the panel PopupMenuManager reports every
+            // popup open/close (Quick Settings included, whatever object
+            // shape it lives under this Shell version). Entries created
+            // here are deduped against the enumerated ones above.
+            try {
+                const mgr = Main.panel?.menuManager;
+                if (mgr && !this._popupMgrId) {
+                    this._popupMgrId = mgr.connect('open-state-changed',
+                        (_m, menu, open) => {
+                            try {
+                                if (!menu?.actor)
+                                    return;
+                                let entry = this._popupBlurMenus.get(menu);
+                                if (open) {
+                                    if (!entry) {
+                                        entry = { menu, actor: null, allocId: 0, openId: 0, retried: false };
+                                        this._popupBlurMenus.set(menu, entry);
+                                    }
+                                    this._showPopupBlur(entry);
+                                } else if (entry) {
+                                    this._hidePopupBlur(entry);
+                                }
+                            } catch (e) {
+                                logError(e);
+                            }
+                        });
+                }
+            } catch (e) {
+                logError(e);
+            }
             if (tracked)
                 log(`ThemeDeck: popup blur tracking ${this._popupBlurMenus.size} menu(s)`);
         } catch (e) {
@@ -1332,6 +1362,14 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _teardownPopupBlurs() {
+        if (this._popupMgrId) {
+            try {
+                Main.panel?.menuManager?.disconnect(this._popupMgrId);
+            } catch (e) {
+                /* manager gone */
+            }
+            this._popupMgrId = 0;
+        }
         if (!this._popupBlurMenus)
             return;
         for (const entry of this._popupBlurMenus.values()) {
