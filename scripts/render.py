@@ -1178,8 +1178,9 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
     The plugin file is skipped by recolor_tree (so its accent variants keep
     their own hues), which left every surface frozen on the static Breath
     values: the desktop app's bars looked identical for every palette.
-    Rewrite only the surface/text/border keys from the dark palette face;
-    accent, border-focus and syntax colours stay untouched.
+    Rewrite the surface/text/border keys, the dark palette roles
+    (neutral/ink/success/warning/error/interactive/diff) and the syntax
+    colours from the dark palette face; per-variant accent/info stay.
     """
     if not term or not os.path.exists(path):
         return
@@ -1189,6 +1190,7 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
     fg = parse_hex(term.get("Foreground", "#BBBBBB"))
     bright = parse_hex(term.get("Color15", "#FFFFFF"))
     muted = parse_hex(term.get("Color8", "#7F8C8D"))
+    ansi = [parse_hex(term.get("Color%d" % i, "#888888")) for i in range(16)]
 
     def w(weight):
         return to_hex(mix(bg, fg, weight))
@@ -1221,12 +1223,58 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
         "button-secondary-hover": w(0.23),
         "icon-base": to_hex(fg),
         "icon-hover": to_hex(bright),
+        # Syntax colours follow the palette ANSI slots, not Breath's.
+        "syntax-comment": adjust(to_hex(muted), to_hex(bg), 4.5),
+        "syntax-string": to_hex(ansi[2]),
+        "syntax-primitive": to_hex(ansi[4]),
+        "syntax-property": to_hex(ansi[3]),
+        "syntax-type": to_hex(ansi[5]),
+        "syntax-constant": to_hex(ansi[11]),
     }
     with open(path, encoding="utf-8") as handle:
         text = handle.read()
     for key, value in surfaces.items():
         text = re.sub(r'("%s": ")#[0-9A-Fa-f]{6}' % re.escape(key),
                       r'\g<1>' + value, text, count=1)
+    # Dark palette roles: the host derives the remaining CSS variables
+    # (state surfaces, interactive surfaces, window background) from these,
+    # so static Breath roles would clash with the palette even when the
+    # overridden surfaces match.
+    dark_roles = {
+        "neutral": surfaces["background-strong"],
+        "ink": to_hex(fg),
+        "success": to_hex(ansi[2]),
+        "warning": to_hex(ansi[3]),
+        "error": to_hex(ansi[1]),
+        "interactive": to_hex(ansi[4]),
+        "diffAdd": to_hex(ansi[2]),
+        "diffDelete": to_hex(ansi[1]),
+    }
+
+    def _fix_dark(match):
+        block = match.group(0)
+        for key, value in dark_roles.items():
+            block = re.sub(r'("%s": ")#[0-9A-Fa-f]{6}' % re.escape(key),
+                           r'\g<1>' + value, block, count=1)
+        return block
+
+    text = re.sub(r'"dark": \{\s*"palette": \{[^}]*\}',
+                  _fix_dark, text, count=1)
+    # Light palette: at least anchor neutral/ink to this palette's family.
+    light_roles = {
+        "neutral": to_hex(mix(fg, (255, 255, 255), 0.90)),
+        "ink": to_hex(bg),
+    }
+
+    def _fix_light(match):
+        block = match.group(0)
+        for key, value in light_roles.items():
+            block = re.sub(r'("%s": ")#[0-9A-Fa-f]{6}' % re.escape(key),
+                           r'\g<1>' + value, block, count=1)
+        return block
+
+    text = re.sub(r'"light": \{\s*"palette": \{[^}]*\}',
+                  _fix_light, text, count=1)
     # Auto-select the variant matching the applied accent (the plugin's
     # setup() switches opencode-theme-id to it on startup).
     variant_id = "red"
