@@ -1748,7 +1748,7 @@ def main():
     parser.add_argument("--blur", action="store_true",
                         help="coloured blur: translucent palette surfaces + backdrop-filter on Shell/GTK4 surfaces")
     parser.add_argument("--blur-intensity", type=float, default=None,
-                        help="blur strength 0..1 (implies --blur; 0.5 = 32px radius / 72%% alpha, 1 = 64px / 45%%)")
+                        help="blur strength 0..1 (implies --blur; 0.5 = 20px radius / 72%% alpha, 1 = 40px / 45%%, radius capped for performance)")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2023,13 +2023,16 @@ def main():
         # (GTK >= 4.22 backdrop-filter; St may ignore the property on
         # some Shell versions, leaving the translucent glass look).
         # Performance-first strong blur: hide detail with a moderate
-        # radius (caps at 64px; blur cost grows with radius, worst on
+        # radius (caps at 40px; blur cost grows with radius, worst on
         # llvmpipe/VMs), but keep surfaces translucent enough that the
         # blur actually shows - at 78-89% opacity the backdrop blur is
         # buried (apps read solid, the earlier complaints). 72% at the
         # midpoint / 45% at max keeps the blur plainly visible while
         # the palette colour still dominates the surface.
-        _brad = int(round(_blur_i * 64))
+        # backdrop-filter only on the window and popover/dialog surfaces:
+        # nested headerbar/sidebar/card filters re-blurred the already
+        # blurred window backdrop every frame for no visible gain.
+        _brad = int(round(_blur_i * 40))
         _bsat = int(round(100 + 80 * _blur_i))
         _alpha = 1.0 - 0.55 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)
@@ -2043,20 +2046,18 @@ def main():
                 f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_alpha * 100))}%, transparent);\n"
                 f"  backdrop-filter: blur({_brad}px) saturate({_bsat}%);\n}}\n"
                 "headerbar,\n.adw-header-bar {\n"
-                f"  background-color: color-mix(in srgb, @headerbar_bg_color {int(round(_alpha * 100))}%, transparent);\n"
-                f"  backdrop-filter: blur({_brad}px) saturate({_bsat}%);\n}}\n"
+                f"  background-color: color-mix(in srgb, @headerbar_bg_color {int(round(_alpha * 100))}%, transparent);\n}}\n"
                 ".navigation-sidebar,\n.sidebar {\n"
-                f"  background-color: color-mix(in srgb, @sidebar_bg_color {int(round(_alpha_side * 100))}%, transparent);\n"
-                f"  backdrop-filter: blur({_brad}px) saturate({_bsat}%);\n}}\n"
+                f"  background-color: color-mix(in srgb, @sidebar_bg_color {int(round(_alpha_side * 100))}%, transparent);\n}}\n"
                 "popover > contents,\ndialog,\nmessagedialog {\n"
                 f"  background-color: color-mix(in srgb, @popover_bg_color {int(round(_alpha_pop * 100))}%, transparent);\n"
                 f"  backdrop-filter: blur({_brad + 4}px) saturate({_bsat}%);\n}}\n"
-                # Foreground surfaces inside windows: cards/boxed lists get
-                # the same coloured blur (kept a bit more opaque than the
-                # window surface so rows stay readable).
+                # Foreground surfaces inside windows: cards/boxed lists
+                # share the window's translucency (kept a bit more opaque
+                # so rows stay readable) but no filter of their own - the
+                # in-window backdrop behind them is uniform window colour.
                 ".card,\n.boxed-list {\n"
-                f"  background-color: color-mix(in srgb, @card_bg_color {int(round(_alpha_fg * 100))}%, transparent);\n"
-                f"  backdrop-filter: blur({_brad}px) saturate({_bsat}%);\n}}\n")
+                f"  background-color: color-mix(in srgb, @card_bg_color {int(round(_alpha_fg * 100))}%, transparent);\n}}\n")
         if is_light:
             _blur_rgb = parse_hex(colors["bg"])
         elif term and term.get("Background"):

@@ -82,7 +82,7 @@
       <default>0.5</default>
       <range min="0.0" max="1.0"/>
       <summary>Blur intensity</summary>
-      <description>Strength of the coloured surface blur (0 = none, 0.5 = 32px radius at 72% opacity, 1 = 64px at 45%). Applied only while theme-blur is on.</description>
+      <description>Strength of the coloured surface blur (0 = none, 0.5 = 20px radius at 72% opacity, 1 = 40px at 45%). Radius is capped for performance. Applied only while theme-blur is on.</description>
     </key>
     <key name="last-theme" type="s">
       <default>'Breath Silverfox'</default>
