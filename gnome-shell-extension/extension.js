@@ -1281,7 +1281,10 @@ export default class ThemeDeckExtension extends Extension {
             if (!this._popupBlurMenus)
                 this._popupBlurMenus = new Map();
             const mgr = Main.panel?.menuManager;
-            if (mgr && !this._popupMgrId) {
+            // PopupMenuManager is a plain JS class on some Shell versions
+            // (GNOME 49.5: no connect method) - only hook it when it really
+            // is a GObject; per-menu tracking below covers the rest.
+            if (mgr && typeof mgr.connect === 'function' && !this._popupMgrId) {
                 this._popupMgrId = mgr.connect('open-state-changed',
                     (_m, menu, open) => {
                         try {
