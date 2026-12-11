@@ -1151,6 +1151,17 @@ export default class ThemeDeckExtension extends Extension {
             this._syncPanelBlurGeometry();
             this._panelBlurAllocId = Main.panel.connect('allocation-changed',
                 () => this._syncPanelBlurGeometry());
+            try {
+                this._panelBlurPaintId = Main.panel.connect('paint', () => {
+                    try {
+                        this._panelBlurActor?.queue_repaint();
+                    } catch (e) {
+                        /* already gone */
+                    }
+                });
+            } catch (e) {
+                this._panelBlurPaintId = 0;
+            }
             this._panelBlurMonitorsId =
                 Main.layoutManager?.connect('monitors-changed',
                     () => this._syncPanelBlurGeometry()) || 0;
@@ -1180,8 +1191,33 @@ export default class ThemeDeckExtension extends Extension {
                 blurActor.set_position(x, y);
             if (blurActor.width !== w || blurActor.height !== h)
                 blurActor.set_size(w, h);
+            // BACKGROUND mode blits the framebuffer beneath the actor at
+            // paint time; if nothing damages this actor it keeps showing
+            // a frozen backdrop. Geometry syncs happen on allocation
+            // changes, so queue a repaint there (damage only this actor,
+            // no layout impact - cannot retrigger the target's signal).
+            blurActor.queue_repaint();
         } catch (e) {
             /* target gone */
+        }
+    }
+
+    _queueBlurRepaints() {
+        for (const actor of [this._panelBlurActor, this._dockBlurActor]) {
+            try {
+                actor?.queue_repaint();
+            } catch (e) {
+                /* already gone */
+            }
+        }
+        if (this._popupBlurMenus) {
+            for (const entry of this._popupBlurMenus.values()) {
+                try {
+                    entry.actor?.queue_repaint();
+                } catch (e) {
+                    /* already gone */
+                }
+            }
         }
     }
 
@@ -1296,6 +1332,17 @@ export default class ThemeDeckExtension extends Extension {
             this._syncBlurActorGeometry(actor, menu.actor);
             entry.allocId = menu.actor.connect('allocation-changed',
                 () => this._syncBlurActorGeometry(entry.actor, menu.actor));
+            try {
+                entry.paintId = menu.actor.connect('paint', () => {
+                    try {
+                        entry.actor?.queue_repaint();
+                    } catch (e) {
+                        /* already gone */
+                    }
+                });
+            } catch (e) {
+                entry.paintId = 0;
+            }
             GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
                 this._syncBlurActorGeometry(entry.actor, menu.actor);
                 return GLib.SOURCE_REMOVE;
@@ -1307,6 +1354,14 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _hidePopupBlur(entry) {
+        if (entry.paintId) {
+            try {
+                entry.menu.actor.disconnect(entry.paintId);
+            } catch (e) {
+                /* menu gone */
+            }
+            entry.paintId = 0;
+        }
         if (entry.allocId) {
             try {
                 entry.menu.actor.disconnect(entry.allocId);
@@ -1358,6 +1413,14 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _teardownPanelBlur() {
+        if (this._panelBlurPaintId) {
+            try {
+                Main.panel?.disconnect(this._panelBlurPaintId);
+            } catch (e) {
+                /* panel gone */
+            }
+            this._panelBlurPaintId = 0;
+        }
         if (this._panelBlurAllocId) {
             try {
                 Main.panel?.disconnect(this._panelBlurAllocId);
@@ -1438,6 +1501,17 @@ export default class ThemeDeckExtension extends Extension {
                 () => this._syncBlurActorGeometry(this._dockBlurActor, dock));
             this._dockBlurDestroyId = dock.connect('destroy',
                 () => this._teardownDockBlur());
+            try {
+                this._dockBlurPaintId = dock.connect('paint', () => {
+                    try {
+                        this._dockBlurActor?.queue_repaint();
+                    } catch (e) {
+                        /* already gone */
+                    }
+                });
+            } catch (e) {
+                this._dockBlurPaintId = 0;
+            }
         } catch (e) {
             logError(e);
             this._dockBlurActor = null;
@@ -1460,6 +1534,14 @@ export default class ThemeDeckExtension extends Extension {
                 /* dock gone */
             }
             this._dockBlurDestroyId = 0;
+        }
+        if (this._dockBlurPaintId) {
+            try {
+                this._dockBlurTarget?.disconnect(this._dockBlurPaintId);
+            } catch (e) {
+                /* dock gone */
+            }
+            this._dockBlurPaintId = 0;
         }
         if (this._dockBlurActor) {
             try {
@@ -1782,6 +1864,7 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _onWallpaperChanged() {
+        this._queueBlurRepaints();
         if (!this._wallpaperMode || !this._indicator)
             return;
         if (this._busy) {
