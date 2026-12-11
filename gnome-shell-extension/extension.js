@@ -1140,19 +1140,7 @@ export default class ThemeDeckExtension extends Extension {
                 return;
             this._panelBlurActor = actor;
             this._ensureBlurShown(actor, Main.panel);
-            this._panelBlurAllocId = Main.panel.connect('allocation-changed',
-                () => this._ensureBlurShown(this._panelBlurActor, Main.panel));
-            try {
-                this._panelBlurPaintId = Main.panel.connect('paint', () => {
-                    try {
-                        this._panelBlurActor?.queue_repaint();
-                    } catch (e) {
-                        /* already gone */
-                    }
-                });
-            } catch (e) {
-                this._panelBlurPaintId = 0;
-            }
+            this._retryShowBlur(this._panelBlurActor, Main.panel);
             this._panelBlurMonitorsId =
                 Main.layoutManager?.connect('monitors-changed',
                     () => this._syncPanelBlurGeometry()) || 0;
@@ -1205,9 +1193,27 @@ export default class ThemeDeckExtension extends Extension {
     // Show a blur actor only once its target has a real allocation;
     // callers re-invoke this from allocation-changed.
     _ensureBlurShown(blurActor, target) {
-        if (this._syncBlurActorGeometry(blurActor, target) &&
-            !blurActor.visible)
+        const ok = this._syncBlurActorGeometry(blurActor, target);
+        if (ok && !blurActor.visible)
             blurActor.show();
+        return ok;
+    }
+
+    // No allocation signal is used: Clutter 17 (GNOME 49.5) has neither
+    // 'allocation-changed' nor 'paint' on Clutter.Actor. Retry on a short
+    // bounded timer instead until the target has a valid allocation.
+    _retryShowBlur(blurActor, target, tries = 40) {
+        if (!blurActor || !target || tries <= 0)
+            return;
+        if (this._ensureBlurShown(blurActor, target))
+            return;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
+            if (!blurActor.get_parent())
+                return GLib.SOURCE_REMOVE; // torn down meanwhile
+            if (!this._ensureBlurShown(blurActor, target))
+                this._retryShowBlur(blurActor, target, tries - 1);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     // Insert a blur actor into uiGroup (no layout manager: our explicit
@@ -1312,23 +1318,6 @@ export default class ThemeDeckExtension extends Extension {
     // teardown. Panel and dock keep their own permanent actors
     // because they are visible at the same time as popups.
     _detachPopupBlurActor() {
-        const target = this._popupBlurFor?.menu?.actor;
-        if (this._popupBlurAllocId && target) {
-            try {
-                target.disconnect(this._popupBlurAllocId);
-            } catch (e) {
-                /* menu gone */
-            }
-        }
-        this._popupBlurAllocId = 0;
-        if (this._popupBlurPaintId && target) {
-            try {
-                target.disconnect(this._popupBlurPaintId);
-            } catch (e) {
-                /* menu gone */
-            }
-        }
-        this._popupBlurPaintId = 0;
         if (this._popupBlurActor) {
             try {
                 this._popupBlurActor.get_parent()?.remove_child(this._popupBlurActor);
@@ -1401,19 +1390,7 @@ export default class ThemeDeckExtension extends Extension {
                 return;
             this._popupBlurFor = entry;
             this._ensureBlurShown(this._popupBlurActor, menu.actor);
-            this._popupBlurAllocId = menu.actor.connect('allocation-changed',
-                () => this._ensureBlurShown(this._popupBlurActor, menu.actor));
-            try {
-                this._popupBlurPaintId = menu.actor.connect('paint', () => {
-                    try {
-                        this._popupBlurActor?.queue_repaint();
-                    } catch (e) {
-                        /* already gone */
-                    }
-                });
-            } catch (e) {
-                this._popupBlurPaintId = 0;
-            }
+            this._retryShowBlur(this._popupBlurActor, menu.actor);
             GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
                 this._syncBlurActorGeometry(this._popupBlurActor, menu.actor);
                 return GLib.SOURCE_REMOVE;
@@ -1475,22 +1452,6 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _teardownPanelBlur() {
-        if (this._panelBlurPaintId) {
-            try {
-                Main.panel?.disconnect(this._panelBlurPaintId);
-            } catch (e) {
-                /* panel gone */
-            }
-            this._panelBlurPaintId = 0;
-        }
-        if (this._panelBlurAllocId) {
-            try {
-                Main.panel?.disconnect(this._panelBlurAllocId);
-            } catch (e) {
-                /* panel gone */
-            }
-            this._panelBlurAllocId = 0;
-        }
         if (this._panelBlurMonitorsId) {
             try {
                 Main.layoutManager?.disconnect(this._panelBlurMonitorsId);
@@ -1560,21 +1521,9 @@ export default class ThemeDeckExtension extends Extension {
             this._dockBlurActor = actor;
             this._dockBlurTarget = dock;
             this._ensureBlurShown(actor, dock);
-            this._dockBlurAllocId = dock.connect('allocation-changed',
-                () => this._ensureBlurShown(this._dockBlurActor, this._dockBlurTarget));
+            this._retryShowBlur(this._dockBlurActor, dock);
             this._dockBlurDestroyId = dock.connect('destroy',
                 () => this._teardownDockBlur());
-            try {
-                this._dockBlurPaintId = dock.connect('paint', () => {
-                    try {
-                        this._dockBlurActor?.queue_repaint();
-                    } catch (e) {
-                        /* already gone */
-                    }
-                });
-            } catch (e) {
-                this._dockBlurPaintId = 0;
-            }
         } catch (e) {
             logError(e);
             this._dockBlurActor = null;
@@ -1582,14 +1531,6 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _teardownDockBlur() {
-        if (this._dockBlurAllocId) {
-            try {
-                this._dockBlurTarget?.disconnect(this._dockBlurAllocId);
-            } catch (e) {
-                /* dock gone */
-            }
-            this._dockBlurAllocId = 0;
-        }
         if (this._dockBlurDestroyId) {
             try {
                 this._dockBlurTarget?.disconnect(this._dockBlurDestroyId);
@@ -1597,14 +1538,6 @@ export default class ThemeDeckExtension extends Extension {
                 /* dock gone */
             }
             this._dockBlurDestroyId = 0;
-        }
-        if (this._dockBlurPaintId) {
-            try {
-                this._dockBlurTarget?.disconnect(this._dockBlurPaintId);
-            } catch (e) {
-                /* dock gone */
-            }
-            this._dockBlurPaintId = 0;
         }
         if (this._dockBlurActor) {
             try {
