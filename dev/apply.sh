@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ThemeDeck - pull, clean-uninstall, apply, and restart the session.
+# ThemeDeck - pull, apply, and restart the session.
 #
 # install.sh does NOT pull by default; this dev helper does an explicit pull
 # so the usual edit → pull → apply → reload cycle keeps working. After applying, it
@@ -102,16 +102,6 @@ if command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-t
   log "Pulling ThemeDeck repo..."
   timeout 20 git -C "$ROOT" pull --ff-only --quiet || \
     echo "[!] pull skipped (offline/diverged); applying local version" >&2
-fi
-
-# Clean slate on every run: uninstall the previous apply first (restores
-# originals, removes the installed extension copy and all state), then
-# install fresh. Keeps dev iterations from stacking stale files/state -
-# especially the extension, which is recopied from scratch below.
-if [[ -f "$ROOT/uninstall.sh" ]]; then
-  log "Cleaning previous apply (uninstall)..."
-  bash "$ROOT/uninstall.sh" || \
-    echo "[!] pre-apply uninstall failed; continuing with install" >&2
 fi
 
 bash "$ROOT/install.sh" -y "${EXTRA[@]}" "$@"
