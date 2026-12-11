@@ -4,8 +4,7 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import Shell from 'gi://Shell';
-import Meta from 'gi://Meta';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -1082,83 +1081,6 @@ export default class ThemeDeckExtension extends Extension {
     // this is what actually produces the panel blur; the CSS alpha
     // tint from the shell theme sits on top of it. Every failure path
     // degrades to no actor (translucent CSS look only).
-    _makeActorBlurEffect(radius) {
-        // ACTOR mode (the default): blurs the actor's own content. Used
-        // on Meta.BackgroundActor children for static wallpaper blur.
-        const attempts = [
-            { radius, brightness: 1.0 },
-            { blur_radius: radius, brightness: 1.0 },
-            { sigma: Math.max(1, Math.round(radius / 2)), brightness: 1.0 },
-            {},
-        ];
-        for (const props of attempts) {
-            try {
-                const effect = new Shell.BlurEffect(props);
-                try { effect.radius = radius; } catch (e) { /* no radius prop */ }
-                try { effect.sigma = Math.max(1, Math.round(radius / 2)); } catch (e) { /* no sigma prop */ }
-                try { effect.brightness = 1.0; } catch (e) { /* optional */ }
-                return effect;
-            } catch (e) {
-                /* try the next property spelling */
-            }
-        }
-        return null;
-    }
-
-    // Static-blur container: a clipped Clutter.Actor holding a
-    // full-monitor Meta.BackgroundActor with an ACTOR-mode blur effect.
-    // The blurred wallpaper texture is drawn once and cached by
-    // Clutter, so per-frame cost is a plain textured blit. (The old
-    // BACKGROUND-mode actors only ever saw the shell surface's own
-    // framebuffer - wallpaper only, never app windows - and rendered
-    // nothing visible at all on some versions.)
-    _wallpaperBackgroundContent(monitorIndex = 0) {
-        // Mutter >= 49 background API: Meta.Background owns the wallpaper
-        // (set_file), Meta.BackgroundContent references it per monitor.
-        // (The old picture_uri construct property no longer exists.)
-        try {
-            const background = new Meta.Background();
-            const uri = this._currentWallpaperUri();
-            if (uri) {
-                try {
-                    background.set_file(Gio.File.new_for_uri(uri));
-                } catch (e) {
-                    /* fall back to the background object's own settings tracking */
-                }
-            }
-            const content = new Meta.BackgroundContent({ monitor: monitorIndex });
-            try {
-                content.set_background(background);
-            } catch (e) {
-                try {
-                    content.background = background;
-                } catch (e2) {
-                    /* older mutter: content tracks settings by itself */
-                }
-            }
-            return content;
-        } catch (e) {
-            logError(e);
-            return null;
-        }
-    }
-
-    _refreshStaticBackgrounds() {
-        for (const c of [this._panelBlurActor, this._dockBlurActor,
-                         this._popupBlurActor]) {
-            try {
-                if (c?._tdBg) {
-                    const content = this._wallpaperBackgroundContent(
-                        c._tdMonitor ?? 0);
-                    if (content)
-                        c._tdBg.content = content;
-                }
-            } catch (e) {
-                /* actor gone */
-            }
-        }
-    }
-
     _makeStaticBlurContainer(name, radius, target = null) {
         let monitorIndex = 0;
         try {
@@ -1167,22 +1089,19 @@ export default class ThemeDeckExtension extends Extension {
             monitorIndex = 0;
         }
         try {
-            const effect = this._makeActorBlurEffect(radius);
-            if (!effect)
-                return null;
             const container = new Clutter.Actor({
                 name, reactive: false, visible: false,
                 'clip-to-allocation': true,
             });
-            const bgProps = { monitor: 0 };
-            const bgContent = this._wallpaperBackgroundContent(monitorIndex);
-            if (bgContent)
-                bgProps.content = bgContent;
-            const bg = new Meta.BackgroundActor(bgProps);
-            bg.add_effect(effect);
+            const uri = this._blurredWallpaperFile();
+            const bg = new St.Widget({
+                style: uri
+                    ? `background-image: url("${uri}");`
+                    : 'background-color: rgba(0,0,0,0.01);',
+            });
+            bg._tdUnblurred = !uri;
             container.add_child(bg);
             container._tdBg = bg;
-            container._tdEffect = effect;
             container._tdMonitor = monitorIndex;
             return container;
         } catch (e) {
@@ -1504,7 +1423,7 @@ export default class ThemeDeckExtension extends Extension {
                     if (!entry._fxLogged) {
                         entry._fxLogged = true;
                         logError(new Error(
-                            'ThemeDeck: Shell.BlurEffect unavailable for popup blur'));
+                            'ThemeDeck: static popup blur unavailable'));
                     }
                     return;
                 }
@@ -1512,22 +1431,7 @@ export default class ThemeDeckExtension extends Extension {
                 this._popupBlurEffect = container._tdEffect;
                 this._popupBlurRadiusUsed = radius;
             } else if (this._popupBlurRadiusUsed !== radius) {
-                const effect = this._makeActorBlurEffect(radius);
-                if (!effect) {
-                    if (!entry._fxLogged) {
-                        entry._fxLogged = true;
-                        logError(new Error(
-                            'ThemeDeck: Shell.BlurEffect unavailable for popup blur'));
-                    }
-                    return;
-                }
-                try {
-                    this._popupBlurActor._tdBg.remove_effect(this._popupBlurEffect);
-                } catch (e) {
-                    /* already gone */
-                }
-                this._popupBlurActor._tdBg.add_effect(effect);
-                this._popupBlurEffect = effect;
+                this._applyStaticBlurImage(this._popupBlurActor);
                 this._popupBlurRadiusUsed = radius;
             }
             if (!this._insertBlurBelow(this._popupBlurActor, menu.actor))
