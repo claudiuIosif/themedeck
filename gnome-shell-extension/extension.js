@@ -1275,7 +1275,7 @@ export default class ThemeDeckExtension extends Extension {
     _hidePopupBlur(entry) {
         if (entry.allocId) {
             try {
-                entry.menu.disconnect(entry.allocId);
+                entry.menu.actor.disconnect(entry.allocId);
             } catch (e) {
                 /* menu gone */
             }
