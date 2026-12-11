@@ -1112,7 +1112,7 @@ export default class ThemeDeckExtension extends Extension {
             GLib.mkdir_with_parents(dir, 0o755);
             const out = GLib.build_filenamev([dir, `blur-${key}.jpg`]);
             if (Gio.File.new_for_path(out).query_exists(null))
-                return GLib.filename_to_uri(out, null)[0];
+                return GLib.filename_to_uri(out, null);
             const probe = GdkPixbuf.Pixbuf.new_from_file_at_scale(
                 path, 64, 64, true);
             const smallH = Math.max(1, Math.round(
@@ -1122,7 +1122,7 @@ export default class ThemeDeckExtension extends Extension {
             const big = small.scale_simple(mw, mh,
                 GdkPixbuf.InterpType.BILINEAR);
             big.savev(out, 'jpeg', ['quality'], ['88']);
-            return GLib.filename_to_uri(out, null)[0];
+            return GLib.filename_to_uri(out, null);
         } catch (e) {
             logError(e);
             return null;
