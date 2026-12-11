@@ -395,7 +395,12 @@ export default class ThemeDeckExtension extends Extension {
     enable() {
         invalidateRepoCache();
         try {
-            this._prefs = new Gio.Settings({ schema_id: SETTINGS_SCHEMA });
+            // Use the Extension base class helper: a plain
+            // Gio.Settings({schema_id}) uses the default schema source,
+            // which does not include this extension's schemas directory,
+            // throws, and silently disables every GSettings-driven feature
+            // (wallpaper-mode sync, component toggles, tint changes).
+            this._prefs = this.getSettings();
         } catch (e) {
             this._prefs = null;
         }
