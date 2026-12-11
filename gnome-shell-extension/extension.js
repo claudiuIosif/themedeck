@@ -1112,24 +1112,31 @@ export default class ThemeDeckExtension extends Extension {
     // BACKGROUND-mode actors only ever saw the shell surface's own
     // framebuffer - wallpaper only, never app windows - and rendered
     // nothing visible at all on some versions.)
-    _wallpaperBackgroundContent() {
+    _wallpaperBackgroundContent(monitorIndex = 0) {
+        // Mutter >= 49 background API: Meta.Background owns the wallpaper
+        // (set_file), Meta.BackgroundContent references it per monitor.
+        // (The old picture_uri construct property no longer exists.)
         try {
-            const bgSettings = new Gio.Settings({
-                schema_id: 'org.gnome.desktop.background',
-            });
-            const iface = new Gio.Settings({
-                schema_id: 'org.gnome.desktop.interface',
-            });
-            let uri = bgSettings.get_string('picture-uri') || '';
-            if (iface.get_string('color-scheme') === 'prefer-dark' &&
-                bgSettings.settings_schema.has_key('picture-uri-dark')) {
-                const dark = bgSettings.get_string('picture-uri-dark');
-                if (dark)
-                    uri = dark;
+            const background = new Meta.Background();
+            const uri = this._currentWallpaperUri();
+            if (uri) {
+                try {
+                    background.set_file(Gio.File.new_for_uri(uri));
+                } catch (e) {
+                    /* fall back to the background object's own settings tracking */
+                }
             }
-            if (!uri)
-                return null;
-            return new Meta.BackgroundContent({ picture_uri: uri });
+            const content = new Meta.BackgroundContent({ monitor: monitorIndex });
+            try {
+                content.set_background(background);
+            } catch (e) {
+                try {
+                    content.background = background;
+                } catch (e2) {
+                    /* older mutter: content tracks settings by itself */
+                }
+            }
+            return content;
         } catch (e) {
             logError(e);
             return null;
@@ -1137,21 +1144,28 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _refreshStaticBackgrounds() {
-        const content = this._wallpaperBackgroundContent();
-        if (!content)
-            return;
         for (const c of [this._panelBlurActor, this._dockBlurActor,
                          this._popupBlurActor]) {
             try {
-                if (c?._tdBg)
-                    c._tdBg.content = content;
+                if (c?._tdBg) {
+                    const content = this._wallpaperBackgroundContent(
+                        c._tdMonitor ?? 0);
+                    if (content)
+                        c._tdBg.content = content;
+                }
             } catch (e) {
                 /* actor gone */
             }
         }
     }
 
-    _makeStaticBlurContainer(name, radius) {
+    _makeStaticBlurContainer(name, radius, target = null) {
+        let monitorIndex = 0;
+        try {
+            monitorIndex = Main.layoutManager?.findMonitorForActor?.(target)?.index ?? 0;
+        } catch (e) {
+            monitorIndex = 0;
+        }
         try {
             const effect = this._makeActorBlurEffect(radius);
             if (!effect)
@@ -1161,7 +1175,7 @@ export default class ThemeDeckExtension extends Extension {
                 'clip-to-allocation': true,
             });
             const bgProps = { monitor: 0 };
-            const bgContent = this._wallpaperBackgroundContent();
+            const bgContent = this._wallpaperBackgroundContent(monitorIndex);
             if (bgContent)
                 bgProps.content = bgContent;
             const bg = new Meta.BackgroundActor(bgProps);
@@ -1169,6 +1183,7 @@ export default class ThemeDeckExtension extends Extension {
             container.add_child(bg);
             container._tdBg = bg;
             container._tdEffect = effect;
+            container._tdMonitor = monitorIndex;
             return container;
         } catch (e) {
             logError(e);
@@ -1184,7 +1199,7 @@ export default class ThemeDeckExtension extends Extension {
             return; // bottom of the slider: no native blur cost at all
         try {
             const actor = this._makeStaticBlurContainer(
-                'themedeck-panel-blur', this._blurRadius());
+                'themedeck-panel-blur', this._blurRadius(), Main.panel);
             if (!actor)
                 return;
             if (!this._insertBlurBelow(actor, Main.panel))
@@ -1484,7 +1499,7 @@ export default class ThemeDeckExtension extends Extension {
             }
             if (!this._popupBlurActor) {
                 const container = this._makeStaticBlurContainer(
-                    'themedeck-popup-blur', radius);
+                    'themedeck-popup-blur', radius, menu.actor);
                 if (!container) {
                     if (!entry._fxLogged) {
                         entry._fxLogged = true;
@@ -1636,7 +1651,7 @@ export default class ThemeDeckExtension extends Extension {
             if (!dock)
                 return;
             const actor = this._makeStaticBlurContainer(
-                'themedeck-dock-blur', this._blurRadius());
+                'themedeck-dock-blur', this._blurRadius(), dock);
             if (!actor)
                 return;
             const parent = dock.get_parent();
