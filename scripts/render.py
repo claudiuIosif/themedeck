@@ -1749,6 +1749,8 @@ def main():
                         help="coloured blur: translucent palette surfaces + backdrop-filter on Shell/GTK4 surfaces")
     parser.add_argument("--blur-intensity", type=float, default=None,
                         help="blur strength 0..1 (implies --blur; 0.5 = 20px radius / 72%% alpha, 1 = 40px / 45%%, radius capped for performance)")
+    parser.add_argument("--perf-cap", action="store_true",
+                        help="software-rendering detected: cap blur radius at 16px (window) regardless of intensity")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2038,6 +2040,8 @@ def main():
         # nested headerbar/sidebar/card filters re-blurred the already
         # blurred window backdrop every frame for no visible gain.
         _brad = int(round(_blur_i * 40))
+        if args.perf_cap:
+            _brad = min(_brad, 16)
         _bsat = int(round(100 + 80 * _blur_i))
         _alpha = 1.0 - 0.55 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)

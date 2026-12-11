@@ -748,6 +748,19 @@ if [[ "$BLUR" == 1 && -n "$BLUR_INTENSITY" ]]; then
 elif [[ "$BLUR" == 1 ]]; then
   RENDER_ARGS+=(--blur)
 fi
+# Software rendering (llvmpipe/SVGA in VMs) makes backdrop blur
+# brutally expensive per repaint; cap the radius there. Opacity
+# still hides detail, so the look barely changes.
+if [[ "$BLUR" == 1 ]] && command -v glxinfo >/dev/null 2>&1; then
+  _sw_renderer="$(glxinfo -B 2>/dev/null | grep -i renderer | head -1 || true)"
+  case "$_sw_renderer" in
+    *llvmpipe*|*softpipe*|*SVGA*|*VirtualBox*|*Software*)
+      RENDER_ARGS+=(--perf-cap)
+      log "Software rendering detected (${_sw_renderer##*: }); blur radius capped at 16px for performance"
+      ;;
+  esac
+  unset _sw_renderer
+fi
 # Generating the icon set is the slowest render step; skip it entirely
 # when the icons component is not selected. Guarded: a partially updated
 # checkout (new install.sh, old render.py) must not pass unknown flags.
