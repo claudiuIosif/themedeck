@@ -1058,8 +1058,14 @@ export default class ThemeDeckExtension extends Extension {
             menu._themeWrapper.insert_child_at_index(switchActor, 0);
 
         // Quick access to the same selection exposed in Preferences.
+        // Inline section, NOT a PopupSubMenuMenuItem: on GNOME 51 the
+        // sub-menu expansion showed nothing under "Apply to" (empty/at
+        // all), while the same rows inline in the scrollable main menu
+        // are always visible in every Shell version.
         if (this._prefs) {
-            const submenu = new PopupMenu.PopupSubMenuMenuItem('Apply to', true);
+            const applyHeading = new PopupMenu.PopupMenuItem('Apply to', { reactive: false });
+            applyHeading.style_class = 'themedeck-heading';
+            menu.addMenuItem(applyHeading);
             if (!this._componentSyncIds)
                 this._componentSyncIds = [];
             for (const [key, label] of COMPONENTS) {
@@ -1085,9 +1091,8 @@ export default class ThemeDeckExtension extends Extension {
                         logError(e);
                     }
                 });
-                submenu.menu.addMenuItem(item);
+                menu.addMenuItem(item);
             }
-            menu.addMenuItem(submenu);
         }
 
         if (this._fixedSearchItem) {
