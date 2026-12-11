@@ -1132,7 +1132,7 @@ export default class ThemeDeckExtension extends Extension {
             if (!effect)
                 return;
             const actor = new Clutter.Actor({
-                name: 'themedeck-panel-blur', reactive: false,
+                name: 'themedeck-panel-blur', reactive: false, visible: false,
             });
             actor.add_effect(effect);
             // Insert below the panel's top-level uiGroup container, not
@@ -1149,6 +1149,7 @@ export default class ThemeDeckExtension extends Extension {
             parent.insert_child_below(actor, container);
             this._panelBlurActor = actor;
             this._syncPanelBlurGeometry();
+            actor.show();
             this._panelBlurAllocId = Main.panel.connect('allocation-changed',
                 () => this._syncPanelBlurGeometry());
             try {
@@ -1324,12 +1325,13 @@ export default class ThemeDeckExtension extends Extension {
                 return;
             }
             const actor = new Clutter.Actor({
-                name: 'themedeck-popup-blur', reactive: false,
+                name: 'themedeck-popup-blur', reactive: false, visible: false,
             });
             actor.add_effect(effect);
             parent.insert_child_below(actor, menu.actor);
             entry.actor = actor;
             this._syncBlurActorGeometry(actor, menu.actor);
+            actor.show();
             entry.allocId = menu.actor.connect('allocation-changed',
                 () => this._syncBlurActorGeometry(entry.actor, menu.actor));
             try {
@@ -1487,7 +1489,7 @@ export default class ThemeDeckExtension extends Extension {
             if (!effect)
                 return;
             const actor = new Clutter.Actor({
-                name: 'themedeck-dock-blur', reactive: false,
+                name: 'themedeck-dock-blur', reactive: false, visible: false,
             });
             actor.add_effect(effect);
             const parent = dock.get_parent();
@@ -1497,6 +1499,7 @@ export default class ThemeDeckExtension extends Extension {
             this._dockBlurActor = actor;
             this._dockBlurTarget = dock;
             this._syncBlurActorGeometry(actor, dock);
+            actor.show();
             this._dockBlurAllocId = dock.connect('allocation-changed',
                 () => this._syncBlurActorGeometry(this._dockBlurActor, dock));
             this._dockBlurDestroyId = dock.connect('destroy',
