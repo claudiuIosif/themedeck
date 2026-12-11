@@ -1748,7 +1748,7 @@ def main():
     parser.add_argument("--blur", action="store_true",
                         help="coloured blur: translucent palette surfaces + backdrop-filter on Shell/GTK4 surfaces")
     parser.add_argument("--blur-intensity", type=float, default=None,
-                        help="blur strength 0..1 (implies --blur; 0.5 = 80px radius / 28%% alpha (old max), 1 = 240px / 8%% (3x))")
+                        help="blur strength 0..1 (implies --blur; 0.5 = 32px radius / 89%% alpha, 1 = 64px / 78%%)")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2022,20 +2022,18 @@ def main():
         # with a saturated backdrop blur where the toolkit honours it
         # (GTK >= 4.22 backdrop-filter; St may ignore the property on
         # some Shell versions, leaving the translucent glass look).
-        # Intensity remapped so 0.5 is the previous maximum (80px radius,
-        # 28% alpha, 300% saturation) and 1.0 is 3x that (240px, 8%
-        # alpha, 500% saturation). Piecewise-linear through those points;
-        # translucency/supersaturation carry the colour, per request.
-        if _blur_i <= 0.5:
-            _brad = int(round(_blur_i * 160))
-            _alpha = 1.0 - 1.44 * _blur_i
-        else:
-            _brad = int(round(80 + 320 * (_blur_i - 0.5)))
-            _alpha = 0.28 - 0.40 * (_blur_i - 0.5)
-        _bsat = int(round(100 + 400 * _blur_i))
-        _alpha_side = min(0.96, _alpha + 0.02)
-        _alpha_pop = min(0.96, _alpha + 0.04)
-        _alpha_fg = min(0.96, _alpha + 0.22)
+        # Performance-first strong blur: hide detail with opacity, not
+        # with a huge kernel. Radius caps at 64px (blur cost grows with
+        # radius - the old 240px/8% scaling was both see-through and the
+        # most expensive option, especially on llvmpipe/VMs); even at
+        # 100% surfaces stay 78% opaque, so the backdrop reads as a soft
+        # whiter colour wash instead of a transparent window.
+        _brad = int(round(_blur_i * 64))
+        _bsat = int(round(100 + 80 * _blur_i))
+        _alpha = 1.0 - 0.22 * _blur_i
+        _alpha_side = min(0.96, _alpha + 0.04)
+        _alpha_pop = min(0.96, _alpha + 0.06)
+        _alpha_fg = min(0.97, _alpha + 0.08)
         with open(os.path.join(out, "gtk-4.0", "gtk.css"), "a",
                   encoding="utf-8") as handle:
             handle.write(
@@ -2090,9 +2088,8 @@ def main():
                                        _pal_name + ".palette"), "w",
                           encoding="utf-8") as handle:
                     handle.write("".join(_out_lines))
-        _panel_a = max(0.18, (1.0 - 1.3 * _blur_i) if _blur_i <= 0.5
-                       else (0.35 - 0.34 * (_blur_i - 0.5)))
-        _menu_a = min(0.96, _panel_a + 0.07)
+        _panel_a = max(0.82, 1.0 - 0.18 * _blur_i)
+        _menu_a = min(0.96, _panel_a + 0.04)
         with open(os.path.join(out, "theme", "gnome-shell",
                                "gnome-shell.css"), "a",
                   encoding="utf-8") as handle:
