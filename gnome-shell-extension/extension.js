@@ -4,6 +4,7 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -582,6 +583,7 @@ export default class ThemeDeckExtension extends Extension {
                         // Blur CSS is baked in at render time; reapply.
                         if (!this._indicator)
                             return;
+                        this._syncPanelBlur();
                         if (this._wallpaperMode)
                             this._applyWallpaper();
                         else if (this._current?.terminal)
@@ -605,6 +607,7 @@ export default class ThemeDeckExtension extends Extension {
                                 this._blurTimer = 0;
                                 if (gen !== this._enableGen || !this._indicator)
                                     return GLib.SOURCE_REMOVE;
+                                this._syncPanelBlur();
                                 if (this._wallpaperMode)
                                     this._applyWallpaper();
                                 else if (this._current?.terminal)
@@ -728,6 +731,8 @@ export default class ThemeDeckExtension extends Extension {
                     this._buildMenu();
                 }
             });
+
+        this._syncPanelBlur();
 
         // A real disable ran uninstall.sh --keep-state and restored the default
         // GNOME theme; re-enabling the extension should bring the stored theme
@@ -857,6 +862,7 @@ export default class ThemeDeckExtension extends Extension {
                 this[field] = 0;
             }
         }
+        this._teardownPanelBlur();
         if (this._endSessionId) {
             try {
                 Gio.DBus.session.signal_unsubscribe(this._endSessionId);
@@ -1041,6 +1047,103 @@ export default class ThemeDeckExtension extends Extension {
         invalidateRepoCache();
         // Settings signals are disconnected above; drop the object last.
         this._prefs = null;
+    }
+
+    // Native panel blur (no external extension): a Shell.BlurEffect in
+    // BACKGROUND mode on a transparent actor inserted directly below
+    // Main.panel, so it blurs whatever is behind the top bar. St CSS
+    // backdrop-filter is ignored by some Shell versions for actors, so
+    // this is what actually produces the panel blur; the CSS alpha
+    // tint from the shell theme sits on top of it. Every failure path
+    // degrades to no actor (translucent CSS look only).
+    _makeNativeBlurEffect(radius) {
+        const attempts = [];
+        try {
+            attempts.push({ mode: Shell.BlurEffectMode?.BACKGROUND, radius, brightness: 1.0 });
+        } catch (e) {
+            /* older Shell without BlurEffectMode */
+        }
+        attempts.push({ blur_radius: radius, brightness: 1.0 });
+        attempts.push({ sigma: Math.max(1, radius / 2), brightness: 1.0 });
+        for (const props of attempts) {
+            try {
+                return new Shell.BlurEffect(props);
+            } catch (e) {
+                /* try the next property spelling */
+            }
+        }
+        return null;
+    }
+
+    _syncPanelBlur() {
+        this._teardownPanelBlur();
+        if (!prefBool(this._prefs, 'theme-blur', false) || !Main.panel)
+            return;
+        try {
+            const radius = Math.round(
+                2 + prefDouble(this._prefs, 'blur-intensity', 0.5) * 62);
+            const effect = this._makeNativeBlurEffect(radius);
+            if (!effect)
+                return;
+            const actor = new Clutter.Actor({
+                name: 'themedeck-panel-blur', reactive: false,
+            });
+            actor.add_effect(effect);
+            const parent = Main.panel.get_parent();
+            if (!parent)
+                return;
+            parent.insert_child_below(actor, Main.panel);
+            this._panelBlurActor = actor;
+            this._syncPanelBlurGeometry();
+            this._panelBlurAllocId = Main.panel.connect('allocation-changed',
+                () => this._syncPanelBlurGeometry());
+            this._panelBlurMonitorsId =
+                Main.layoutManager?.connect('monitors-changed',
+                    () => this._syncPanelBlurGeometry()) || 0;
+        } catch (e) {
+            logError(e);
+            this._panelBlurActor = null;
+        }
+    }
+
+    _syncPanelBlurGeometry() {
+        if (!this._panelBlurActor || !Main.panel)
+            return;
+        try {
+            const [x, y] = Main.panel.get_transformed_position();
+            const box = Main.panel.get_allocation_box();
+            this._panelBlurActor.set_position(x, y);
+            this._panelBlurActor.set_size(box.x2 - box.x1, box.y2 - box.y1);
+        } catch (e) {
+            /* panel gone */
+        }
+    }
+
+    _teardownPanelBlur() {
+        if (this._panelBlurAllocId) {
+            try {
+                Main.panel?.disconnect(this._panelBlurAllocId);
+            } catch (e) {
+                /* panel gone */
+            }
+            this._panelBlurAllocId = 0;
+        }
+        if (this._panelBlurMonitorsId) {
+            try {
+                Main.layoutManager?.disconnect(this._panelBlurMonitorsId);
+            } catch (e) {
+                /* layout manager gone */
+            }
+            this._panelBlurMonitorsId = 0;
+        }
+        if (this._panelBlurActor) {
+            try {
+                this._panelBlurActor.destroy();
+            } catch (e) {
+                /* already gone */
+            }
+            this._panelBlurActor = null;
+        }
     }
 
     _syncIconVisibility() {
