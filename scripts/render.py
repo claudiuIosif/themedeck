@@ -1748,7 +1748,7 @@ def main():
     parser.add_argument("--blur", action="store_true",
                         help="coloured blur: translucent palette surfaces + backdrop-filter on Shell/GTK4 surfaces")
     parser.add_argument("--blur-intensity", type=float, default=None,
-                        help="blur strength 0..1 (implies --blur; 0.5 = 32px radius / 89%% alpha, 1 = 64px / 78%%)")
+                        help="blur strength 0..1 (implies --blur; 0.5 = 32px radius / 72%% alpha, 1 = 64px / 45%%)")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2026,11 +2026,12 @@ def main():
         # radius (caps at 64px; blur cost grows with radius, worst on
         # llvmpipe/VMs), but keep surfaces translucent enough that the
         # blur actually shows - at 78-89% opacity the backdrop blur is
-        # buried (apps read solid, the earlier complaints), at 64% (max)
-        # it is plainly visible while still mostly palette-coloured.
+        # buried (apps read solid, the earlier complaints). 72% at the
+        # midpoint / 45% at max keeps the blur plainly visible while
+        # the palette colour still dominates the surface.
         _brad = int(round(_blur_i * 64))
         _bsat = int(round(100 + 80 * _blur_i))
-        _alpha = 1.0 - 0.36 * _blur_i
+        _alpha = 1.0 - 0.55 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)
         _alpha_pop = min(0.96, _alpha + 0.06)
         _alpha_fg = min(0.97, _alpha + 0.08)
