@@ -2042,7 +2042,7 @@ def main():
         _brad = int(round(_blur_i * 40))
         if args.perf_cap:
             _brad = min(_brad, 16)
-        _bsat = int(round(100 + 80 * _blur_i))
+        _bsat = int(round(100 + 250 * _blur_i))
         _alpha = 1.0 - 0.55 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)
         _alpha_pop = min(0.96, _alpha + 0.06)
