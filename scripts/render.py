@@ -2035,9 +2035,14 @@ def main():
         # earlier complaints). 82% at the midpoint / 65% at max keeps
         # the blur visible while the palette colour dominates and
         # detail stays hidden by opacity more than by kernel size.
-        # backdrop-filter only on the window and popover/dialog surfaces:
-        # nested headerbar/sidebar/card filters re-blurred the already
-        # blurred window backdrop every frame for no visible gain.
+        # backdrop-filter only on popover/dialog surfaces (small and
+        # transient). NOT on window.background: a full-window backdrop
+        # blur region is recomputed on every repaint (terminal output,
+        # cursor blink, scrolling) and pegs a core on llvmpipe/VMs -
+        # measured in Ptyxis at ~92% CPU from launch. Windows keep the
+        # cheap translucent tint only; nested headerbar/sidebar/card
+        # filters likewise re-blurred the window backdrop every frame
+        # for no visible gain, so they never had one either.
         _brad = int(round(_blur_i * 16))
         _bsat = int(round(100 + 250 * _blur_i))
         _alpha = 1.0 - 0.35 * _blur_i
@@ -2049,8 +2054,7 @@ def main():
             handle.write(
                 "\n/* ThemeDeck coloured blur (opt-in) */\n"
                 "window.background,\nwindow.background.csd {\n"
-                f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_alpha * 100))}%, transparent);\n"
-                f"  backdrop-filter: blur({_brad}px) saturate({_bsat}%);\n}}\n"
+                f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_alpha * 100))}%, transparent);\n}}\n"
                 "headerbar,\n.adw-header-bar {\n"
                 f"  background-color: color-mix(in srgb, @headerbar_bg_color {int(round(_alpha * 100))}%, transparent);\n}}\n"
                 ".navigation-sidebar,\n.sidebar {\n"
