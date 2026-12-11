@@ -1172,6 +1172,65 @@ def current_gnome_accent_name():
     return out
 
 
+def rewrite_desktop_surfaces(path, term):
+    """Point the OpenCode Desktop plugin surfaces at the palette colours.
+
+    The plugin file is skipped by recolor_tree (so its accent variants keep
+    their own hues), which left every surface frozen on the static Breath
+    values: the desktop app's bars looked identical for every palette.
+    Rewrite only the surface/text/border keys from the dark palette face;
+    accent, border-focus and syntax colours stay untouched.
+    """
+    if not term or not os.path.exists(path):
+        return
+    bg = parse_hex(term.get("Background", "#1E2229"))
+    if luminance(bg) > 0.5:
+        return  # light-only palette: keep the static dark surfaces
+    fg = parse_hex(term.get("Foreground", "#BBBBBB"))
+    bright = parse_hex(term.get("Color15", "#FFFFFF"))
+    muted = parse_hex(term.get("Color8", "#7F8C8D"))
+
+    def w(weight):
+        return to_hex(mix(bg, fg, weight))
+
+    surfaces = {
+        "background-base": to_hex(bg),
+        "background-weak": w(0.03),
+        "background-strong": w(0.10),
+        "background-stronger": w(0.17),
+        "surface-base": w(0.10),
+        "surface-base-hover": w(0.16),
+        "surface-base-active": w(0.22),
+        "surface-weak": w(0.07),
+        "surface-weaker": to_hex(bg),
+        "surface-strong": w(0.17),
+        "surface-raised-base": w(0.17),
+        "surface-raised-base-hover": w(0.23),
+        "surface-raised-strong": w(0.23),
+        "surface-raised-stronger": w(0.28),
+        "surface-float-base": w(0.28),
+        "surface-float-base-hover": w(0.34),
+        "surface-inset-base": to_hex(bg),
+        "border-base": w(0.25),
+        "border-weak-base": w(0.17),
+        "border-strong-base": w(0.27),
+        "text-base": to_hex(fg),
+        "text-strong": to_hex(bright),
+        "text-weak": adjust(to_hex(muted), to_hex(bg), 4.5),
+        "button-secondary-base": w(0.17),
+        "button-secondary-hover": w(0.23),
+        "icon-base": to_hex(fg),
+        "icon-hover": to_hex(bright),
+    }
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    for key, value in surfaces.items():
+        text = re.sub(r'("%s": ")#[0-9A-Fa-f]{6}' % re.escape(key),
+                      r'\g<1>' + value, text, count=1)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
 def semantic_colors(values, term, light):
     """Shared semantic palette: theme tint + guaranteed readable contrast.
 
@@ -1503,6 +1562,8 @@ def main():
         recolor_tree(out, palette_replacements(
             recolor_term, values["accent"],
             protect_accent=bool(args.accent or args.accent_hex)))
+        rewrite_desktop_surfaces(
+            os.path.join(out, "opencode", "desktop-theme.cjs"), recolor_term)
 
     if args.wallpaper and not is_light:
         ensure_dark_text_contrast(
