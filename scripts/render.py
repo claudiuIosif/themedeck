@@ -1084,10 +1084,32 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
         "user-music.svg", "user-videos.svg",
     }
     recolor = _icon_accent_pairs(base, accent_hex)
+    # Papirus has hundreds of folder-* variants (folder-projects, folder-code,
+    # folder-videos, ...). Recolour all of them except the deliberate colour
+    # variants (folder-blue, folder-red-projects, ...), which keep the colour
+    # the user picked.
+    _color_words = (
+        "blue", "red", "green", "yellow", "orange", "pink", "purple", "black",
+        "white", "brown", "gray", "grey", "cyan", "magenta", "teal", "lime",
+        "silver", "gold", "indigo", "violet", "crimson", "navy", "maroon",
+        "olive", "aqua", "fuchsia", "beige", "ivory", "coral", "salmon",
+        "khaki", "lavender", "turquoise", "azure", "scarlet", "amber",
+        "carmine", "deeporange", "darkcyan", "bluegrey",
+    )
+
+    def _is_folder_svg(name):
+        if name in folder_icons or name == "inode-directory.svg":
+            return True
+        if not name.startswith("folder-"):
+            return False
+        suffix = name[len("folder-"):-len(".svg")]
+        return not any(suffix == c or suffix.startswith(c + "-")
+                       for c in _color_words)
+
     stamp_entries = []
     for folder, _dirs, files in os.walk(base):
         for name in files:
-            if not name.endswith(".svg") or name not in folder_icons:
+            if not name.endswith(".svg") or not _is_folder_svg(name):
                 continue
             src = os.path.join(folder, name)
             try:
@@ -1115,11 +1137,20 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     # the same trade the SVG pairs make. Only folder icons, only in places/.
     folder_png_stems = {name[:-4] for name in folder_icons} | {
         "folder-bookmarks", "inode-directory"}
+
+    def _is_folder_png_stem(stem):
+        if stem in folder_png_stems:
+            return True
+        if not stem.startswith("folder-"):
+            return False
+        suffix = stem[len("folder-"):]
+        return not any(suffix == c or suffix.startswith(c + "-")
+                       for c in _color_words)
     for folder, _dirs, files in os.walk(base):
         if os.path.basename(folder) != "places":
             continue
         for name in files:
-            if not name.endswith(".png") or name[:-4] not in folder_png_stems:
+            if not name.endswith(".png") or not _is_folder_png_stem(name[:-4]):
                 continue
             src = os.path.join(folder, name)
             rel = os.path.relpath(src, base)

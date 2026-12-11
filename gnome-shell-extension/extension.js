@@ -1314,7 +1314,11 @@ export default class ThemeDeckExtension extends Extension {
                 this._wallpaperMode = wpState.enabled === true;
                 if (this._wallpaperSwitch)
                     this._wallpaperSwitch.state = this._wallpaperMode;
-                prefSetBool(this._prefs, 'wallpaper-mode', this._wallpaperMode);
+                // Deliberately no prefSetBool back into GSettings here:
+                // _setWallpaperMode already stored both file and key when
+                // the apply started. Writing the (possibly stale) file
+                // state back can overwrite a newer user toggle that
+                // arrived, via async dconf delivery, while we installed.
             }
             // 'Wallpaper' is a generated sentinel, not a palette: never store
             // it as last-theme (Preferences would later pass --palette Wallpaper).
