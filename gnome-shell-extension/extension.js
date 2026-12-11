@@ -1271,15 +1271,46 @@ export default class ThemeDeckExtension extends Extension {
     // system indicators): created on open, destroyed on close,
     // geometry-synced while open. Menus present at enable time are
     // tracked; anything failing here just leaves the CSS translucency.
+    _trackOnePopupBlur(menu) {
+        const entry = { menu, actor: null, openId: 0, retried: false };
+        try {
+            entry.openId = menu.connect('open-state-changed', (_m, open) => {
+                if (open)
+                    this._showPopupBlur(entry);
+                else
+                    this._hidePopupBlur(entry);
+            });
+            this._popupBlurMenus.set(menu, entry);
+        } catch (e) {
+            logError(e);
+        }
+    }
+
     _trackPopupMenusBlur() {
-        // Single authoritative source: the panel PopupMenuManager
-        // reports every popup open/close (Quick Settings included,
-        // whatever object shape it has this Shell version). The old
-        // dual path (enumeration + manager) raced on open/close and
-        // could leave blur actors behind - manager only, now.
+        // Two complementary sources, deduped through one Map: the panel
+        // PopupMenuManager where it is a GObject (reports every popup),
+        // and per-menu open-state tracking from the statusArea entries
+        // where it is not (GNOME 49.5: menuManager is a plain JS object,
+        // so manager-only tracking meant NO popup was ever tracked).
         try {
             if (!this._popupBlurMenus)
                 this._popupBlurMenus = new Map();
+            const area = Main.panel?.statusArea;
+            if (area) {
+                // statusArea is a Map on newer Shells, a plain object on
+                // older ones; Object.values() on a Map yields nothing.
+                const entries = area instanceof Map
+                    ? [...area.values()] : Object.values(area);
+                for (const entry of entries) {
+                    for (const menu of [entry?.menu, entry?._menu,
+                                        entry?._quickSettingsMenu,
+                                        entry?.menu?._quickSettingsMenu]) {
+                        if (menu?.actor && typeof menu.connect === 'function' &&
+                            !this._popupBlurMenus.has(menu))
+                            this._trackOnePopupBlur(menu);
+                    }
+                }
+            }
             const mgr = Main.panel?.menuManager;
             // PopupMenuManager is a plain JS class on some Shell versions
             // (GNOME 49.5: no connect method) - only hook it when it really
