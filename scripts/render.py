@@ -1748,7 +1748,7 @@ def main():
     parser.add_argument("--blur", action="store_true",
                         help="coloured blur: translucent palette surfaces + backdrop-filter on Shell/GTK4 surfaces")
     parser.add_argument("--blur-intensity", type=float, default=None,
-                        help="blur strength 0..1 (implies --blur; 0.5 = 8px radius / 82%% alpha, 1 = 16px / 65%%, radius capped for performance)")
+                        help="blur strength 0..1 (implies --blur; 0.5 = 32px radius / 82%% alpha, 1 = 64px / 65%%)")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2043,7 +2043,7 @@ def main():
         # cheap translucent tint only; nested headerbar/sidebar/card
         # filters likewise re-blurred the window backdrop every frame
         # for no visible gain, so they never had one either.
-        _brad = int(round(_blur_i * 16))
+        _brad = int(round(_blur_i * 64))
         _bsat = int(round(100 + 250 * _blur_i))
         _alpha = 1.0 - 0.35 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)
@@ -2054,7 +2054,8 @@ def main():
             handle.write(
                 "\n/* ThemeDeck coloured blur (opt-in) */\n"
                 "window.background,\nwindow.background.csd {\n"
-                f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_alpha * 100))}%, transparent);\n}}\n"
+                f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_alpha * 100))}%, transparent);\n"
+                f"  backdrop-filter: blur({_brad}px) saturate({_bsat}%);\n}}\n"
                 "headerbar,\n.adw-header-bar {\n"
                 f"  background-color: color-mix(in srgb, @headerbar_bg_color {int(round(_alpha * 100))}%, transparent);\n}}\n"
                 ".navigation-sidebar,\n.sidebar {\n"
