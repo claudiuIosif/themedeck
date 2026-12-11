@@ -1035,7 +1035,6 @@ export default class ThemeDeckExtension extends Extension {
         this._installProc = null;
         this._searchEntry = null;
         this._fixedSearchItem = null;
-        this._fixedSettingsItem = null;
         this._themeItems = [];
         this._paletteColorCache?.clear();
         this._pendingRequest = null;
@@ -1126,6 +1125,29 @@ export default class ThemeDeckExtension extends Extension {
         switchActor.get_parent()?.remove_child(switchActor);
         if (menu._themeWrapper)
             menu._themeWrapper.insert_child_at_index(switchActor, 0);
+
+        // Settings gear in the top-right corner of the switch row,
+        // replacing the old full-width Settings row under the search.
+        try {
+            const gear = new St.Button({
+                style_class: 'icon-button',
+                can_focus: true,
+                accessible_name: 'ThemeDeck Preferences',
+            });
+            gear.set_child(new St.Icon({
+                icon_name: 'preferences-system-symbolic',
+                style_class: 'popup-menu-icon',
+                icon_size: 16,
+            }));
+            gear.visible = Main.sessionMode.allowSettings;
+            gear.connect('clicked', () => {
+                this._indicator?.menu.close();
+                this.openPreferences();
+            });
+            switchActor.add_child(gear);
+        } catch (e) {
+            logError(e);
+        }
 
         // Intensity (wallpaper tint) slider, fixed under the switch like
         // in Preferences. Created once and reused across rebuilds; the
@@ -1246,30 +1268,11 @@ export default class ThemeDeckExtension extends Extension {
         }
         this._fixedSearchItem = searchBox;
 
-        // Settings stays at the top, directly below the theme search box.
-        if (this._fixedSettingsItem) {
-            this._fixedSettingsItem.get_parent()?.remove_child(this._fixedSettingsItem);
-            this._fixedSettingsItem.destroy();
-            this._fixedSettingsItem = null;
-        }
-        const settingsItem = new PopupMenu.PopupMenuItem('Settings');
-        settingsItem.visible = Main.sessionMode.allowSettings;
-        settingsItem.connect('activate', () => {
-            this._indicator?.menu.close();
-            this.openPreferences();
-        });
-        if (menu._themeWrapper && menu._themeScroll) {
-            menu._themeWrapper.add_child(settingsItem.actor);
-        } else {
-            menu.addMenuItem(settingsItem, 0);
-        }
-        this._fixedSettingsItem = settingsItem.actor;
-
-        // Final order inside the wrapper: [wallpaper switch, search, Settings,
+        // Final order inside the wrapper: [wallpaper switch, search,
         // scroll]. Inserting each piece at index 0/1 as it was built used to
-        // leave the switch below Settings; reorder explicitly at the end.
+        // leave the switch below the search; reorder explicitly at the end.
         if (menu._themeWrapper && menu._themeScroll) {
-            const reorder = [switchActor, searchBox, settingsItem.actor];
+            const reorder = [switchActor, searchBox];
             for (const actor of reorder)
                 actor.get_parent()?.remove_child(actor);
             reorder.reverse().forEach(actor =>

@@ -41,7 +41,9 @@ function accentCss() {
         `.themedeck-accent-${name} { background-color: ${hex}; }`).join('\n') +
         '\n.themedeck-accent { min-width: 26px; min-height: 26px; ' +
         'border-radius: 999px; padding: 0; border: 2px solid transparent; }\n' +
-        `.themedeck-accent:checked { border-color: ${ring}; }\n`;
+        `.themedeck-accent:checked { border-color: ${ring}; }\n` +
+        '.themedeck-dep-ok { color: #2E9E4F; font-weight: bold; font-size: 16px; }\n' +
+        '.themedeck-dep-warn { color: #E67E22; font-weight: bold; font-size: 16px; }\n';
 }
 
 const COMPONENTS = [
@@ -1148,12 +1150,14 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         const depRows = [];
         const addStatus = (name, subtitle, ok) => {
             const row = new Adw.ActionRow({ title: name, subtitle });
-            const icon = new Gtk.Image({
-                icon_name: ok ? 'emblem-ok-symbolic' : 'dialog-warning-symbolic',
-                pixel_size: 16,
+            // Text glyph, not an icon-theme image: emblem-ok-symbolic is
+            // not reliably present/resolved under every icon theme
+            // (the green check simply did not render on the VM).
+            const icon = new Gtk.Label({
+                label: ok ? '✓' : '⚠',
                 valign: Gtk.Align.CENTER,
             });
-            icon.add_css_class(ok ? 'success' : 'warning');
+            icon.add_css_class(ok ? 'themedeck-dep-ok' : 'themedeck-dep-warn');
             row.add_suffix(icon);
             depsGroup.add(row);
             depRows.push(row);
