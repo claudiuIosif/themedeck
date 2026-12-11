@@ -2087,8 +2087,8 @@ def main():
         # first shipped (35% at the old maximum). At 82% the backdrop
         # blur is buried under the tint and the top bar reads solid -
         # windows/terminal keep the whiter values, these do not.
-        _panel_a = max(0.20, 1.0 - 1.3 * _blur_i)
-        _menu_a = min(0.96, _panel_a + 0.07)
+        _panel_a = max(0.45, 1.0 - 0.7 * _blur_i)
+        _menu_a = min(0.96, max(0.20, 1.0 - 1.3 * _blur_i) + 0.07)
         # ONE RULE PER SELECTOR. A single comma list is all-or-nothing:
         # St 17 (GNOME 49.5) rejects the whole rule if any selector in it
         # is unsupported, and the QS/panel stayed fully opaque despite
