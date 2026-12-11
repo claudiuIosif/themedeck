@@ -1132,8 +1132,14 @@ export default class ThemeDeckExtension extends Extension {
             return; // bottom of the slider: no native blur cost at all
         try {
             const effect = this._makeNativeBlurEffect(this._blurRadius());
-            if (!effect)
+            if (!effect) {
+                if (!this._panelFxLogged) {
+                    this._panelFxLogged = true;
+                    logError(new Error(
+                        'ThemeDeck: Shell.BlurEffect unavailable for panel blur'));
+                }
                 return;
+            }
             const actor = new Clutter.Actor({
                 name: 'themedeck-panel-blur', reactive: false,
             });
@@ -1339,6 +1345,16 @@ export default class ThemeDeckExtension extends Extension {
             this._syncBlurActorGeometry(actor, menu.actor);
             entry.allocId = menu.actor.connect('allocation-changed',
                 () => this._syncBlurActorGeometry(entry.actor, menu.actor));
+            if (!entry._dbgLogged) {
+                entry._dbgLogged = true;
+                try {
+                    const [gx, gy] = menu.actor.get_transformed_position();
+                    const bx = menu.actor.get_allocation_box();
+                    log(`ThemeDeck: popup blur actor ${bx.x2 - bx.x1}x${bx.y2 - bx.y1} at ${gx},${gy} parent=${parent.name || '(unnamed)'}`);
+                } catch (e) {
+                    logError(e);
+                }
+            }
             GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
                 this._syncBlurActorGeometry(entry.actor, menu.actor);
                 return GLib.SOURCE_REMOVE;
