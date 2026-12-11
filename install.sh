@@ -301,6 +301,62 @@ install_user_theme() {
   install_ego_extension "$UT_UUID" "User Themes"
 }
 
+BMS_UUID="blur-my-shell@aunetx"
+
+# Blur engine for Shell surfaces: ThemeDeck tints via its CSS, Blur my
+# Shell provides the actual backdrop blur. Installed through the Shell
+# itself (org.gnome.Shell.Extensions) when possible so the running
+# Shell discovers it immediately; falls back to the EGO zip + queued
+# enable. All failures are non-fatal: native actors remain as fallback.
+install_blur_my_shell() {
+  local dir="$HOME/.local/share/gnome-shell/extensions/$BMS_UUID"
+  [[ -d "$dir" ]] && return 0
+  if command -v gdbus >/dev/null 2>&1 && \
+     [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
+    if gdbus call --session --dest org.gnome.Shell \
+         --object-path /org/gnome/Shell \
+         --method org.gnome.Shell.Extensions.InstallRemoteExtension \
+         "$BMS_UUID" >/dev/null 2>&1; then
+      log "Blur my Shell installed via GNOME Shell"
+      return 0
+    fi
+  fi
+  install_ego_extension "$BMS_UUID" "Blur my Shell"
+}
+
+configure_blur_my_shell() {
+  local dir="$HOME/.local/share/gnome-shell/extensions/$BMS_UUID"
+  [[ -d "$dir/schemas" ]] || return 0
+  local sigma
+  sigma="$(python3 -c 'import sys; print(min(80, max(0, round(10 + 40 * float(sys.argv[1])))))' \
+    "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 30)"
+  local _prev_schema="${GSETTINGS_SCHEMA_DIR:-}"
+  export GSETTINGS_SCHEMA_DIR="$dir/schemas"
+  local S=org.gnome.shell.extensions.blur-my-shell
+  # Panel: keep the ThemeDeck CSS tint (rgba palette colour) on top of
+  # the BMS blur actor, so the colour always matches the theme.
+  gsettings set "$S.panel" blur true 2>/dev/null || true
+  gsettings set "$S.panel" override-background false 2>/dev/null || true
+  gsettings set "$S.panel" customize true 2>/dev/null || true
+  gsettings set "$S.panel" sigma "$sigma" 2>/dev/null || true
+  gsettings set "$S.panel" brightness 0.6 2>/dev/null || true
+  # Popups: BMS override only adds corner radius there; the theme
+  # background (translucent palette colour) is preserved.
+  gsettings set "$S.popup" blur true 2>/dev/null || true
+  gsettings set "$S.popup" blur-quick-settings true 2>/dev/null || true
+  gsettings set "$S.popup" blur-calendar true 2>/dev/null || true
+  gsettings set "$S.popup" blur-menus true 2>/dev/null || true
+  gsettings set "$S.popup" blur-notifications true 2>/dev/null || true
+  gsettings set "$S.popup" sigma "$sigma" 2>/dev/null || true
+  gsettings set "$S.dash-to-dock" blur true 2>/dev/null || true
+  gsettings set "$S.dash-to-dock" override-background false 2>/dev/null || true
+  if [[ -n "$_prev_schema" ]]; then
+    export GSETTINGS_SCHEMA_DIR="$_prev_schema"
+  else
+    unset GSETTINGS_SCHEMA_DIR
+  fi
+}
+
 # Enable an extension by UUID. Freshly installed extensions are only known
 # to a running Shell after a restart, so if `gnome-extensions enable` cannot
 # do it now, queue the UUID in enabled-extensions (and out of
@@ -747,6 +803,13 @@ if [[ "$BLUR" == 1 && -n "$BLUR_INTENSITY" ]]; then
   RENDER_ARGS+=(--blur-intensity "$BLUR_INTENSITY")
 elif [[ "$BLUR" == 1 ]]; then
   RENDER_ARGS+=(--blur)
+fi
+# Shell blur itself comes from Blur my Shell (palette tint stays in
+# ThemeDeck CSS); native static actors are only a fallback.
+if [[ "$BLUR" == 1 ]]; then
+  install_blur_my_shell || true
+  configure_blur_my_shell || true
+  enable_extension_uuid "$BMS_UUID" >/dev/null 2>&1 || true
 fi
 # Generating the icon set is the slowest render step; skip it entirely
 # when the icons component is not selected. Guarded: a partially updated

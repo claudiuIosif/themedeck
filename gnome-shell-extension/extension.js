@@ -1219,8 +1219,72 @@ export default class ThemeDeckExtension extends Extension {
         }
     }
 
+    // Blur my Shell, when installed and enabled, owns the backdrop
+    // blur: ThemeDeck feeds it the intensity (sigma) and keeps the
+    // palette tint in CSS on top. Native static actors stand down
+    // while BMS is active (two blur layers = wasted GPU); they
+    // remain the fallback when BMS is absent.
+    _bmsSchemas() {
+        if (this._bmsSchemasCache !== undefined)
+            return this._bmsSchemasCache;
+        let result = null;
+        try {
+            const src = Gio.SettingsSchemaSource.get_default();
+            const panel = src.lookup(
+                'org.gnome.shell.extensions.blur-my-shell.panel', true);
+            const popup = src.lookup(
+                'org.gnome.shell.extensions.blur-my-shell.popup', true);
+            if (panel || popup) {
+                result = {
+                    panel: panel
+                        ? new Gio.Settings({settings_schema: panel}) : null,
+                    popup: popup
+                        ? new Gio.Settings({settings_schema: popup}) : null,
+                };
+            }
+        } catch (e) {
+            result = null;
+        }
+        this._bmsSchemasCache = result;
+        return result;
+    }
+
+    _bmsActive() {
+        try {
+            if (!this._bmsSchemas())
+                return false;
+            const shell = new Gio.Settings({schema_id: 'org.gnome.shell'});
+            return shell.get_strv('enabled-extensions')
+                .includes('blur-my-shell@aunetx');
+        } catch (e) {
+            return false;
+        }
+    }
+
+    _syncBmsBlur() {
+        const bms = this._bmsSchemas();
+        if (!bms)
+            return;
+        try {
+            const i = prefDouble(this._prefs, 'blur-intensity', 0.5);
+            const sigma = Math.min(80, Math.max(0, Math.round(10 + 40 * i)));
+            for (const st of [bms.panel, bms.popup]) {
+                if (st && st.settings_schema.has_key('sigma'))
+                    st.set_int('sigma', sigma);
+            }
+            if (bms.panel?.settings_schema.has_key('customize'))
+                bms.panel.set_boolean('customize', true);
+        } catch (e) {
+            /* BMS settings gone mid-flight */
+        }
+    }
+
     _syncPanelBlur() {
         this._teardownPanelBlur();
+        if (this._bmsActive()) {
+            this._syncBmsBlur();
+            return;
+        }
         if (!prefBool(this._prefs, 'theme-blur', false) || !Main.panel)
             return;
         if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
@@ -1499,6 +1563,10 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _showPopupBlur(entry) {
+        if (this._bmsActive()) {
+            this._detachPopupBlurActor();
+            return; // BMS popup blur owns it (tint stays in CSS)
+        }
         const radius = this._blurRadius();
         if (this._popupBlurFor === entry && this._popupBlurActor &&
             this._popupBlurRadiusUsed === radius) {
@@ -1655,6 +1723,8 @@ export default class ThemeDeckExtension extends Extension {
 
     _syncDockBlur() {
         this._teardownDockBlur();
+        if (this._bmsActive())
+            return; // BMS dock blur owns it (tint stays in CSS)
         if (!prefBool(this._prefs, 'theme-blur', false))
             return;
         if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
