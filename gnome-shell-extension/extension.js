@@ -962,9 +962,6 @@ export default class ThemeDeckExtension extends Extension {
             this._prefs?.disconnect(this._hideIconId);
             this._hideIconId = 0;
         }
-        for (const id of this._componentSyncIds || [])
-            this._prefs?.disconnect(id);
-        this._componentSyncIds = [];
         if (this._hideMonitor) {
             if (this._hideMonitorId)
                 this._hideMonitor.disconnect(this._hideMonitorId);
@@ -1088,17 +1085,6 @@ export default class ThemeDeckExtension extends Extension {
         const menu = this._indicator?.menu;
         if (!menu)
             return;
-        // Disconnect the previous build's component-sync handlers first:
-        // removeAll() destroys their menu items, and stale closures used
-        // to pile up (and fire on destroyed items) on every rebuild.
-        for (const id of this._componentSyncIds || []) {
-            try {
-                this._prefs?.disconnect(id);
-            } catch (e) {
-                /* prefs already gone */
-            }
-        }
-        this._componentSyncIds = [];
         // Same for the wallpaper switch: removeAll() destroys it when it
         // was added as a plain menu item (no-scroll fallback), so it must
         // always be recreated below instead of reusing a disposed actor.
@@ -1195,44 +1181,6 @@ export default class ThemeDeckExtension extends Extension {
             this._tintRowActor.get_parent()?.remove_child(this._tintRowActor);
             this._syncPanelTintSlider();
             menu._themeWrapper.insert_child_at_index(this._tintRowActor, 1);
-        }
-
-        // Quick access to the same selection exposed in Preferences.
-        // Inline section, NOT a PopupSubMenuMenuItem: on GNOME 51 the
-        // sub-menu expansion showed nothing under "Apply to" (empty/at
-        // all), while the same rows inline in the scrollable main menu
-        // are always visible in every Shell version.
-        if (this._prefs) {
-            const applyHeading = new PopupMenu.PopupMenuItem('Apply to', { reactive: false });
-            applyHeading.style_class = 'themedeck-heading';
-            menu.addMenuItem(applyHeading);
-            if (!this._componentSyncIds)
-                this._componentSyncIds = [];
-            for (const [key, label] of COMPONENTS) {
-                const item = new PopupMenu.PopupMenuItem(label);
-                const sync = () => item.setOrnament(
-                    prefBool(this._prefs, key, true)
-                        ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
-                sync();
-                // Stay in sync when Preferences flips the same key.
-                const syncId = this._prefs.connect('changed::' + key, sync);
-                this._componentSyncIds.push(syncId);
-                item.connect('activate', () => {
-                    try {
-                        const shortKey = key.replace(/^apply-/, '');
-                        const on = !prefBool(this._prefs, key, true);
-                        prefSetBool(this._prefs, key, on);
-                        sync();
-                        // Actually apply/restore the component (Preferences
-                        // toggles do the same); flipping the checkmark alone
-                        // used to change nothing until the next full apply.
-                        this._setComponentEnabled(shortKey, label, on);
-                    } catch (e) {
-                        logError(e);
-                    }
-                });
-                menu.addMenuItem(item);
-            }
         }
 
         if (this._fixedSearchItem) {
@@ -1514,44 +1462,6 @@ export default class ThemeDeckExtension extends Extension {
         if (accentHex)
             argv.push('--accent-hex', accentHex, '--name', 'GNOME');
         this._runInstall(argv, 'Wallpaper', only ? { only } : {});
-    }
-
-    // Panel-menu "Apply to" toggles, mirroring Preferences: ON installs just
-    // that component, OFF restores just that component (uninstall --only).
-    _setComponentEnabled(shortKey, label, on) {
-        if (on) {
-            if (this._wallpaperMode)
-                this._applyWallpaper([shortKey]);
-            else if (this._current.terminal)
-                this._apply(this._current.terminal, false, [shortKey]);
-            else
-                Main.notify('ThemeDeck', 'No theme applied yet — pick one first.');
-            return;
-        }
-        const uninstallArgv = [GLib.build_filenamev([repoPath(), 'uninstall.sh']),
-            '--only=' + shortKey, '--keep-state'];
-        if (shortKey === 'extension') {
-            // Detached on purpose: the uninstaller disables this extension,
-            // and disable() force-exits the tracked installer process. The
-            // uninstaller writes skip-restore-once before disabling us, so
-            // disable() will not schedule a full restore on top of this.
-            try {
-                const proc = Gio.Subprocess.new(uninstallArgv, Gio.SubprocessFlags.NONE);
-                proc.communicate_async(null, null, (p, res) => {
-                    try {
-                        p.communicate_finish(res);
-                    } catch (e) {
-                        logError(e);
-                    }
-                });
-                Main.notify('ThemeDeck', label + ' restoring…');
-            } catch (e) {
-                logError(e);
-            }
-            return;
-        }
-        this._runInstall(uninstallArgv, label + ' restored',
-            { forceArgv: uninstallArgv });
     }
 
     // Drain queued requests after a stalled/killed installer was recovered
