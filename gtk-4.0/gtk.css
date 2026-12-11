@@ -119,9 +119,9 @@
 @define-color view_fg_color white;
 @define-color headerbar_bg_color #3A4049;
 @define-color headerbar_fg_color white;
-@define-color headerbar_border_color transparent;
+@define-color headerbar_border_color rgba(255, 255, 255, 0.08);
 @define-color headerbar_backdrop_color @window_bg_color;
-@define-color headerbar_shade_color transparent;
+@define-color headerbar_shade_color RGB(0 0 0 / 36%);
 @define-color headerbar_darker_shade_color RGB(0 0 0 / 85%);
 @define-color sidebar_bg_color #3A4049;
 @define-color sidebar_fg_color white;
@@ -233,65 +233,6 @@ window.ssd decoration {
   color: #FFFFFF;
 }
 
-/* No separator/shadow line under headerbars: libadwaita draws one with an
-   inset box-shadow and a bottom border, which shows as a stray line
-   above the content. */
-window headerbar,
-window.csd headerbar.titlebar,
-headerbar.titlebar {
-  box-shadow: none;
-  border-bottom: none;
-}
-
-/* The separator shadow colour comes from these variables; make them
-   transparent (overriding @define-color does not reach libadwaita's
-   :root custom-property definitions). */
-:root {
-  --headerbar-shade-color: transparent;
-  --headerbar-border-color: transparent;
-  --headerbar-darker-shade-color: transparent;
-}
-
-/* AdwToolbarView draws the separator as a shadow on the .top-bar wrapper
-   itself (not on the headerbar), so it survives the rule above. */
-window.csd toolbarview > .top-bar.raised,
-window.csd toolbarview > .bottom-bar.raised,
-toolbarview > .top-bar.raised,
-toolbarview > .bottom-bar.raised {
-  box-shadow: none;
-}
-
-/* Widget surfaces restated from the palette: Adwaita/libadwaita ship
-   literal neutral gradients and a fixed selection blue in places. */
-label selection,
-entry selection,
-row:selected,
-.view:selected {
-  background-color: #ED1515;
-}
-
-progressbar progress,
-scale trough progress {
-  background-color: #ED1515;
-  background-image: none;
-}
-
-progressbar trough,
-scale trough {
-  background-color: shade(#21252B, 0.8);
-  background-image: none;
-}
-
-/* No generic button fill here: libadwaita styles buttons (including
-   headerbar buttons without .flat) from its own variables, which already
-   follow the palette defines above. A blanket fill here turned every
-   headerbar button into a filled square and flattened accent swatches. */
-
-button.suggested-action {
-  background-color: #ED1515;
-  background-image: none;
-}
-
 /* Flat/titlebar buttons stay transparent (see GTK3 stylesheet). */
 button.flat,
 button.titlebutton {
@@ -302,9 +243,8 @@ button.titlebutton {
 
 
 /* Every headerbar button stays transparent at rest (libadwaita packs many
-   headerbar buttons without .flat); the generic button fill above would
-   otherwise turn them into filled squares. Suggested-action (higher
-   specificity) and .pill buttons keep their fill. */
+   headerbar buttons without .flat). Suggested-action (higher specificity)
+   and .pill buttons keep their fill. */
 headerbar button,
 .titlebar button {
   background-color: transparent;
@@ -313,28 +253,6 @@ headerbar button,
   box-shadow: none;
 }
 
-
-entry {
-  background-color: #21252B;
-  background-image: none;
-  border-color: shade(#21252B, 0.7);
-}
-
-scale slider {
-  background-color: shade(#BBBBBB, 0.8);
-}
-
-scrollbar slider {
-  background-color: shade(#BBBBBB, 0.45);
-  background-image: none;
-  border-color: transparent;
-}
-
-tooltip {
-  background-color: shade(#21252B, 1.3);
-  background-image: none;
-  border-color: shade(#21252B, 0.75);
-}
 
 /* Rows keep libadwaita's own surfaces: it handles hover, selected and
    backdrop states consistently. Overriding every row with one flat colour

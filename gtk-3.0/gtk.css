@@ -38,11 +38,12 @@ headerbar.titlebar,
 window.csd > headerbar,
 window.csd > .titlebar {
   background-color: #3A4049;
-  /* Adwaita paints a literal neutral gradient image over headerbars;
-     kill it so our flat colour shows. */
-  background-image: none;
+  /* Keep Adwaita's headerbar gradient, recoloured from the palette
+     instead of its literal neutral stops. */
+  background-image: linear-gradient(to bottom,
+                                    shade(#3A4049, 1.08),
+                                    shade(#3A4049, 0.95));
   color: #FFFFFF;
-  box-shadow: none;
 }
 
 headerbar:backdrop,
