@@ -669,8 +669,12 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -n "$WALLPAPER" ]] && RENDER_ARGS+=(--wallpaper "$WALLPAPER")
 [[ -n "$WALLPAPER" && -n "$TINT" ]] && RENDER_ARGS+=(--tint "$TINT")
 # Generating the icon set is the slowest render step; skip it entirely
-# when the icons component is not selected.
-component_enabled icons || RENDER_ARGS+=(--skip-icons)
+# when the icons component is not selected. Guarded: a partially updated
+# checkout (new install.sh, old render.py) must not pass unknown flags.
+if ! component_enabled icons && \
+   grep -q -- '--skip-icons' "$ROOT/scripts/render.py" 2>/dev/null; then
+  RENDER_ARGS+=(--skip-icons)
+fi
 [[ -z "$WALLPAPER" && -n "$TINT" ]] && warn "--tint ignored without --wallpaper"
 
 # Read the GNOME colour scheme once and share it with the renderer and the

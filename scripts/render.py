@@ -1638,6 +1638,8 @@ def main():
     parser.add_argument("--wallpaper", help="wallpaper path or file:// URI; derive the palette from its colors")
     parser.add_argument("--tint", type=float, default=0.5,
                         help="wallpaper colour strength slider, 0..1 (default 0.5 = original strength, 1 = double; only used with --wallpaper)")
+    parser.add_argument("--skip-icons", action="store_true",
+                        help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
                         help="print all available Ptyxis palettes and exit")
     parser.add_argument("--out", required=True, help="staging directory")
@@ -1744,7 +1746,9 @@ def main():
     # Icons (recolor every SVG, keep the @2x symlinks)
     icon_src = os.path.join(ROOT, "icons/Papirus-ThemeDeck")
     icon_dst = os.path.join(out, "icons", values["icon"])
-    if os.path.isdir(icon_src):
+    if args.skip_icons:
+        pass  # component not selected; the stage copy is left stale/unused
+    elif os.path.isdir(icon_src):
         render_icon_theme(icon_src, icon_dst, pairs)
     else:
         generate_icon_theme_from_system(icon_dst, pairs, values["icon"], values["accent"])
