@@ -1230,12 +1230,22 @@ export default class ThemeDeckExtension extends Extension {
         let result = null;
         try {
             const src = Gio.SettingsSchemaSource.get_default();
-            const panel = src.lookup(
-                'org.gnome.shell.extensions.blur-my-shell.panel', true);
-            const popup = src.lookup(
-                'org.gnome.shell.extensions.blur-my-shell.popup', true);
-            const apps = src.lookup(
-                'org.gnome.shell.extensions.blur-my-shell.applications', true);
+            const lookupAll = source => [
+                source.lookup('org.gnome.shell.extensions.blur-my-shell.panel', true),
+                source.lookup('org.gnome.shell.extensions.blur-my-shell.popup', true),
+                source.lookup('org.gnome.shell.extensions.blur-my-shell.applications', true),
+            ];
+            let [panel, popup, apps] = lookupAll(src);
+            if (!panel && !popup && !apps) {
+                // The default schema source does not always carry other
+                // extensions' schemas; load BMS's directory directly.
+                const dir = GLib.build_filenamev([HOME, '.local', 'share',
+                    'gnome-shell', 'extensions', 'blur-my-shell@aunetx',
+                    'schemas']);
+                const local = Gio.SettingsSchemaSource.new_from_directory(
+                    dir, src, true);
+                [panel, popup, apps] = lookupAll(local);
+            }
             if (panel || popup || apps) {
                 result = {
                     panel: panel
