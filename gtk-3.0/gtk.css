@@ -157,10 +157,6 @@ button.titlebutton {
   box-shadow: none;
 }
 
-button.flat:hover,
-button.titlebutton:hover {
-  background-color: alpha(#BBBBBB, 0.08);
-}
 
 /* Headerbar buttons stay transparent at rest in GTK3 apps too (many,
    e.g. Disks' menu button, carry no .flat class). */
@@ -172,10 +168,6 @@ headerbar button {
   box-shadow: none;
 }
 
-window.csd headerbar button:hover,
-headerbar button:hover {
-  background-color: alpha(#BBBBBB, 0.10);
-}
 
 /* Headerbar buttons stay transparent at rest (see GTK4 stylesheet). */
 headerbar button,
@@ -186,10 +178,6 @@ headerbar button,
   box-shadow: none;
 }
 
-headerbar button:hover,
-.titlebar button:hover {
-  background-color: alpha(#BBBBBB, 0.10);
-}
 
 entry,
 spinbutton:not(.vertical) {

@@ -300,10 +300,6 @@ button.titlebutton {
   box-shadow: none;
 }
 
-button.flat:hover,
-button.titlebutton:hover {
-  background-color: alpha(#BBBBBB, 0.08);
-}
 
 /* Every headerbar button stays transparent at rest (libadwaita packs many
    headerbar buttons without .flat); the generic button fill above would
@@ -317,10 +313,6 @@ headerbar button,
   box-shadow: none;
 }
 
-headerbar button:hover,
-.titlebar button:hover {
-  background-color: alpha(#BBBBBB, 0.10);
-}
 
 entry {
   background-color: #21252B;

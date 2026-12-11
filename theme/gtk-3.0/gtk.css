@@ -207,10 +207,6 @@ button.titlebutton {
   box-shadow: none;
 }
 
-button.flat:hover,
-button.titlebutton:hover {
-  background-color: alpha(@theme_fg_color, 0.08);
-}
 
 /* All headerbar buttons stay transparent at rest (see user stylesheets). */
 headerbar button,
@@ -221,10 +217,6 @@ headerbar button,
   box-shadow: none;
 }
 
-headerbar button:hover,
-.titlebar button:hover {
-  background-color: alpha(@theme_fg_color, 0.10);
-}
 
 entry,
 spinbutton:not(.vertical) {
