@@ -1449,7 +1449,32 @@ def tweak_headerbar_colors(out_dir, hb_hex, ansi1_hex=None, ansi2_hex=None,
     # instead of Adwaita's white-overlay grey.
     card_define = (r'(@define-color card_bg_color )[^;]+;',
                    r'\g<1>' + hb_hex + ';')
-    theme_subs = [define, card_define]
+    # Shade/border tokens must stay subtle on every palette. The template
+    # carries old fixed black alphas (36%/25%) that newer libadwaita stock
+    # no longer uses; left alone they turn libadwaita's headerbar bottom
+    # inset shadow and scroll undershoot into a dark band under headerbars
+    # once the bar itself is flattened to the background colour above.
+    shade_subs = [
+        (r'(@define-color headerbar_shade_color )[^;]+;',
+         r'\g<1>RGB(0 0 0 / 12%);'),
+        (r'(@define-color headerbar_darker_shade_color )[^;]+;',
+         r'\g<1>RGB(0 0 0 / 35%);'),
+        (r'(@define-color sidebar_shade_color )[^;]+;',
+         r'\g<1>RGB(0 0 0 / 7%);'),
+        (r'(@define-color secondary_sidebar_shade_color )[^;]+;',
+         r'\g<1>RGB(0 0 0 / 7%);'),
+        (r'(@define-color sidebar_border_color )[^;]+;',
+         r'\g<1>RGB(0 0 0 / 12%);'),
+        (r'(@define-color secondary_sidebar_border_color )[^;]+;',
+         r'\g<1>RGB(0 0 0 / 12%);'),
+        (r'(@define-color card_shade_color )[^;]+;',
+         r'\g<1>RGB(0 0 0 / 12%);'),
+        (r'(@define-color popover_shade_color )[^;]+;',
+         r'\g<1>RGB(0 0 0 / 7%);'),
+        (r'(@define-color shade_color )[^;]+;',
+         r'\g<1>RGB(0 0 0 / 7%);'),
+    ]
+    theme_subs = [define, card_define] + shade_subs
     if ansi1_hex:
         theme_subs.append(
             (r'(@define-color error_color )#[0-9A-Fa-f]{6}',
@@ -1475,7 +1500,7 @@ def tweak_headerbar_colors(out_dir, hb_hex, ansi1_hex=None, ansi2_hex=None,
         card_define,
         (r'(headerbar,\s*window > headerbar,.*?background-color:\s*)#[0-9A-Fa-f]{6}',
          r'\g<1>' + hb_hex),
-    ]
+    ] + shade_subs
     if ansi1_hex:
         gtk4_subs.append(
             (r'(@define-color destructive_bg_color )[^;]+;',
