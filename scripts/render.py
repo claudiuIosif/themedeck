@@ -327,7 +327,8 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     return text_css
 
 
-def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None):
+def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None,
+                     tint_factor=1.0):
     """Simple dark->light conversion: neutrals inverted, colored hues lightened slightly."""
     sentinel = "__GNOME_THEMES_ACCENT_FG__"
     bg_sentinel = "__GNOME_THEMES_BG__"
@@ -343,12 +344,18 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None):
     _br, _bg, _bb = [v/255.0 for v in bg_rgb]
     _th, _tl, _ts = colorsys.rgb_to_hls(_br, _bg, _bb)
     theme_tint_h = _th
+    # tint_factor > 1 (wallpaper slider past the midpoint) raises the
+    # saturation ceilings: at the near-white lightnesses used here, HLS
+    # saturation is almost invisible (channel spread ~ sat*(1-L)), so the
+    # same caps that read fine at factor 1 make a 100% slider look like
+    # ~10% tint. Preset light palettes keep factor 1 (unchanged caps).
+    _tf = max(1.0, float(tint_factor))
     if _ts < 0.06:
-        theme_tint_s = 0.08
+        theme_tint_s = 0.08 * _tf
     elif _ts < 0.12:
-        theme_tint_s = min(_ts * 1.2, 0.14)
+        theme_tint_s = min(_ts * 1.2, 0.14 * _tf)
     else:
-        theme_tint_s = min(_ts * 1.8, 0.28)
+        theme_tint_s = min(_ts * 1.8, 0.28 * _tf)
 
     def transform_hex(c):
         try:
@@ -379,9 +386,13 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None):
                     nl = 0.82 + (nl * 0.16)
                 if l < 0.08:
                     nl = 0.97
+                if _tf > 1.0:
+                    # Pull tinted surfaces down from near-white so the
+                    # raised saturation is actually visible.
+                    nl = max(0.80, nl - 0.045 * (_tf - 1.0))
                 use_h = theme_tint_h
                 # Theme tint on surfaces: visible but still light/readable.
-                tint_s = min(max(s, theme_tint_s * 1.15), 0.32) if nl > 0.60 else s
+                tint_s = min(max(s, theme_tint_s * 1.15), 0.32 * _tf) if nl > 0.60 else s
                 nr, ng, nb = colorsys.hls_to_rgb(use_h, nl, tint_s)
         else:
             # Colored: in light mode, dark saturated surfaces become light tinted surfaces;
@@ -390,7 +401,7 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None):
             if l < 0.45:
                 # Dark colored surface -> light tinted surface (keeps theme color character)
                 nl = 0.88 + (l / 0.45) * 0.10
-                ns = min(s, 0.24)
+                ns = min(s, 0.24 * _tf)
                 nr, ng, nb = colorsys.hls_to_rgb(h, nl, ns)
             else:
                 nr, ng, nb = colorsys.hls_to_rgb(h, nl, s)
@@ -399,7 +410,7 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None):
                     # Low-contrast colored element on light bg: lighten as surface;
                     # the color: property pass will darken text if needed.
                     nl = min(0.88, max(nl, l) + 0.20)
-                    ns = min(s, 0.26)
+                    ns = min(s, 0.26 * _tf)
                     nr, ng, nb = colorsys.hls_to_rgb(h, nl, ns)
         return to_hex((int(nr * 255), int(ng * 255), int(nb * 255)))
 
@@ -1902,7 +1913,14 @@ def main():
             h, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in bg))
             if sat > 0:
                 sat = min(max(sat, 0.16 * factor), 0.28 * factor)
-            l = min(l, 0.935)
+                # At L~0.94 even sat 0.4 spreads the channels by only
+                # ~13 levels, so 100% on the slider looked like ~10%.
+                # Lower the lightness ceiling with the factor (50% keeps
+                # the old 0.935, 100% reaches 0.875), where the same
+                # saturation is plainly visible while staying light.
+                l = min(l, 0.995 - 0.06 * factor)
+            else:
+                l = min(l, 0.935)
             bg = tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, l, sat))
             fg = parse_hex(colors["fg"])
             fh, fl, fs = colorsys.rgb_to_hls(*(c / 255 for c in fg))
@@ -1918,7 +1936,8 @@ def main():
         if term:
             protect += [term.get("Color7"), term.get("Color15")]
         lighten_css_tree(out, colors["fg"], values["accent_fg"],
-                         colors["bg"], protect=protect)
+                         colors["bg"], protect=protect,
+                         tint_factor=(2.0 * tint if args.wallpaper else 1.0))
         render_btop_light(os.path.join(out, "btop", values["btop"] + ".theme"),
                           values, colors)
 
