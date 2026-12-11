@@ -350,13 +350,14 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None,
     # same caps that read fine at factor 1 make a 100% slider look like
     # ~10% tint. Preset light palettes keep factor 1 (unchanged caps).
     _tf = max(1.0, float(tint_factor))
-    _tfs = _tf ** 1.5
+    _tfs = _tf ** 2
     if _ts < 0.06:
         theme_tint_s = 0.08 * _tfs
     elif _ts < 0.12:
         theme_tint_s = min(_ts * 1.2, 0.14 * _tfs)
     else:
         theme_tint_s = min(_ts * 1.8, 0.28 * _tfs)
+    theme_tint_s = min(theme_tint_s, 0.9)
 
     def transform_hex(c):
         try:
@@ -391,7 +392,7 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None,
                     # Pull tinted surfaces down from near-white so the
                     # raised saturation is actually visible (still bright:
                     # nl floor 0.78, pastel channels stay high).
-                    nl = max(0.78, nl - 0.11 * (_tf - 1.0))
+                    nl = max(0.80, nl - 0.06 * (_tf - 1.0))
                 use_h = theme_tint_h
                 # Theme tint on surfaces: visible but still light/readable.
                 tint_s = min(max(s, theme_tint_s * 1.15), 0.32 * _tfs, 0.85) if nl > 0.60 else s
@@ -1911,21 +1912,18 @@ def main():
             # 1.0 doubles it, 0 removes it (neutral). A neutral source (no hue
             # found) stays neutral instead of inventing a tint from grey.
             factor = 2.0 * tint
-            # Saturation band grows faster than linear (factor^1.5): the
+            # Saturation band grows faster than linear (factor^2): the
             # midpoint (factor 1, slider 50%) keeps the original band,
-            # while 100% gets a strongly coloured but still luminous
-            # pastel instead of the barely-there wash at L~0.94, where
-            # even sat 0.4 spreads channels by only ~13 levels.
-            spow = factor ** 1.5 if factor > 0 else 0.0
+            # while 100% gets a strongly coloured pastel. The lightness
+            # ceiling stays high (50% = 0.935, 100% = 0.905) so the
+            # result is whiter; the extra saturation is what keeps the
+            # hue visible at that lightness instead of washing to beige.
+            spow = factor ** 2 if factor > 0 else 0.0
             bg = parse_hex(colors["bg"])
             h, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in bg))
             if sat > 0:
-                sat = min(max(sat, 0.16 * spow), 0.28 * spow)
-                # Lightness ceiling follows the factor (50% keeps the old
-                # 0.935, 100% reaches 0.825): lower L is what makes the
-                # saturation visible, and 0.825 is still a bright pastel
-                # (darkest channel stays well above mid-grey).
-                l = min(l, 1.045 - 0.11 * factor)
+                sat = min(max(sat, 0.16 * spow), 0.28 * spow, 0.95)
+                l = min(l, 0.965 - 0.03 * factor)
             else:
                 l = min(l, 0.935)
             bg = tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, l, sat))
