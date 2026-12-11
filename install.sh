@@ -668,6 +668,9 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -n "$PALETTE" ]] && RENDER_ARGS+=(--palette "$PALETTE")
 [[ -n "$WALLPAPER" ]] && RENDER_ARGS+=(--wallpaper "$WALLPAPER")
 [[ -n "$WALLPAPER" && -n "$TINT" ]] && RENDER_ARGS+=(--tint "$TINT")
+# Generating the icon set is the slowest render step; skip it entirely
+# when the icons component is not selected.
+component_enabled icons || RENDER_ARGS+=(--skip-icons)
 [[ -z "$WALLPAPER" && -n "$TINT" ]] && warn "--tint ignored without --wallpaper"
 
 # Read the GNOME colour scheme once and share it with the renderer and the
@@ -820,16 +823,40 @@ log "4/16  Papirus icons ($ICON)"
 ICON_DIR="$HOME/.local/share/icons/$ICON"
 if component_enabled icons; then
   if [[ -d "$STAGE/icons/$ICON" ]]; then
+    # Prefer the renderer's stamp (accent + base + recoloured folder
+    # contents) over a full-tree diff - thousands of files on Papirus.
     # icon-theme.cache is generated locally after install; ignore it when
     # deciding whether the icon files themselves changed.
-    if [[ -d "$ICON_DIR" ]] && diff -qr --exclude=icon-theme.cache "$STAGE/icons/$ICON" "$ICON_DIR" >/dev/null 2>&1; then
+    if [[ -d "$ICON_DIR" && -f "$STAGE/icons/$ICON/.themedeck-stamp" && \
+          -f "$ICON_DIR/.themedeck-stamp" ]] && \
+       cmp -s "$STAGE/icons/$ICON/.themedeck-stamp" "$ICON_DIR/.themedeck-stamp"; then
+      log "4/16  Papirus icons ($ICON) - already up to date"
+    elif [[ -d "$ICON_DIR" ]] && diff -qr --exclude=icon-theme.cache --exclude=.themedeck-stamp "$STAGE/icons/$ICON" "$ICON_DIR" >/dev/null 2>&1; then
       log "4/16  Papirus icons ($ICON) - already up to date"
     else
       CHANGED=1
       backup "$ICON_DIR"
       rm -rf "$ICON_DIR"
       mkdir -p "$HOME/.local/share/icons"
-      cp -a "$STAGE/icons/$ICON" "$ICON_DIR"
+      # The stage holds only the overlay (index.theme + recoloured folder
+      # icons + stamp); assemble the full theme from its base set (named
+      # by the overlay index.theme's Inherits) plus the overlay.
+      _icon_base_name="$(sed -n 's/^Inherits=\([^,]*\).*/\1/p' "$STAGE/icons/$ICON/index.theme" 2>/dev/null | head -1)"
+      _icon_base_dir=""
+      for _icon_root in "$HOME/.local/share/icons" /usr/share/icons; do
+        if [[ -n "$_icon_base_name" && -d "$_icon_root/$_icon_base_name" ]]; then
+          _icon_base_dir="$_icon_root/$_icon_base_name"
+          break
+        fi
+      done
+      mkdir -p "$ICON_DIR"
+      if [[ -n "$_icon_base_dir" ]]; then
+        cp -a "$_icon_base_dir/." "$ICON_DIR/"
+      else
+        warn "icon base theme '$_icon_base_name' not found; installing overlay only"
+      fi
+      cp -a "$STAGE/icons/$ICON/." "$ICON_DIR/"
+      unset _icon_base_name _icon_base_dir _icon_root
       gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
     fi
   else

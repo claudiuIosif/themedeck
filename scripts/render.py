@@ -10,6 +10,7 @@ import argparse
 import colorsys
 import copy
 import functools
+import hashlib
 import json
 import os
 import re
@@ -1044,15 +1045,16 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
         return False
     if os.path.exists(dst):
         shutil.rmtree(dst)
-    # Copy the whole set: missing icons would otherwise fall back to the base
-    # theme and look inconsistent (symbolic/plain icons in Files).
-    shutil.copytree(base, dst, symlinks=True)
-
-    # Keep the complete index (all directories/sizes) but rename the theme and
-    # inherit from the original so anything we did not copy still resolves.
-    index_path = os.path.join(dst, "index.theme")
+    os.makedirs(dst)
+    # Stage only what differs from the base: the renamed index.theme and
+    # the recoloured folder icons. install.sh assembles the full theme
+    # from the base plus this overlay (and skips the assembly entirely
+    # when the stamp below matches). Copying a whole set like Papirus
+    # (tens of thousands of mostly-symlink files, often on another
+    # filesystem) on every render took seconds even when nothing changed.
+    index_src = os.path.join(base, "index.theme")
     try:
-        index = open(index_path, encoding="utf-8").read()
+        index = open(index_src, encoding="utf-8").read()
     except Exception:
         index = "[Icon Theme]\nName=%s\n" % icon_name
     if not index.startswith("[Icon Theme]"):
@@ -1066,7 +1068,7 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     else:
         index = re.sub(r"(?m)^Inherits=.*$",
                        "Inherits=%s,hicolor" % base_name, index, count=1)
-    with open(index_path, "w", encoding="utf-8") as handle:
+    with open(os.path.join(dst, "index.theme"), "w", encoding="utf-8") as handle:
         handle.write(index if index.endswith("\n") else index + "\n")
 
     # Only folder/place icons are tinted; every other icon keeps the look of
@@ -1082,26 +1084,29 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
         "user-music.svg", "user-videos.svg",
     }
     recolor = _icon_accent_pairs(base, accent_hex)
-    for folder, _dirs, files in os.walk(dst):
+    stamp_entries = []
+    for folder, _dirs, files in os.walk(base):
         for name in files:
             if not name.endswith(".svg") or name not in folder_icons:
                 continue
-            path = os.path.join(folder, name)
+            src = os.path.join(folder, name)
             try:
-                text = open(path, encoding="utf-8").read()
+                text = open(src, encoding="utf-8").read()
             except Exception:
                 continue
             changed = text
             for token, value in recolor + pairs:
                 changed = changed.replace(token, value)
+            rel = os.path.relpath(src, base)
+            stamp_entries.append((rel, changed.encode("utf-8")))
             if changed == text:
                 continue
-            if os.path.islink(path):
-                # Papirus ships folder.svg as a symlink to folder-blue.svg
-                # in most sizes. Replace the link with a recoloured copy so
-                # the variant icon itself stays untouched.
-                os.unlink(path)
-            with open(path, "w", encoding="utf-8") as handle:
+            # Papirus ships folder.svg as a symlink to folder-blue.svg in
+            # most sizes; reading through the link and writing a regular
+            # file at the overlay path leaves the variant untouched.
+            out_path = os.path.join(dst, rel)
+            os.makedirs(os.path.dirname(out_path), exist_ok=True)
+            with open(out_path, "w", encoding="utf-8") as handle:
                 handle.write(changed)
 
     # Raster folder icons (16x16/places/folder.png in Adwaita-style sets,
@@ -1110,26 +1115,39 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     # the same trade the SVG pairs make. Only folder icons, only in places/.
     folder_png_stems = {name[:-4] for name in folder_icons} | {
         "folder-bookmarks", "inode-directory"}
-    for folder, _dirs, files in os.walk(dst):
+    for folder, _dirs, files in os.walk(base):
         if os.path.basename(folder) != "places":
             continue
         for name in files:
             if not name.endswith(".png") or name[:-4] not in folder_png_stems:
                 continue
-            path = os.path.join(folder, name)
-            if os.path.islink(path):
-                # Dereference like the SVG loop: recolour via a temp copy,
-                # then replace the symlink, leaving the target untouched.
-                tmp = path + ".recolor-tmp"
+            src = os.path.join(folder, name)
+            rel = os.path.relpath(src, base)
+            out_path = os.path.join(dst, rel)
+            os.makedirs(os.path.dirname(out_path), exist_ok=True)
+            if _recolor_png(src, accent_hex, out_path):
+                with open(out_path, "rb") as handle:
+                    stamp_entries.append((rel, handle.read()))
+            else:
                 try:
-                    if _recolor_png(path, accent_hex, tmp):
-                        os.unlink(path)
-                        os.rename(tmp, path)
+                    with open(src, "rb") as handle:
+                        stamp_entries.append((rel, handle.read()))
                 except Exception:
-                    if os.path.exists(tmp):
-                        os.unlink(tmp)
-                continue
-            _recolor_png(path, accent_hex)
+                    pass
+
+    # Stamp of everything that determines the generated tree (base set,
+    # accent, final folder contents). install.sh compares stamps instead
+    # of diffing thousands of files on every apply.
+    stamp = hashlib.sha256()
+    stamp.update(accent_hex.encode())
+    stamp.update(b"\0")
+    stamp.update(base_name.encode())
+    for rel, content in sorted(stamp_entries):
+        stamp.update(b"\0")
+        stamp.update(rel.encode())
+        stamp.update(content)
+    with open(os.path.join(dst, ".themedeck-stamp"), "w", encoding="utf-8") as handle:
+        handle.write(stamp.hexdigest() + "\n")
     return True
 
 
