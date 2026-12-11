@@ -1211,8 +1211,14 @@ export default class ThemeDeckExtension extends Extension {
                 return;
             }
             const effect = this._makeNativeBlurEffect(this._blurRadius());
-            if (!effect)
+            if (!effect) {
+                if (!entry._fxLogged) {
+                    entry._fxLogged = true;
+                    logError(new Error(
+                        'ThemeDeck: Shell.BlurEffect unavailable for popup blur'));
+                }
                 return;
+            }
             const actor = new Clutter.Actor({
                 name: 'themedeck-popup-blur', reactive: false,
             });
