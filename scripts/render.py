@@ -350,12 +350,13 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None,
     # same caps that read fine at factor 1 make a 100% slider look like
     # ~10% tint. Preset light palettes keep factor 1 (unchanged caps).
     _tf = max(1.0, float(tint_factor))
+    _tfs = _tf ** 1.5
     if _ts < 0.06:
-        theme_tint_s = 0.08 * _tf
+        theme_tint_s = 0.08 * _tfs
     elif _ts < 0.12:
-        theme_tint_s = min(_ts * 1.2, 0.14 * _tf)
+        theme_tint_s = min(_ts * 1.2, 0.14 * _tfs)
     else:
-        theme_tint_s = min(_ts * 1.8, 0.28 * _tf)
+        theme_tint_s = min(_ts * 1.8, 0.28 * _tfs)
 
     def transform_hex(c):
         try:
@@ -388,11 +389,12 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None,
                     nl = 0.97
                 if _tf > 1.0:
                     # Pull tinted surfaces down from near-white so the
-                    # raised saturation is actually visible.
-                    nl = max(0.80, nl - 0.045 * (_tf - 1.0))
+                    # raised saturation is actually visible (still bright:
+                    # nl floor 0.78, pastel channels stay high).
+                    nl = max(0.78, nl - 0.11 * (_tf - 1.0))
                 use_h = theme_tint_h
                 # Theme tint on surfaces: visible but still light/readable.
-                tint_s = min(max(s, theme_tint_s * 1.15), 0.32 * _tf) if nl > 0.60 else s
+                tint_s = min(max(s, theme_tint_s * 1.15), 0.32 * _tfs, 0.85) if nl > 0.60 else s
                 nr, ng, nb = colorsys.hls_to_rgb(use_h, nl, tint_s)
         else:
             # Colored: in light mode, dark saturated surfaces become light tinted surfaces;
@@ -401,7 +403,7 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None,
             if l < 0.45:
                 # Dark colored surface -> light tinted surface (keeps theme color character)
                 nl = 0.88 + (l / 0.45) * 0.10
-                ns = min(s, 0.24 * _tf)
+                ns = min(s, 0.24 * _tfs, 0.70)
                 nr, ng, nb = colorsys.hls_to_rgb(h, nl, ns)
             else:
                 nr, ng, nb = colorsys.hls_to_rgb(h, nl, s)
@@ -410,7 +412,7 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None,
                     # Low-contrast colored element on light bg: lighten as surface;
                     # the color: property pass will darken text if needed.
                     nl = min(0.88, max(nl, l) + 0.20)
-                    ns = min(s, 0.26 * _tf)
+                    ns = min(s, 0.26 * _tfs, 0.75)
                     nr, ng, nb = colorsys.hls_to_rgb(h, nl, ns)
         return to_hex((int(nr * 255), int(ng * 255), int(nb * 255)))
 
@@ -1909,22 +1911,27 @@ def main():
             # 1.0 doubles it, 0 removes it (neutral). A neutral source (no hue
             # found) stays neutral instead of inventing a tint from grey.
             factor = 2.0 * tint
+            # Saturation band grows faster than linear (factor^1.5): the
+            # midpoint (factor 1, slider 50%) keeps the original band,
+            # while 100% gets a strongly coloured but still luminous
+            # pastel instead of the barely-there wash at L~0.94, where
+            # even sat 0.4 spreads channels by only ~13 levels.
+            spow = factor ** 1.5 if factor > 0 else 0.0
             bg = parse_hex(colors["bg"])
             h, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in bg))
             if sat > 0:
-                sat = min(max(sat, 0.16 * factor), 0.28 * factor)
-                # At L~0.94 even sat 0.4 spreads the channels by only
-                # ~13 levels, so 100% on the slider looked like ~10%.
-                # Lower the lightness ceiling with the factor (50% keeps
-                # the old 0.935, 100% reaches 0.875), where the same
-                # saturation is plainly visible while staying light.
-                l = min(l, 0.995 - 0.06 * factor)
+                sat = min(max(sat, 0.16 * spow), 0.28 * spow)
+                # Lightness ceiling follows the factor (50% keeps the old
+                # 0.935, 100% reaches 0.825): lower L is what makes the
+                # saturation visible, and 0.825 is still a bright pastel
+                # (darkest channel stays well above mid-grey).
+                l = min(l, 1.045 - 0.11 * factor)
             else:
                 l = min(l, 0.935)
             bg = tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, l, sat))
             fg = parse_hex(colors["fg"])
             fh, fl, fs = colorsys.rgb_to_hls(*(c / 255 for c in fg))
-            fg = tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, max(fl, 0.16), min(max(fs, 0.04 * factor), 0.10 * factor)))
+            fg = tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, max(fl, 0.16), min(max(fs, 0.04 * spow), 0.10 * spow)))
             colors["bg"] = to_hex(bg)
             colors["fg"] = adjust(to_hex(fg), colors["bg"], 10.0)
             colors["muted"] = adjust(to_hex(mix(parse_hex(colors["fg"]), bg, 0.34)), colors["bg"], 7.0)
