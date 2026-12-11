@@ -1214,14 +1214,10 @@ export default class ThemeDeckExtension extends Extension {
                 /* already gone */
             }
         }
-        if (this._popupBlurMenus) {
-            for (const entry of this._popupBlurMenus.values()) {
-                try {
-                    entry.actor?.queue_repaint();
-                } catch (e) {
-                    /* already gone */
-                }
-            }
+        try {
+            this._popupBlurActor?.queue_repaint();
+        } catch (e) {
+            /* already gone */
         }
     }
 
@@ -1274,20 +1270,62 @@ export default class ThemeDeckExtension extends Extension {
     // Destroy blur actors whose menu is no longer open (missed close
     // events, raced double-shows) - called on every manager event.
     _sweepPopupBlurs() {
-        if (!this._popupBlurMenus)
-            return;
-        for (const entry of this._popupBlurMenus.values()) {
+        if (this._popupBlurFor) {
             try {
-                if (entry.actor && !entry.menu.isOpen)
-                    this._hidePopupBlur(entry);
+                if (!this._popupBlurFor.menu.isOpen)
+                    this._hidePopupBlur(this._popupBlurFor);
             } catch (e) {
                 /* menu gone */
             }
         }
     }
 
+    // One shared blur actor for whichever popup is currently open
+    // (only one panel popup can be open at a time): created once,
+    // detached/moved on switch, hidden on close, destroyed only at
+    // teardown. Panel and dock keep their own permanent actors
+    // because they are visible at the same time as popups.
+    _detachPopupBlurActor() {
+        const target = this._popupBlurFor?.menu?.actor;
+        if (this._popupBlurAllocId && target) {
+            try {
+                target.disconnect(this._popupBlurAllocId);
+            } catch (e) {
+                /* menu gone */
+            }
+        }
+        this._popupBlurAllocId = 0;
+        if (this._popupBlurPaintId && target) {
+            try {
+                target.disconnect(this._popupBlurPaintId);
+            } catch (e) {
+                /* menu gone */
+            }
+        }
+        this._popupBlurPaintId = 0;
+        if (this._popupBlurActor) {
+            try {
+                this._popupBlurActor.get_parent()?.remove_child(this._popupBlurActor);
+            } catch (e) {
+                /* already detached */
+            }
+            try {
+                this._popupBlurActor.hide();
+            } catch (e) {
+                /* already gone */
+            }
+        }
+        this._popupBlurFor = null;
+    }
+
     _showPopupBlur(entry) {
-        this._hidePopupBlur(entry);
+        const radius = this._blurRadius();
+        if (this._popupBlurFor === entry && this._popupBlurActor &&
+            this._popupBlurRadiusUsed === radius) {
+            this._syncBlurActorGeometry(this._popupBlurActor, entry.menu.actor);
+            return;
+        }
+        this._detachPopupBlurActor();
         if (!prefBool(this._prefs, 'theme-blur', false))
             return;
         if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
@@ -1307,108 +1345,107 @@ export default class ThemeDeckExtension extends Extension {
                 }
                 return;
             }
-            const effect = this._makeNativeBlurEffect(this._blurRadius());
-            if (!effect) {
-                if (!entry._fxLogged) {
-                    entry._fxLogged = true;
-                    logError(new Error(
-                        'ThemeDeck: Shell.BlurEffect unavailable for popup blur'));
-                }
-                return;
+            if (!this._popupBlurActor) {
+                this._popupBlurActor = new Clutter.Actor({
+                    name: 'themedeck-popup-blur', reactive: false, visible: false,
+                });
             }
-            const actor = new Clutter.Actor({
-                name: 'themedeck-popup-blur', reactive: false, visible: false,
-            });
-            actor.add_effect(effect);
-            parent.insert_child_below(actor, menu.actor);
-            entry.actor = actor;
-            this._syncBlurActorGeometry(actor, menu.actor);
-            actor.show();
-            entry.allocId = menu.actor.connect('allocation-changed',
-                () => this._syncBlurActorGeometry(entry.actor, menu.actor));
-            try {
-                entry.paintId = menu.actor.connect('paint', () => {
+            if (!this._popupBlurEffect || this._popupBlurRadiusUsed !== radius) {
+                const effect = this._makeNativeBlurEffect(radius);
+                if (!effect) {
+                    if (!entry._fxLogged) {
+                        entry._fxLogged = true;
+                        logError(new Error(
+                            'ThemeDeck: Shell.BlurEffect unavailable for popup blur'));
+                    }
+                    return;
+                }
+                if (this._popupBlurEffect) {
                     try {
-                        entry.actor?.queue_repaint();
+                        this._popupBlurActor.remove_effect(this._popupBlurEffect);
+                    } catch (e) {
+                        /* already gone */
+                    }
+                }
+                this._popupBlurActor.add_effect(effect);
+                this._popupBlurEffect = effect;
+                this._popupBlurRadiusUsed = radius;
+            }
+            parent.insert_child_below(this._popupBlurActor, menu.actor);
+            this._popupBlurFor = entry;
+            this._syncBlurActorGeometry(this._popupBlurActor, menu.actor);
+            this._popupBlurActor.show();
+            this._popupBlurAllocId = menu.actor.connect('allocation-changed',
+                () => this._syncBlurActorGeometry(this._popupBlurActor, menu.actor));
+            try {
+                this._popupBlurPaintId = menu.actor.connect('paint', () => {
+                    try {
+                        this._popupBlurActor?.queue_repaint();
                     } catch (e) {
                         /* already gone */
                     }
                 });
             } catch (e) {
-                entry.paintId = 0;
+                this._popupBlurPaintId = 0;
             }
             GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                this._syncBlurActorGeometry(entry.actor, menu.actor);
+                this._syncBlurActorGeometry(this._popupBlurActor, menu.actor);
                 return GLib.SOURCE_REMOVE;
             });
+            if (!entry._dbgLogged) {
+                entry._dbgLogged = true;
+                try {
+                    const [gx, gy] = menu.actor.get_transformed_position();
+                    const bx = menu.actor.get_allocation_box();
+                    log(`ThemeDeck: popup blur actor ${bx.x2 - bx.x1}x${bx.y2 - bx.y1} at ${gx},${gy} parent=${parent.name || '(unnamed)'}`);
+                } catch (e) {
+                    logError(e);
+                }
+            }
         } catch (e) {
             logError(e);
-            entry.actor = null;
+            this._detachPopupBlurActor();
         }
     }
 
     _hidePopupBlur(entry) {
-        if (entry.paintId) {
-            try {
-                entry.menu.actor.disconnect(entry.paintId);
-            } catch (e) {
-                /* menu gone */
-            }
-            entry.paintId = 0;
-        }
-        if (entry.allocId) {
-            try {
-                entry.menu.actor.disconnect(entry.allocId);
-            } catch (e) {
-                /* menu gone */
-            }
-            entry.allocId = 0;
-        }
-        if (entry.actor) {
-            try {
-                entry.actor.get_parent()?.remove_child(entry.actor);
-            } catch (e) {
-                /* already detached */
-            }
-            try {
-                entry.actor.destroy();
-            } catch (e) {
-                /* already gone */
-            }
-            entry.actor = null;
-        }
+        if (this._popupBlurFor === entry)
+            this._detachPopupBlurActor();
     }
 
     _refreshPopupBlurs() {
-        if (!this._popupBlurMenus)
-            return;
-        for (const entry of this._popupBlurMenus.values()) {
-            if (entry.actor) {
-                try {
-                    if (entry.menu.isOpen)
-                        this._showPopupBlur(entry);
-                } catch (e) {
-                    /* menu gone */
-                }
+        if (this._popupBlurFor) {
+            try {
+                if (this._popupBlurFor.menu.isOpen)
+                    this._showPopupBlur(this._popupBlurFor);
+            } catch (e) {
+                /* menu gone */
             }
         }
     }
 
     _teardownPopupBlurs() {
-        if (!this._popupBlurMenus)
-            return;
-        for (const entry of this._popupBlurMenus.values()) {
-            this._hidePopupBlur(entry);
-            if (entry.openId) {
-                try {
-                    entry.menu.disconnect(entry.openId);
-                } catch (e) {
-                    /* menu gone */
-                }
-                entry.openId = 0;
+        if (this._popupMgrId) {
+            try {
+                Main.panel?.menuManager?.disconnect(this._popupMgrId);
+            } catch (e) {
+                /* manager gone */
             }
+            this._popupMgrId = 0;
         }
-        this._popupBlurMenus.clear();
+        this._detachPopupBlurActor();
+        if (this._popupBlurActor) {
+            try {
+                this._popupBlurActor.destroy();
+            } catch (e) {
+                /* already gone */
+            }
+            this._popupBlurActor = null;
+            this._popupBlurEffect = null;
+            this._popupBlurRadiusUsed = null;
+        }
+        if (this._popupBlurMenus)
+            this._popupBlurMenus.clear();
     }
 
     _teardownPanelBlur() {

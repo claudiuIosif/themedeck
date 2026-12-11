@@ -2101,6 +2101,8 @@ def main():
                 # otherwise bury the blur on notifications/QS outright.
                 f".popup-menu-content, .datemenu-menu, .quick-settings, .modal-dialog, "
                 f".app-folder-dialog, .quick-toggle:not(:checked), .message, "
+                f".calendar, .datemenu-today-button, .weather-button, "
+                f".world-clocks-button, .events-button, "
                 f"#dashtodockContainer .dash-background, #overviewGroup {{ background-color: "
                 f"rgba({_r},{_g},{_b},{_menu_a:.2f}) !important; "
                 f"backdrop-filter: blur({_brad}px) saturate({_bsat}%); }}\n")
