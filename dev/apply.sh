@@ -49,27 +49,50 @@ fi
 
 # Honor the same component checkboxes as the extension / Preferences.
 # Read the selection from the repo's own schema (the installed extension may
-# be stale during development). If we cannot read it, apply everything
-# instead of silently applying nothing.
+# be stale during development) in one gsettings call. "Schema unreadable"
+# (apply everything, the historical fallback) is tracked separately from
+# "all keys false" (explicit empty selection -> THEMEDECK_APPLY=none).
 SCHEMA_DIR="$ROOT/gnome-shell-extension/schemas"
 APPLY_LIST=""
+SCHEMA_READ=0
 if [[ -f "$SCHEMA_DIR/gschemas.compiled" ]]; then
-  for KEY in apply-shell apply-gtk apply-icons apply-opencode \
-             apply-opencode-desktop apply-firefox apply-btop apply-vscode \
-             apply-qbittorrent apply-ptyxis apply-flatpak apply-dhruva \
-             apply-extension; do
-    VALUE="$(GSETTINGS_SCHEMA_DIR="$SCHEMA_DIR" gsettings get \
-      org.gnome.shell.extensions.themedeck "$KEY" 2>/dev/null || true)"
-    [[ "$VALUE" == "true" ]] && APPLY_LIST+="${APPLY_LIST:+,}${KEY#apply-}"
-  done
+  _dump="$(GSETTINGS_SCHEMA_DIR="$SCHEMA_DIR" gsettings list-recursively \
+    org.gnome.shell.extensions.themedeck 2>/dev/null || true)"
+  if [[ -n "$_dump" ]]; then
+    SCHEMA_READ=1
+    _tint_val=""
+    while read -r _key _value _rest; do
+      case "$_key" in
+        apply-*)
+          [[ "$_value" == "true" ]] && \
+            APPLY_LIST+="${APPLY_LIST:+,}${_key#apply-}" ;;
+        wallpaper-tint)
+          _tint_val="$_value" ;;
+      esac
+    done <<< "$_dump"
+    # Pass the slider value along when wallpaper mode was selected above.
+    if [[ -n "$_tint_val" ]]; then
+      for _a in "${EXTRA[@]}"; do
+        [[ "$_a" == "--wallpaper" ]] && EXTRA+=(--tint "$_tint_val")
+      done
+    fi
+    unset _tint_val _a
+  fi
+  unset _dump _key _value _rest
 fi
-if [[ -n "$APPLY_LIST" ]]; then
-  export THEMEDECK_APPLY="$APPLY_LIST"
-  python3 - "$STATE/apply.json" "$APPLY_LIST" <<'SEL'
+if [[ $SCHEMA_READ -eq 1 ]]; then
+  if [[ -n "$APPLY_LIST" ]]; then
+    export THEMEDECK_APPLY="$APPLY_LIST"
+  else
+    export THEMEDECK_APPLY=none
+  fi
+  python3 - "$STATE/apply.json" "${APPLY_LIST:-}" <<'SEL'
 import json, sys
-json.dump({'components': sys.argv[2].split(',')}, open(sys.argv[1], 'w'))
+components = sys.argv[2].split(',') if sys.argv[2] else []
+json.dump({'components': components}, open(sys.argv[1], 'w'))
 SEL
 else
+  echo "[!] could not read component selection; applying all components" >&2
   unset THEMEDECK_APPLY
   rm -f "$STATE/apply.json"
 fi
@@ -89,12 +112,16 @@ mkdir -p "$STATE"
 : > "$FLAG"
 
 log "Restarting GDM to reload GNOME Shell..."
+_RESTARTED=0
 if command -v systemctl >/dev/null 2>&1; then
-  sudo -n systemctl restart gdm 2>/dev/null || sudo systemctl restart gdm
+  if sudo -n systemctl restart gdm 2>/dev/null || sudo systemctl restart gdm 2>/dev/null; then
+    _RESTARTED=1
+  fi
 fi
-# Fallback if restart was not permitted.
-if command -v gnome-session-quit >/dev/null 2>&1; then
+# Fallbacks if the GDM restart was not permitted; try each independently.
+if [[ $_RESTARTED -eq 0 ]] && command -v gnome-session-quit >/dev/null 2>&1; then
   gnome-session-quit --logout --no-prompt 2>/dev/null || true
-elif command -v loginctl >/dev/null 2>&1 && [[ -n "${XDG_SESSION_ID:-}" ]]; then
+fi
+if [[ $_RESTARTED -eq 0 ]] && command -v loginctl >/dev/null 2>&1 && [[ -n "${XDG_SESSION_ID:-}" ]]; then
   loginctl terminate-session "$XDG_SESSION_ID" 2>/dev/null || true
 fi

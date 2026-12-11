@@ -11,6 +11,8 @@ import os
 import sys
 from urllib.parse import unquote, urlparse
 
+from functools import lru_cache
+
 from color_utils import adjust, contrast, luminance, parse_hex, to_hex
 
 
@@ -142,10 +144,6 @@ def wallpaper_candidates(uri):
     return ordered or [path]
 
 
-def saturation(rgb):
-    return colorsys.rgb_to_hsv(*(v / 255 for v in rgb))[1]
-
-
 def with_luminance(rgb, target):
     """Change lightness only, keeping the extracted hue and saturation."""
     h, l, s = colorsys.rgb_to_hls(*(v / 255 for v in rgb))
@@ -170,10 +168,6 @@ def readable(rgb, bg, target=8.0):
     return parse_hex(adjust(to_hex(rgb), to_hex(bg), target))
 
 
-def dist2(a, b):
-    return sum((x - y) ** 2 for x, y in zip(a, b))
-
-
 def load_pixels(uri, size=96):
     import gi
     gi.require_version('GdkPixbuf', '2.0')
@@ -189,7 +183,10 @@ def load_pixels(uri, size=96):
         except Exception as exc:
             last_error = exc
     if pixbuf is None:
-        raise last_error or ValueError('no wallpaper image found: %s' % uri)
+        # GdkPixbuf raises GLib.GError, which callers do not expect; surface
+        # a plain ValueError with the underlying reason instead of a traceback.
+        raise ValueError('could not load wallpaper image %s: %s' % (
+            uri, last_error)) from last_error
     channels = pixbuf.get_n_channels()
     stride = pixbuf.get_rowstride()
     data = pixbuf.get_pixels()
@@ -229,16 +226,6 @@ def quantize(pixels, levels=32):
         out.append(((sr // n, sg // n, sb // n), n))
     out.sort(key=lambda x: -x[1])
     return out
-
-
-def _hue_deg(rgb):
-    h = colorsys.rgb_to_hsv(*(v / 255 for v in rgb))[0]
-    return h * 360.0
-
-
-def _hue_dist(a, b):
-    d = abs(a - b)
-    return min(d, 360.0 - d)
 
 
 def score_colors(colors, total):
@@ -297,24 +284,27 @@ def pick_hue_source(scored, colors, total):
     return colors[0][0]
 
 
-def _tinted_base(hue_rgb, dark, tint=1.0):
+def _tinted_base(hue_rgb, dark, tint=0.5):
     """A dark or light base carrying a visible but readable wallpaper tint.
 
-    ``tint`` scales the wallpaper hue's saturation: 1 keeps the current look,
-    0 produces a neutral grey base with no wallpaper colour at all.
+    ``tint`` is the Preferences slider value (0..1). The middle of the slider
+    (0.5) is the original strength; 1.0 doubles the saturation relative to
+    that, and 0 produces a neutral grey base with no wallpaper colour at all.
+    The old per-mode saturation caps are doubled at the top of the slider so
+    100% really is twice as intense rather than hitting the old ceiling.
     """
     h, _l, s = colorsys.rgb_to_hls(*(v / 255 for v in hue_rgb))
-    tint = max(0.0, min(1.0, float(tint)))
+    factor = 2.0 * max(0.0, min(1.0, float(tint)))
     if dark:
-        sat = 0.10 if s < 0.08 else min(max(s * 0.45, 0.10), 0.28)
-        sat *= tint
+        base_sat = 0.10 if s < 0.08 else min(max(s * 0.45, 0.10), 0.28)
+        sat = min(base_sat * factor, 0.56)
         bg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.08, sat))
-        fg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.93, min(sat * 0.25, 0.05)))
+        fg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.93, min(sat * 0.25, 0.05 * factor)))
     else:
-        sat = 0.06 if s < 0.08 else min(max(s * 0.35, 0.08), 0.18)
-        sat *= tint
+        base_sat = 0.06 if s < 0.08 else min(max(s * 0.35, 0.08), 0.18)
+        sat = min(base_sat * factor, 0.36)
         bg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.965, sat))
-        fg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.13, min(sat * 0.35, 0.06)))
+        fg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.13, min(sat * 0.35, 0.06 * factor)))
     return bg, fg
 
 
@@ -331,28 +321,39 @@ def to_rgb(value):
     return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
 
 
-def extract_colors(uri, dark=None, tint=1.0):
-    """Return a Ptyxis-style palette dict plus an accent key.
+@lru_cache(maxsize=4)
+def _analyze(uri):
+    """Image analysis shared by both faces: pixels -> scored colours.
 
-    dark=True gives a dark base, dark=False a light base, dark=None follows the
-    wallpaper average tone. In both explicit modes the base is tinted with the
-    dominant wallpaper hue. ``tint`` (0..1) controls how strong that hue is.
+    Rendering a wallpaper theme extracts the dark and the light face, which
+    used to decode and quantize the image twice. The analysis does not depend
+    on dark/tint, so cache it per URI (a render is a short-lived process).
     """
     pixels = load_pixels(uri)
     colors = quantize(pixels)
     total = sum(n for _, n in colors)
     avg_lum = sum(luminance(c) * n for c, n in colors) / total
-    if dark is None:
-        dark = avg_lum < 0.5
-
     scored = score_colors(colors, total)
     hue_source = pick_hue_source(scored, colors, total)
+    return colors, total, avg_lum, scored, hue_source, pick_accent(scored, hue_source)
+
+
+def extract_colors(uri, dark=None, tint=0.5):
+    """Return a Ptyxis-style palette dict plus an accent key.
+
+    dark=True gives a dark base, dark=False a light base, dark=None follows the
+    wallpaper average tone. In both explicit modes the base is tinted with the
+    dominant wallpaper hue. ``tint`` is the slider value (0..1, default 0.5 =
+    original strength, 1.0 = double saturation, 0 = neutral).
+    """
+    _colors, _total, avg_lum, scored, hue_source, accent_raw = _analyze(uri)
+    if dark is None:
+        dark = avg_lum < 0.5
     bg, fg = _tinted_base(hue_source, dark, tint)
     # Keep the base in a sane range and make sure text is readable.
     bg = with_luminance(bg, 0.015 if dark else 0.955)
     fg = readable(fg, bg, 10.0)
 
-    accent_raw = pick_accent(scored, hue_source)
     accent = readable(tuple(int(v) for v in accent_raw), bg, 4.5)
     muted = readable(tuple(int(bg[i] * 0.55 + fg[i] * 0.45) for i in range(3)),
                      bg, 4.5)
@@ -396,8 +397,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('uri', help='wallpaper path or file:// URI')
     parser.add_argument('--palette-out', help='also write a .palette file here')
-    parser.add_argument('--tint', type=float, default=1.0,
-                        help='wallpaper colour strength, 0..1 (default 1)')
+    parser.add_argument('--tint', type=float, default=0.5,
+                        help='wallpaper colour strength slider, 0..1 (default 0.5 = original, 1 = double)')
     args = parser.parse_args()
     try:
         colors = extract_colors(args.uri, tint=args.tint)

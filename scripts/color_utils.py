@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
 """Shared colour maths for ThemeDeck's renderer and wallpaper extractor."""
-import re
-
-
 def parse_hex(value):
     value = value.strip().lstrip("#")
     if len(value) == 3:
@@ -43,7 +40,9 @@ def adjust(color, bg, target=7.0):
         return color
     rgb = parse_hex(color) if isinstance(color, str) else tuple(color)
     bg_rgb = parse_hex(bg) if isinstance(bg, str) else tuple(bg)
-    toward_white = luminance(bg_rgb) < 0.22
+    # Pick whichever endpoint actually gives more contrast on this bg
+    # (white wins only below relative luminance ~0.179).
+    toward_white = contrast((255, 255, 255), bg_rgb) >= contrast((0, 0, 0), bg_rgb)
     other = (255, 255, 255) if toward_white else (0, 0, 0)
     for step in range(101):
         candidate = mix(rgb, other, step / 100)
@@ -51,15 +50,3 @@ def adjust(color, bg, target=7.0):
             return to_hex(candidate)
     return to_hex(other)
 
-
-def rgb_of(value):
-    """Return an RGB tuple from a hex string, CSS rgb()/rgba() or a tuple."""
-    if isinstance(value, (tuple, list)):
-        return tuple(int(v) for v in value[:3])
-    value = value.strip()
-    if value.startswith('#'):
-        return parse_hex(value)
-    match = re.match(r'rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)', value)
-    if match:
-        return tuple(int(match.group(i)) for i in (1, 2, 3))
-    raise ValueError('unrecognised colour: %s' % value)

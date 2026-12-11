@@ -5,6 +5,14 @@ STATE="$HOME/.local/share/themedeck"
 MANIFEST="$STATE/backups.txt"
 INSTALLED="$STATE/installed.json"
 
+mkdir -p "$STATE"
+# Serialize with install.sh (same lock file, held on fd 9 until exit).
+exec 9>"$STATE/install.lock"
+if ! flock -n 9; then
+  printf '[!] Another ThemeDeck install/uninstall is already running; exiting.\n' >&2
+  exit 1
+fi
+
 # --keep-state is used when the GNOME extension is disabled: restore the
 # pre-install state but keep the user's ThemeDeck settings/selection so
 # re-enabling the extension can apply the theme again.
@@ -100,29 +108,60 @@ OC="$HOME/.config/opencode/cli.json"
 log() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 
 log "1/3  Restoring backed-up files"
+# Rewrite the manifest incrementally as entries are restored, so an
+# interrupted run can be re-run safely: restored entries are already gone,
+# skipped entries (other components) stay for a later restore, and a missing
+# backup never deletes the current file.
+_MREMAIN=()
+_manifest_drop() {
+  local drop="$1" line
+  local keep=()
+  for line in "${_MREMAIN[@]}"; do
+    [[ "$line" == "$drop" ]] || keep+=("$line")
+  done
+  _MREMAIN=("${keep[@]}")
+}
+_manifest_write() {
+  local tmp="$MANIFEST.tmp.$$" line
+  : > "$tmp"
+  for line in "${_MREMAIN[@]}"; do
+    printf '%s\n' "$line" >> "$tmp"
+  done
+  mv "$tmp" "$MANIFEST"
+}
 if [[ -f "$MANIFEST" ]]; then
-  while IFS='|' read -r orig bak; do
-    [[ -z "$orig" ]] && continue
+  mapfile -t _MREMAIN < "$MANIFEST"
+  for _mline in "${_MREMAIN[@]}"; do
+    IFS='|' read -r orig bak <<< "$_mline"
+    [[ -z "$orig" ]] && { _manifest_drop "$_mline"; _manifest_write; continue; }
     # Never restore an older ThemeDeck extension build over the installed one:
     # that reverts extension.js/prefs.js to the version from an earlier apply
     # and makes every fix disappear after a disable/enable cycle.
     if [[ "$orig" == "$HOME/.local/share/gnome-shell/extensions/themedeck@local" ]]; then
       [[ -n "$bak" ]] && rm -rf "$bak"
+      _manifest_drop "$_mline"; _manifest_write
       continue
     fi
     if [[ -n "$ONLY" ]] && ! path_matches_only "$orig"; then
       continue
     fi
-    if [[ -n "$bak" && ( -e "$bak" || -L "$bak" ) ]]; then
-      mkdir -p "$(dirname "$orig")"
-      rm -rf "$orig"
-      cp -a "$bak" "$orig"
-      rm -rf "$bak"
+    if [[ -n "$bak" ]]; then
+      if [[ -e "$bak" || -L "$bak" ]]; then
+        mkdir -p "$(dirname "$orig")"
+        rm -rf "$orig"
+        cp -a "$bak" "$orig"
+        rm -rf "$bak"
+        _manifest_drop "$_mline"; _manifest_write
+      else
+        printf '[!] Backup missing for %s; keeping current file\n' "$orig" >&2
+      fi
     else
-      # The installer created this path, so remove it again.
+      # The installer created this path (empty backup recorded), remove it.
       rm -rf "$orig"
+      _manifest_drop "$_mline"; _manifest_write
     fi
-  done < "$MANIFEST"
+  done
+  unset _mline orig bak
 fi
 
 # Older installers did not record whole directories, so clean up any of our
@@ -284,9 +323,36 @@ if applied dhruva && [[ -n "$DS" && -d "$DS/schemas" ]]; then
 fi
 
 # Restore every GSettings key we changed to the exact pre-install value.
+# On a partial (--only) reset only keys belonging to the selected components
+# are restored; the rest stay recorded for a later restore.
+schema_matches_only() {
+  [[ -z "$ONLY" ]] && return 0
+  local schema="$1" key="$2"
+  case ",$ONLY," in
+    *,shell,*)    [[ "$schema" == "org.gnome.shell.extensions.user-theme" ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
+    *,gtk,*)      [[ "$schema" == "org.gnome.desktop.interface" && "$key" == "gtk-theme" ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
+    *,icons,*)    [[ "$schema" == "org.gnome.desktop.interface" && "$key" == "icon-theme" ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
+    *,ptyxis,*)   [[ "$schema" == org.gnome.Ptyxis* ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
+    *,dhruva,*)   [[ "$schema" == "org.gnome.shell.extensions.dhruva" ]] && return 0 ;;
+  esac
+  return 1
+}
 if [[ -f "$STATE/settings-prev.txt" ]]; then
+  _prev_keep=()
   while IFS='|' read -r schema key dir value; do
     [[ -z "$schema" || -z "$key" ]] && continue
+    if ! schema_matches_only "$schema" "$key"; then
+      _prev_keep+=("$schema|$key|$dir|$value")
+      continue
+    fi
     if [[ -n "$dir" ]]; then
       if [[ -n "$value" ]]; then
         GSETTINGS_SCHEMA_DIR="$dir" gsettings set "$schema" "$key" "$value" 2>/dev/null || \
@@ -303,32 +369,64 @@ if [[ -f "$STATE/settings-prev.txt" ]]; then
       fi
     fi
   done < "$STATE/settings-prev.txt"
+  if [[ -n "$ONLY" ]]; then
+    _prev_tmp="$STATE/settings-prev.txt.tmp.$$"
+    : > "$_prev_tmp"
+    for _l in "${_prev_keep[@]}"; do printf '%s\n' "$_l" >> "$_prev_tmp"; done
+    mv "$_prev_tmp" "$STATE/settings-prev.txt"
+    unset _prev_tmp
+  fi
+  unset _prev_keep
 fi
 
 log "3/3  Flatpak overrides"
 if applied flatpak && command -v flatpak >/dev/null 2>&1; then
-  if grep -qF -- "$HOME/.local/share/flatpak/overrides/global|" "$MANIFEST" 2>/dev/null; then
+  _ov="$HOME/.local/share/flatpak/overrides/global"
+  if [[ -f "$_ov" ]] && grep -qF -- "$_ov|" "$MANIFEST" 2>/dev/null; then
     # Restored from the manifest above, including unrelated user overrides.
     :
-  else
+  elif [[ -f "$_ov" ]] && grep -qE 'xdg-config/gtk-(4\.0|3\.0)|xdg-data/(icons|themes)' "$_ov" 2>/dev/null; then
+    # Remove only the filesystem keys ThemeDeck added. Never --reset: that
+    # would wipe every other user override in the global file.
     flatpak override --user \
       --nofilesystem=xdg-config/gtk-4.0 \
       --nofilesystem=xdg-config/gtk-3.0 \
       --nofilesystem=xdg-data/icons \
       --nofilesystem=xdg-data/themes \
       --nofilesystem="$HOME/.themes" >/dev/null 2>&1 || true
-    flatpak override --user --reset >/dev/null 2>&1 || true
   fi
+  unset _ov
 fi
 
+# State cleanup must not destroy records for components that were NOT
+# restored (partial --only resets): their backups/originals are still needed.
+# The manifest/settings-prev files were already pruned to the remaining
+# entries above, so only drop them once empty.
 if [[ $KEEP_STATE -eq 1 ]]; then
   # Keep installed.json / wallpaper.json / gsettings-prev.txt so the next
   # enable can re-apply, but drop consumed backups so fresh ones are made.
-  rm -f "$MANIFEST" "$STATE/ptyxis-prev.txt" "$STATE/ptyxis-copied.txt" \
-        "$STATE/dhruva-prev.txt" "$STATE/aura-daemon-disabled" \
-        "$STATE/flatpak-override.prev"
+  [[ ! -s "$MANIFEST" ]] && rm -f "$MANIFEST"
+  if [[ -z "$ONLY" ]] || applied ptyxis; then
+    rm -f "$STATE/ptyxis-prev.txt" "$STATE/ptyxis-copied.txt"
+  fi
+  if [[ -z "$ONLY" ]] || applied dhruva; then
+    rm -f "$STATE/dhruva-prev.txt"
+  fi
+  if [[ -z "$ONLY" ]] || applied flatpak; then
+    rm -f "$STATE/flatpak-override.prev"
+  fi
+  if [[ $RESET_VISUAL -eq 1 ]]; then
+    rm -f "$STATE/aura-daemon-disabled"
+  fi
   echo "Restored. ThemeDeck settings kept."
-else
+elif [[ -z "$ONLY" ]]; then
   rm -rf "$STATE"   # includes wallpaper.json and saved original settings
+  echo "Done. Log out/in to apply."
+else
+  [[ ! -s "$MANIFEST" ]] && rm -f "$MANIFEST"
+  applied ptyxis && rm -f "$STATE/ptyxis-prev.txt" "$STATE/ptyxis-copied.txt"
+  applied dhruva && rm -f "$STATE/dhruva-prev.txt"
+  applied flatpak && rm -f "$STATE/flatpak-override.prev"
+  [[ $RESET_VISUAL -eq 1 ]] && rm -f "$STATE/aura-daemon-disabled"
   echo "Done. Log out/in to apply."
 fi

@@ -133,9 +133,9 @@ gear icon). It provides:
 - **Theme** — a searchable dropdown with live colour previews (same palette list
   as the top-bar menu) plus **Generate from wallpaper**. Selecting a theme turns
   wallpaper mode off; enabling wallpaper mode clears the theme selection. A
-  **Wallpaper colour strength** slider (0–100%) controls how strongly the
-  wallpaper's colours tint the generated surfaces: 0 gives neutral grey, 100
-  keeps the full extracted tint.
+  **Wallpaper colour strength** slider (0–100%, default 50%) controls how
+  strongly the wallpaper's colours tint the generated surfaces: 0 gives
+  neutral grey, 50 is the original strength, and 100 doubles the saturation.
 - **Hide icon from top bar** — hides the panel indicator; reopen Preferences from GNOME Extensions to show it again.
 - **Accent color** — GNOME's named accents as swatches; selecting one changes the same GNOME setting used in Appearance → Accent Color.
 - **Apply theme to** — one switch per component (Shell, GTK, icons, OpenCode,

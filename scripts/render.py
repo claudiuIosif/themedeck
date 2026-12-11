@@ -9,6 +9,7 @@ outside --out is modified.
 import argparse
 import colorsys
 import copy
+import functools
 import json
 import os
 import re
@@ -55,13 +56,7 @@ GNOME_ACCENTS = {
 
 def gnome_accent_hex():
     """The accent selected in GNOME Settings is the source of truth."""
-    try:
-        value = subprocess.check_output(
-            ['gsettings', 'get', 'org.gnome.desktop.interface', 'accent-color'],
-            text=True).strip().strip("'")
-        return GNOME_ACCENTS.get(value)
-    except Exception:
-        return None
+    return GNOME_ACCENTS.get(current_gnome_accent_name())
 
 
 def nearest_gnome_accent(accent):
@@ -85,6 +80,7 @@ def list_ptyxis_palettes():
                   os.listdir(PALETTES_DIR) if p.endswith(".palette"))
 
 
+@functools.lru_cache(maxsize=1)
 def current_scheme():
     """GNOME colour scheme, shared with install.sh via env when available."""
     env = os.environ.get('THEMEDECK_COLOR_SCHEME')
@@ -393,11 +389,9 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None):
             if l < 0.45:
                 # Dark colored surface -> light tinted surface (keeps theme color character)
                 nl = 0.88 + (l / 0.45) * 0.10
-                ns = min(s, 0.24) if s > 0.24 else s
+                ns = min(s, 0.24)
                 nr, ng, nb = colorsys.hls_to_rgb(h, nl, ns)
             else:
-                if l < 0.35:
-                    nl = 0.40 + (l / 0.35) * 0.15
                 nr, ng, nb = colorsys.hls_to_rgb(h, nl, s)
                 cand = (int(nr * 255), int(ng * 255), int(nb * 255))
                 if contrast(cand, bg_rgb) < 3.0:
@@ -637,9 +631,16 @@ def recolor_tree(out_dir, mapping):
     # palette.json is authoritative state (read by install.sh/extension);
     # never rewrite its hex values with canonical theme mappings.
     skip = {"desktop-theme.cjs", "gui-experimental.cjs", "palette.json"}
+    # Binary payloads (icon PNGs, fonts, archives): never trial-decode them,
+    # they cannot contain recolourable hex tokens anyway.
+    binary = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.icns',
+              '.bmp', '.tiff', '.tif', '.pdf', '.zip', '.gz', '.xz', '.bz2',
+              '.7z', '.ttf', '.otf', '.woff', '.woff2', '.eot', '.mp3', '.mp4',
+              '.wav', '.ogg')
     for folder, _dirs, files in os.walk(out_dir):
         for name in files:
-            if name in skip or name.endswith('.palette'):
+            if name in skip or name.endswith('.palette') or \
+                    name.lower().endswith(binary):
                 continue
             path = os.path.join(folder, name)
             if os.path.islink(path):
@@ -917,6 +918,7 @@ def _find_icon_theme_base(icon_name):
     return None
 
 
+@functools.lru_cache(maxsize=1)
 def _saved_icon_theme_name():
     # Original icon theme saved by install.sh before first apply.
     for path in [
@@ -942,6 +944,7 @@ def _saved_icon_theme_name():
     return None
 
 
+@functools.lru_cache(maxsize=1)
 def _active_icon_theme_name():
     try:
         value = subprocess.check_output(
@@ -1090,6 +1093,7 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     return True
 
 
+@functools.lru_cache(maxsize=1)
 def current_gnome_accent_name():
     try:
         out = subprocess.check_output(
@@ -1281,8 +1285,8 @@ def main():
     parser.add_argument("--name", help="theme label for a custom accent")
     parser.add_argument("--palette", help="Ptyxis palette name (see --list-palettes)")
     parser.add_argument("--wallpaper", help="wallpaper path or file:// URI; derive the palette from its colors")
-    parser.add_argument("--tint", type=float, default=1.0,
-                        help="wallpaper colour strength, 0..1 (default 1; only used with --wallpaper)")
+    parser.add_argument("--tint", type=float, default=0.5,
+                        help="wallpaper colour strength slider, 0..1 (default 0.5 = original strength, 1 = double; only used with --wallpaper)")
     parser.add_argument("--list-palettes", action="store_true",
                         help="print all available Ptyxis palettes and exit")
     parser.add_argument("--out", required=True, help="staging directory")
@@ -1298,8 +1302,9 @@ def main():
         palette = json.load(handle)
 
     wallpaper_colors = None
-    wallpaper_light_source = False
     wallpaper_term = None
+    # ``tint`` is the slider value: 0.5 reproduces the original strength,
+    # 1.0 doubles the saturation (handled inside extract_colors).
     tint = max(0.0, min(1.0, args.tint))
     if args.wallpaper:
         # Always extract a dark-tinted source; the lighten pipeline converts
@@ -1315,7 +1320,10 @@ def main():
         args.accent = None
         scheme = current_scheme()
         want_light = scheme != 'prefer-dark'
-        wallpaper_term = extract_colors(args.wallpaper, dark=not want_light, tint=tint)
+        # In dark mode the terminal face is the dark extract we already have;
+        # only light mode needs the second (light) face.
+        wallpaper_term = wallpaper_colors if not want_light else \
+            extract_colors(args.wallpaper, dark=False, tint=tint)
 
     term = load_ptyxis_palette(args.palette) if args.palette else wallpaper_colors
     if not args.accent and not args.accent_hex and not args.name:
@@ -1446,14 +1454,19 @@ def main():
         colors = semantic_colors(values, hue_source, True)
         if args.wallpaper:
             # Make the wallpaper tint clearly visible while staying light/white.
+            # The forced band scales with the slider: 0.5 = original band,
+            # 1.0 doubles it, 0 removes it (neutral). A neutral source (no hue
+            # found) stays neutral instead of inventing a tint from grey.
+            factor = 2.0 * tint
             bg = parse_hex(colors["bg"])
             h, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in bg))
-            sat = min(max(sat, 0.16), 0.28)
+            if sat > 0:
+                sat = min(max(sat, 0.16 * factor), 0.28 * factor)
             l = min(l, 0.935)
             bg = tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, l, sat))
             fg = parse_hex(colors["fg"])
             fh, fl, fs = colorsys.rgb_to_hls(*(c / 255 for c in fg))
-            fg = tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, max(fl, 0.16), min(max(fs, 0.04), 0.10)))
+            fg = tuple(int(round(c * 255)) for c in colorsys.hls_to_rgb(h, max(fl, 0.16), min(max(fs, 0.04 * factor), 0.10 * factor)))
             colors["bg"] = to_hex(bg)
             colors["fg"] = adjust(to_hex(fg), colors["bg"], 10.0)
             colors["muted"] = adjust(to_hex(mix(parse_hex(colors["fg"]), bg, 0.34)), colors["bg"], 7.0)
@@ -1491,10 +1504,15 @@ def main():
         wp_term["Cursor"] = term_fg
         wp_term["Color0"] = term_bg
         wp_term["Color7"] = term_fg
-        wp_term["Color8"] = adjust(term_fg, term_bg, 2.0)
+        # Keep the extractor's muted bright-black (Color8), only re-adjust it
+        # to the final background; deriving it from the foreground made
+        # Color8 identical to Color7/Color15.
+        _c8 = wp_term.get("Color8", term_fg)
+        wp_term["Color8"] = adjust(_c8, term_bg, 3.0) \
+            if contrast(parse_hex(_c8), parse_hex(term_bg)) < 3.0 else _c8
         wp_term["Color15"] = to_hex(tuple(min(255, int(v * 1.1)) for v in parse_hex(term_fg)))
-        # Re-adjust ANSI colors for the final background.
-        for i in range(1, 7):
+        # Re-adjust ANSI colors (normal and bright) for the final background.
+        for i in list(range(1, 7)) + list(range(9, 15)):
             key = 'Color%d' % i
             c = wp_term.get(key, term_fg)
             wp_term[key] = adjust(c, term_bg, 3.0) if contrast(parse_hex(c), parse_hex(term_bg)) < 3.0 else c

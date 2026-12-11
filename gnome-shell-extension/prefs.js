@@ -60,6 +60,55 @@ const COMPONENTS = [
     ['apply-extension', 'ThemeDeck extension', 'Keep the picker extension installed/enabled.'],
 ];
 
+// State files are shared with the extension and install.sh; write atomically
+// so a concurrent reader never sees torn JSON.
+function writeJsonAtomic(path, value) {
+    Gio.File.new_for_path(path).replace_contents(
+        JSON.stringify(value), null, false,
+        Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+}
+
+let _checkingUpdates = false;
+
+// "Check for updates" explicitly pulls (install.sh itself never pulls) and
+// reports the result in the row subtitle.
+function checkForUpdates(repo, row, button) {
+    if (_checkingUpdates)
+        return;
+    _checkingUpdates = true;
+    button.sensitive = false;
+    row.subtitle = 'Checking for updates…';
+    let proc;
+    try {
+        proc = Gio.Subprocess.new(
+            ['git', '-C', repo, 'pull', '--ff-only'],
+            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
+    } catch (e) {
+        _checkingUpdates = false;
+        button.sensitive = true;
+        row.subtitle = 'Could not run git: ' + e.message;
+        return;
+    }
+    proc.communicate_utf8_async(null, null, (p, res) => {
+        _checkingUpdates = false;
+        button.sensitive = true;
+        let out = '', err = '';
+        try {
+            [, out, err] = p.communicate_utf8_finish(res);
+        } catch (e) {
+            err = e.message;
+        }
+        if (!p.get_successful()) {
+            row.subtitle = 'Update failed: ' + (err || out || 'git pull failed')
+                .trim().split('\n').pop().slice(-160);
+        } else if ((out || '').includes('Already up to date')) {
+            row.subtitle = 'Up to date.';
+        } else {
+            row.subtitle = 'Updated — reopen ThemeDeck to use the new version.';
+        }
+    });
+}
+
 function readJson(path) {
     try {
         const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
@@ -299,12 +348,15 @@ function baseArgs(settings, fromPicker = false) {
         if (uri) {
             argv.push('--wallpaper', uri);
             const tint = settings.settings_schema.has_key('wallpaper-tint')
-                ? settings.get_double('wallpaper-tint') : 1.0;
+                ? settings.get_double('wallpaper-tint') : 0.5;
             argv.push('--tint', String(tint));
         }
     } else {
-        const themeName = settings.get_string('last-theme') || state.terminal;
-        if (themeName)
+        // 'Wallpaper' is a generated sentinel, never a palette name.
+        let themeName = settings.get_string('last-theme');
+        if (!themeName || themeName === 'Wallpaper')
+            themeName = state.terminal;
+        if (themeName && themeName !== 'Wallpaper')
             argv.push('--palette', themeName);
     }
     // Picking a theme auto-maps to the closest GNOME named accent (render.py
@@ -350,9 +402,9 @@ function spawn(argv, env, done) {
 
 function writeSelection(settings) {
     try {
-        GLib.file_set_contents(GLib.build_filenamev([
+        writeJsonAtomic(GLib.build_filenamev([
             HOME, '.local', 'share', 'themedeck', 'apply.json']),
-            JSON.stringify({ components: selectedComponents(settings) }));
+            { components: selectedComponents(settings) });
     } catch (e) {
         /* best effort */
     }
@@ -362,11 +414,19 @@ function writeSelection(settings) {
 function runInstaller(settings, keys = null, fromPicker = false) {
     runOrQueue(done => {
         const selected = (keys ?? selectedComponents(settings)).map(applyKey);
+        writeSelection(settings);
+        if (!selected.length) {
+            // Nothing selected: same outcome as the panel menu's empty
+            // selection — restore the default GNOME theme.
+            const argv = [GLib.build_filenamev([detectRepo(), 'uninstall.sh']),
+                '--keep-state'];
+            spawn(argv, null, done);
+            return;
+        }
         const argv = baseArgs(settings, fromPicker);
         // Only the chosen component is installed; the others are left untouched.
         argv.push('--no-restore-skipped');
-        writeSelection(settings);
-        spawn(argv, 'THEMEDECK_APPLY=' + (selected.length ? selected.join(',') : 'none'), done);
+        spawn(argv, 'THEMEDECK_APPLY=' + selected.join(','), done);
     });
 }
 
@@ -416,10 +476,11 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         });
         themeGroup.add(wallpaperRow);
 
-        // Wallpaper colour strength: 0 = neutral grey, 1 = full wallpaper tint.
+        // Wallpaper colour strength: 0% = neutral grey, 50% = original
+        // strength, 100% = double saturation.
         const tintRow = new Adw.ActionRow({
             title: 'Wallpaper colour strength',
-            subtitle: 'How strongly the wallpaper colours tint the theme.',
+            subtitle: 'How strongly the wallpaper colours tint the theme (50% = original, 100% = double).',
         });
         const tintScale = new Gtk.Scale({
             orientation: Gtk.Orientation.HORIZONTAL,
@@ -436,7 +497,8 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             valign: Gtk.Align.CENTER,
         });
         const tintPercent = () =>
-            Math.round(settings.get_double('wallpaper-tint') * 100);
+            Math.round((settings.settings_schema.has_key('wallpaper-tint')
+                ? settings.get_double('wallpaper-tint') : 0.5) * 100);
         tintScale.set_value(tintPercent());
         const tintValue = new Gtk.Label({
             label: `${tintPercent()}%`,
@@ -448,16 +510,28 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         themeGroup.add(tintRow);
 
         let tintTimer = 0;
+        let tintSyncing = false;
         tintScale.connect('value-changed', () => {
+            if (tintSyncing)
+                return;
             const value = Math.round(tintScale.get_value());
             tintValue.set_label(`${value}%`);
             if (tintTimer)
                 GLib.source_remove(tintTimer);
             tintTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
                 tintTimer = 0;
-                settings.set_double('wallpaper-tint', value / 100);
+                if (settings.settings_schema.has_key('wallpaper-tint'))
+                    settings.set_double('wallpaper-tint', value / 100);
                 return GLib.SOURCE_REMOVE;
             });
+        });
+        // Keep the slider in sync when the value changes elsewhere.
+        const tintChangedId = settings.connect('changed::wallpaper-tint', () => {
+            tintSyncing = true;
+            const pct = tintPercent();
+            tintScale.set_value(pct);
+            tintValue.set_label(`${pct}%`);
+            tintSyncing = false;
         });
         // Only meaningful while wallpaper mode is on.
         const syncTintSensitivity = () =>
@@ -467,9 +541,15 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             'changed::wallpaper-mode', syncTintSensitivity);
         window.connect('close-request', () => {
             settings.disconnect(tintModeId);
+            settings.disconnect(tintChangedId);
             if (tintTimer) {
+                // Flush: closing within the debounce must not lose the value
+                // the label already shows.
                 GLib.source_remove(tintTimer);
                 tintTimer = 0;
+                if (settings.settings_schema.has_key('wallpaper-tint'))
+                    settings.set_double('wallpaper-tint',
+                        Math.round(tintScale.get_value()) / 100);
             }
         });
 
@@ -486,8 +566,10 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         };
         window.connect('close-request', () => {
             if (applyTimer) {
+                // Flush: a palette picked just before closing must still apply.
                 GLib.source_remove(applyTimer);
                 applyTimer = 0;
+                runInstaller(settings, null, true);
             }
         });
 
@@ -565,13 +647,13 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 paletteButton.set_label(name);
                 // Selecting a theme turns wallpaper mode off, like the panel menu.
                 try {
-                    GLib.file_set_contents(GLib.build_filenamev([
-                        stateDir, 'theme.json']), JSON.stringify({ theme: name }));
+                    writeJsonAtomic(GLib.build_filenamev([
+                        stateDir, 'theme.json']), { theme: name });
                     const wpPath = GLib.build_filenamev([stateDir, 'wallpaper.json']);
                     const state = readJson(wpPath) || {};
                     state.enabled = false;
                     state.lastTheme = name;
-                    GLib.file_set_contents(wpPath, JSON.stringify(state));
+                    writeJsonAtomic(wpPath, state);
                 } catch (e) {
                     /* best effort */
                 }
@@ -605,11 +687,37 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             if (wallpaperRow.active) {
                 paletteButton.set_label('Wallpaper');
             } else {
-                const name = settings.get_string('last-theme') || currentTheme;
+                let name = settings.get_string('last-theme');
+                if (!name || name === 'Wallpaper')
+                    name = currentTheme;
                 paletteButton.set_label(name || 'Breath Silverfox');
             }
             for (const row of paletteRows)
                 styleRow(row.get_child(), row._name);
+            // wallpaper.json is the installer's source of truth (baseArgs and
+            // dev/apply.sh read it), so Preferences must keep it in sync —
+            // not only the Shell extension. When the extension is disabled it
+            // cannot apply the toggle, so apply from here instead.
+            try {
+                const wpPath = GLib.build_filenamev([stateDir, 'wallpaper.json']);
+                const state = readJson(wpPath) || {};
+                state.enabled = wallpaperRow.active;
+                if (!state.lastTheme || state.lastTheme === 'Wallpaper')
+                    state.lastTheme = settings.get_string('last-theme') || currentTheme;
+                writeJsonAtomic(wpPath, state);
+            } catch (e) {
+                /* best effort */
+            }
+            let extEnabled = false;
+            try {
+                extEnabled = new Gio.Settings({ schema_id: 'org.gnome.shell' })
+                    .get_strv('enabled-extensions').includes('themedeck@local');
+            } catch (e) {
+                /* assume enabled: the extension will handle it */
+                extEnabled = true;
+            }
+            if (!extEnabled)
+                scheduleApply();
         });
         // Keep the picker in sync if the theme changes from the top bar while
         // Preferences is open.
@@ -640,9 +748,9 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         // independent of GSettings schema visibility.
         const writeHide = () => {
             try {
-                GLib.file_set_contents(GLib.build_filenamev([
+                writeJsonAtomic(GLib.build_filenamev([
                     HOME, '.local', 'share', 'themedeck', 'hide-icon.json']),
-                    JSON.stringify({ hide: hideRow.active }));
+                    { hide: hideRow.active });
             } catch (e) {
                 /* best effort */
             }
@@ -791,7 +899,11 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             depsGroup.add(row);
             depRows.push(row);
         };
+        let depsGeneration = 0;
         const checkDeps = () => {
+            // Ignore callbacks from superseded checks (rapid Re-check clicks
+            // used to interleave duplicate rows).
+            const generation = ++depsGeneration;
             for (const row of depRows)
                 depsGroup.remove(row);
             depRows.length = 0;
@@ -805,6 +917,8 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 return;
             }
             proc.communicate_utf8_async(null, null, (p, res) => {
+                if (generation !== depsGeneration)
+                    return;
                 let out = '', err = '';
                 try {
                     [, out, err] = p.communicate_utf8_finish(res);

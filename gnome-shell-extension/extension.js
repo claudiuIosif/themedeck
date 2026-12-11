@@ -128,7 +128,7 @@ function writeApplySelection(prefs) {
         const path = GLib.build_filenamev([
             GLib.get_home_dir(), '.local', 'share', 'themedeck', 'apply.json']);
         try {
-            GLib.file_set_contents(path, JSON.stringify({ components: selected }));
+            writeJsonAtomic(path, { components: selected });
         } catch (e) {
             /* best effort: the env var is still passed */
         }
@@ -149,6 +149,44 @@ function readJson(path) {
         return JSON.parse(new TextDecoder().decode(bytes));
     } catch (e) {
         return null;
+    }
+}
+
+// State files are written by the extension, Preferences and install.sh
+// concurrently; write atomically so a reader never sees a torn JSON.
+function writeJsonAtomic(path, value) {
+    Gio.File.new_for_path(path).replace_contents(
+        JSON.stringify(value), null, false,
+        Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+}
+
+// GSettings getters throw on keys missing from an older installed schema;
+// guard every optional key instead of crashing enable()/disable().
+function prefBool(settings, key, fallback = false) {
+    try {
+        if (settings?.settings_schema.has_key(key))
+            return settings.get_boolean(key);
+    } catch (e) {
+        /* fall through */
+    }
+    return fallback;
+}
+
+function prefSetBool(settings, key, value) {
+    try {
+        if (settings?.settings_schema.has_key(key))
+            settings.set_boolean(key, value);
+    } catch (e) {
+        /* older schema */
+    }
+}
+
+function prefSetString(settings, key, value) {
+    try {
+        if (settings?.settings_schema.has_key(key))
+            settings.set_string(key, value);
+    } catch (e) {
+        /* older schema */
     }
 }
 
@@ -328,7 +366,8 @@ function themeColors(name, light, cache) {
         cache?.set(key, result);
         return result;
     } catch (e) {
-        cache?.set(key, fallback);
+        // Do not cache failures: a transient read error must not stick for
+        // the whole Shell lifetime.
         return fallback;
     }
 }
@@ -412,7 +451,9 @@ export default class ThemeDeckExtension extends Extension {
                 return GLib.SOURCE_REMOVE;
             });
         }
-        this._busy = false;
+        // An installer started before a lock/unlock cycle may still be
+        // running; do not claim idle (or start a second one) while it is.
+        this._busy = isApplying();
         this._current = readJson(STATE) || {};
         this._indicator = new PanelMenu.Button(0.0, 'ThemeDeck', false);
         const iconFile = Gio.File.new_for_path(
@@ -428,7 +469,7 @@ export default class ThemeDeckExtension extends Extension {
         this._makeScrollable();
         this._wallpaperPrefId = this._prefs?.connect(
             'changed::wallpaper-mode', () => {
-                const on = this._prefs.get_boolean('wallpaper-mode');
+                const on = prefBool(this._prefs, 'wallpaper-mode', this._wallpaperMode === true);
                 const state = readJson(WALLPAPER_STATE);
                 // A toggle coming from our own switch already wrote the file;
                 // skip it. A GSettings change from Preferences with a stale
@@ -466,11 +507,14 @@ export default class ThemeDeckExtension extends Extension {
         // re-apply when the user changes the accent from GNOME Settings.
         this._accentChangedId = this._accentSettings.connect(
             'changed::accent-color', () => {
-                if (this._busy || isApplying())
-                    return;
                 const accent = this._accentSettings.get_string('accent-color');
                 if (accent === this._expectedAccent)
                     return;
+                if (this._busy || isApplying()) {
+                    // Remember it: the install completion re-applies then.
+                    this._pendingAccentApply = true;
+                    return;
+                }
                 this._current = readJson(STATE) || this._current;
                 if (this._wallpaperMode) {
                     this._applyWallpaper();
@@ -484,38 +528,44 @@ export default class ThemeDeckExtension extends Extension {
         // Follow GNOME light/dark: re-render both faces of every palette.
         this._pendingSchemeApply = false;
         this._pendingTintApply = false;
+        this._pendingAccentApply = false;
+        this._pendingWallpaperApply = false;
+        this._pendingTheme = null;
+        this._pendingThemeFromPicker = false;
         this._styleChangedId = this._styleSettings.connect(
             'changed::color-scheme', () => {
                 if (!this._current.terminal)
                     return;
                 this._current = readJson(STATE) || this._current;
-                this._lastColorScheme = this._styleSettings?.get_string('color-scheme')
-                    ?? this._lastColorScheme;
+                // Queue the reapply BEFORE any early return; comparing
+                // against the scheme captured at install start (in
+                // _runInstall) decides at completion whether it is needed.
+                if (this._busy || isApplying())
+                    this._pendingSchemeApply = true;
                 // Refresh list colors in place: no need to recreate 244 items.
                 this._refreshThemeColors();
-                if (isApplying())
+                if (this._busy || isApplying())
                     return;
-                if (this._busy) {
-                    this._pendingSchemeApply = true;
-                    return;
-                }
                 if (this._wallpaperMode)
                     this._applyWallpaper();
                 else
                     this._apply(this._current.terminal);
             });
 
+        // Wallpaper keys live in org.gnome.desktop.background, NOT interface.
+        // Create this BEFORE the reconcile below: _applyWallpaper() reads the
+        // current URI through it and used to fail with "No wallpaper is set."
+        this._backgroundSettings = new Gio.Settings({
+            schema_id: 'org.gnome.desktop.background',
+        });
+
         // Wallpaper-driven mode: watch both the light and dark wallpaper keys.
         this._wallpaperMode = readJson(WALLPAPER_STATE)?.enabled === true;
-        if (this._prefs) {
+        if (this._prefs?.settings_schema.has_key('wallpaper-mode')) {
             const wanted = this._prefs.get_boolean('wallpaper-mode');
             if (wanted !== this._wallpaperMode)
                 this._setWallpaperMode(wanted, false);
         }
-        // Wallpaper keys live in org.gnome.desktop.background, NOT interface.
-        this._backgroundSettings = new Gio.Settings({
-            schema_id: 'org.gnome.desktop.background',
-        });
         this._wallpaperChangedId = this._backgroundSettings.connect(
             'changed::picture-uri', () => this._onWallpaperChanged());
         this._wallpaperDarkChangedId =
@@ -584,11 +634,16 @@ export default class ThemeDeckExtension extends Extension {
                 style_class: 'popup-menu-content themedeck-wrapper',
             });
         } catch (e) {
-            wrapper = new St.BoxLayout({
-                x_expand: true,
-                vertical: true,
-                style_class: 'popup-menu-content themedeck-wrapper',
-            });
+            try {
+                wrapper = new St.BoxLayout({
+                    x_expand: true,
+                    vertical: true,
+                    style_class: 'popup-menu-content themedeck-wrapper',
+                });
+            } catch (e2) {
+                // Very old/new St without either spelling: plain container.
+                wrapper = new St.Bin({ x_expand: true });
+            }
         }
         const box = menu.box;
         box.add_style_class_name('themedeck-inner-box');
@@ -652,8 +707,7 @@ export default class ThemeDeckExtension extends Extension {
                 _restoreTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 4, () => {
                     _restoreTimer = 0;
                     try {
-                        GLib.file_set_contents(RESTORE_MARKER,
-                            JSON.stringify({ at: Date.now() }));
+                        writeJsonAtomic(RESTORE_MARKER, { at: Date.now() });
                     } catch (e) {
                         /* best effort */
                     }
@@ -725,6 +779,14 @@ export default class ThemeDeckExtension extends Extension {
         this._wallpaperDarkChangedId = 0;
         this._accentSettings = null;
         this._styleSettings = null;
+        // Stop a still-running installer: it would keep writing state after
+        // disable (e.g. across a lock/unlock cycle) and race the next enable.
+        // Its completion callback is dropped by the identity guard below.
+        try {
+            this._installProc?.force_exit();
+        } catch (e) {
+            /* already gone */
+        }
         this._installProc = null;
         this._searchEntry = null;
         this._fixedSearchItem = null;
@@ -740,15 +802,13 @@ export default class ThemeDeckExtension extends Extension {
         if (!this._indicator)
             return;
         let hide = false;
-        const saved = readJson(HIDE_STATE);
-        if (typeof saved?.hide === 'boolean') {
-            hide = saved.hide;
+        // GSettings is canonical when the key exists; the JSON file is only a
+        // fallback for older schemas (it used to outrank GSettings forever).
+        if (this._prefs?.settings_schema.has_key('hide-icon')) {
+            hide = prefBool(this._prefs, 'hide-icon', false);
         } else {
-            try {
-                hide = this._prefs?.get_boolean('hide-icon') ?? false;
-            } catch (e) {
-                /* old schema without the key: keep the icon visible */
-            }
+            const saved = readJson(HIDE_STATE);
+            hide = typeof saved?.hide === 'boolean' ? saved.hide : false;
         }
         const container = this._indicator.container ??
             this._indicator.actor ?? this._indicator;
@@ -822,7 +882,7 @@ export default class ThemeDeckExtension extends Extension {
             for (const [key, label] of COMPONENTS) {
                 const item = new PopupMenu.PopupMenuItem(label);
                 const sync = () => item.setOrnament(
-                    this._prefs.get_boolean(key)
+                    prefBool(this._prefs, key, true)
                         ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
                 sync();
                 item.connect('activate', () => {
@@ -884,12 +944,24 @@ export default class ThemeDeckExtension extends Extension {
             this.openPreferences();
         });
         if (menu._themeWrapper && menu._themeScroll) {
-            // search box is at index 0, so index 1 puts Settings right under it.
-            menu._themeWrapper.insert_child_at_index(settingsItem.actor, 1);
+            menu._themeWrapper.add_child(settingsItem.actor);
         } else {
             menu.addMenuItem(settingsItem, 0);
         }
         this._fixedSettingsItem = settingsItem.actor;
+
+        // Final order inside the wrapper: [wallpaper switch, search, Settings,
+        // scroll]. Inserting each piece at index 0/1 as it was built used to
+        // leave the switch below Settings; reorder explicitly at the end.
+        if (menu._themeWrapper && menu._themeScroll) {
+            const reorder = [switchActor, searchBox, settingsItem.actor];
+            for (const actor of reorder)
+                actor.get_parent()?.remove_child(actor);
+            reorder.reverse().forEach(actor =>
+                menu._themeWrapper.insert_child_at_index(actor, 0));
+        } else if (this._wallpaperSwitch && !switchActor.get_parent()) {
+            menu.addMenuItem(this._wallpaperSwitch, 0);
+        }
 
         const names = allPalettes();
         const featured = FEATURED_PALETTES.filter(p => names.includes(p));
@@ -955,7 +1027,12 @@ export default class ThemeDeckExtension extends Extension {
         if (!this._indicator || !this._accentSettings)
             return;
         if (this._busy) {
-            Main.notify('ThemeDeck', 'An install is already running.');
+            // Queue it instead of dropping the user's click: the install
+            // completion applies the last queued request.
+            this._pendingTheme = theme;
+            this._pendingThemeFromPicker = fromPicker;
+            this._pendingWallpaperApply = false;
+            Main.notify('ThemeDeck', 'Install running — will apply ' + theme + ' next.');
             return;
         }
         // Selecting a theme in the picker means the user wants that palette,
@@ -989,12 +1066,22 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _onWallpaperChanged() {
-        if (!this._wallpaperMode || this._busy || !this._indicator)
+        if (!this._wallpaperMode || !this._indicator)
             return;
+        if (this._busy) {
+            this._pendingWallpaperApply = true;
+            return;
+        }
         if (this._wallpaperTimer)
             GLib.source_remove(this._wallpaperTimer);
         this._wallpaperTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 350, () => {
             this._wallpaperTimer = 0;
+            if (!this._wallpaperMode || !this._indicator)
+                return GLib.SOURCE_REMOVE;
+            if (this._busy) {
+                this._pendingWallpaperApply = true;
+                return GLib.SOURCE_REMOVE;
+            }
             this._applyWallpaper();
             return GLib.SOURCE_REMOVE;
         });
@@ -1012,6 +1099,12 @@ export default class ThemeDeckExtension extends Extension {
             GLib.source_remove(this._tintTimer);
         this._tintTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 600, () => {
             this._tintTimer = 0;
+            if (!this._wallpaperMode || !this._indicator)
+                return GLib.SOURCE_REMOVE;
+            if (this._busy) {
+                this._pendingTintApply = true;
+                return GLib.SOURCE_REMOVE;
+            }
             this._applyWallpaper();
             return GLib.SOURCE_REMOVE;
         });
@@ -1024,7 +1117,7 @@ export default class ThemeDeckExtension extends Extension {
         } catch (e) {
             /* older schema */
         }
-        return 1.0;
+        return 0.5;
     }
 
     _setWallpaperMode(on, restore = true, lastTheme = null, force = false) {
@@ -1033,6 +1126,16 @@ export default class ThemeDeckExtension extends Extension {
         // force through it when the cached flag may be stale.
         if (on === this._wallpaperMode && !force)
             return;
+        // Pending debounced applies belong to the old mode; cancel them so a
+        // stale timer cannot re-apply wallpaper after the user switched off.
+        if (this._wallpaperTimer) {
+            GLib.source_remove(this._wallpaperTimer);
+            this._wallpaperTimer = 0;
+        }
+        if (this._tintTimer) {
+            GLib.source_remove(this._tintTimer);
+            this._tintTimer = 0;
+        }
         const state = readJson(WALLPAPER_STATE) || {};
         if (on && !state.lastTheme) {
             const current = readJson(STATE) || {};
@@ -1044,12 +1147,12 @@ export default class ThemeDeckExtension extends Extension {
             state.lastTheme = lastTheme;
         state.enabled = on;
         try {
-            GLib.file_set_contents(WALLPAPER_STATE, JSON.stringify(state));
+            writeJsonAtomic(WALLPAPER_STATE, state);
         } catch (e) {
             logError(e);
         }
         this._wallpaperMode = on;
-        this._prefs?.set_boolean('wallpaper-mode', on);
+        prefSetBool(this._prefs, 'wallpaper-mode', on);
         if (on)
             this._applyWallpaper();
         else if (restore && state.lastTheme)
@@ -1057,6 +1160,11 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _applyWallpaper() {
+        if (this._busy) {
+            this._pendingWallpaperApply = true;
+            this._pendingTheme = null;
+            return;
+        }
         const uri = this._currentWallpaperUri();
         if (!uri || !this._indicator) {
             Main.notify('ThemeDeck', 'No wallpaper is set.');
@@ -1072,7 +1180,33 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _runInstall(argv, label) {
+        // Never run two installers at once: they share the stage dir and the
+        // state files. Queue the request for the completion callback instead.
+        if (this._busy) {
+            if (argv.includes('--wallpaper')) {
+                this._pendingWallpaperApply = true;
+                this._pendingTheme = null;
+            } else {
+                const idx = argv.indexOf('--palette');
+                if (idx >= 0 && argv[idx + 1]) {
+                    this._pendingTheme = argv[idx + 1];
+                    this._pendingWallpaperApply = false;
+                }
+            }
+            return;
+        }
         this._busy = true;
+        // Snapshot accent/scheme now: completion compares against these to
+        // detect manual changes made while the installer was running (the
+        // installer changes both itself, so live values move legitimately -
+        // the pending flags separate our own changes from the user's).
+        const startAccent = this._accentSettings?.get_string('accent-color') ?? null;
+        const startScheme = this._styleSettings?.get_string('color-scheme') ?? null;
+        this._pendingAccentApply = false;
+        this._pendingSchemeApply = false;
+        this._pendingTintApply = false;
+        this._pendingWallpaperApply = false;
+        this._pendingTheme = null;
 
         const env = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
         const selected = writeApplySelection(this._prefs);
@@ -1083,12 +1217,12 @@ export default class ThemeDeckExtension extends Extension {
         let runArgv = argv;
         if (isNone) {
             runArgv = [GLib.build_filenamev([repoPath(), 'uninstall.sh']), '--keep-state'];
-        } else {
-            // An empty selection must stay empty: install.sh treats an unset
-            // variable as "apply everything".
-            env.push('THEMEDECK_APPLY=' +
-                (selectedList ? selectedList.join(',') : ''));
+        } else if (selectedList) {
+            env.push('THEMEDECK_APPLY=' + selectedList.join(','));
         }
+        // selectedList null (no GSettings, no apply.json): omit the variable
+        // entirely; install.sh then falls back to apply.json, which is the
+        // documented behaviour for that case.
         let proc;
         try {
             // Gio.Subprocess.new() only takes (argv, flags); the environment
@@ -1123,10 +1257,12 @@ export default class ThemeDeckExtension extends Extension {
                 this._wallpaperMode = wpState.enabled === true;
                 if (this._wallpaperSwitch)
                     this._wallpaperSwitch.state = this._wallpaperMode;
-                this._prefs?.set_boolean('wallpaper-mode', this._wallpaperMode);
+                prefSetBool(this._prefs, 'wallpaper-mode', this._wallpaperMode);
             }
-            if (this._current.terminal && this._prefs)
-                this._prefs.set_string('last-theme', this._current.terminal);
+            // 'Wallpaper' is a generated sentinel, not a palette: never store
+            // it as last-theme (Preferences would later pass --palette Wallpaper).
+            if (this._current.terminal && this._current.terminal !== 'Wallpaper' && this._prefs)
+                prefSetString(this._prefs, 'last-theme', this._current.terminal);
             invalidateRepoCache();
             this._expectedAccent = this._accentSettings?.get_string('accent-color')
                 ?? this._expectedAccent;
@@ -1174,22 +1310,46 @@ export default class ThemeDeckExtension extends Extension {
             this._busy = false;
             this._installProc = null;
 
-            // A manual accent/scheme change during the install needs a reapply.
+            // Requests queued while the installer ran: manual accent/scheme
+            // changes (flags set by their handlers), tint drags, wallpaper
+            // changes and explicit theme picks. Accent/scheme are compared
+            // against the values captured at install start, because the
+            // completion code above already refreshed _expectedAccent.
             const pendingAccent = this._accentSettings?.get_string('accent-color');
             const pendingScheme = this._styleSettings?.get_string('color-scheme');
-            const accentChanged = pendingAccent !== this._expectedAccent;
+            // The installer sets accent-color itself (to the palette's mapped
+            // GNOME accent), so a change vs. the start value is expected and
+            // must not re-trigger. Only a final accent that differs from the
+            // installer's intended one means the user changed it manually
+            // during the install.
+            const intendedAccent = (this._current.preset && ACCENT_HEX[this._current.preset])
+                ? this._current.preset : null;
+            const accentChanged = pendingAccent !== null && (intendedAccent
+                ? pendingAccent !== intendedAccent &&
+                    (this._pendingAccentApply || pendingAccent !== startAccent)
+                : this._pendingAccentApply && pendingAccent !== startAccent);
             const schemeChanged = this._pendingSchemeApply ||
-                (pendingScheme !== this._lastColorScheme);
+                (pendingScheme !== null && pendingScheme !== startScheme);
             const tintChanged = this._pendingTintApply;
+            const wallpaperChanged = this._pendingWallpaperApply;
+            const pendingTheme = this._pendingTheme;
+            const pendingFromPicker = this._pendingThemeFromPicker;
             this._pendingSchemeApply = false;
             this._pendingTintApply = false;
-            if (!isNone && this._current.terminal && this._indicator &&
-                (accentChanged || schemeChanged || tintChanged)) {
-                this._expectedAccent = pendingAccent;
+            this._pendingAccentApply = false;
+            this._pendingWallpaperApply = false;
+            this._pendingTheme = null;
+            this._pendingThemeFromPicker = false;
+            if (!isNone && this._indicator &&
+                (accentChanged || schemeChanged || tintChanged ||
+                 wallpaperChanged || pendingTheme)) {
+                this._expectedAccent = pendingAccent ?? this._expectedAccent;
                 this._lastColorScheme = pendingScheme ?? this._lastColorScheme;
-                if (this._wallpaperMode)
+                if (pendingTheme)
+                    this._apply(pendingTheme, pendingFromPicker);
+                else if (this._wallpaperMode)
                     this._applyWallpaper();
-                else
+                else if (this._current.terminal)
                     this._apply(this._current.terminal);
             }
         });

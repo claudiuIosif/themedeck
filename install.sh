@@ -10,24 +10,44 @@ STAGE="$STATE/stage"
 APPLYING_FLAG="$STATE/applying"
 
 mkdir -p "$STATE"
-touch "$MANIFEST"
-# The Shell extension watches GNOME accent/scheme; tell it an install is in
-# progress so it does not reapply the old theme from a stale installed.json.
-trap 'rm -f "$APPLYING_FLAG"' EXIT
-: > "$APPLYING_FLAG"
-# A successful apply means the stored theme is active again; a stale "restore
-# happened" marker from the extension's disable() must not trigger another run.
-rm -f "$STATE/restore-pending"
 
-# Remember the user's original accent/scheme so uninstall restores them
-# instead of resetting to defaults. Saved once, before the first install.
-GPREV="$STATE/gsettings-prev.txt"
-if [[ ! -f "$GPREV" ]]; then
-  : > "$GPREV"
-  for _key in accent-color color-scheme; do
-    _val="$(gsettings get org.gnome.desktop.interface "$_key" 2>/dev/null || true)"
-    [[ -n "$_val" ]] && printf '%s|%s\n' "$_key" "$_val" >> "$GPREV"
-  done
+# Informational flags (--help/--list-palettes/--check-deps) must not mutate
+# state: no applying flag, no restore-pending deletion, no gsettings-prev
+# snapshot (that would freeze the value at --help time as "original").
+_INFORMATIONAL=0
+for _arg in "$@"; do
+  case "$_arg" in
+    -h|--help|--list-palettes|--check-deps) _INFORMATIONAL=1 ;;
+  esac
+done
+
+if [[ $_INFORMATIONAL -eq 0 ]]; then
+  # Serialize installs: concurrent runs share the stage dir and the state
+  # files and corrupt each other (extension watcher + manual CLI run...).
+  exec 9>"$STATE/install.lock"
+  if ! flock -n 9; then
+    printf '[!] Another ThemeDeck install is already running; exiting.\n' >&2
+    exit 1
+  fi
+  touch "$MANIFEST"
+  # The Shell extension watches GNOME accent/scheme; tell it an install is in
+  # progress so it does not reapply the old theme from a stale installed.json.
+  trap 'rm -f "$APPLYING_FLAG"' EXIT
+  : > "$APPLYING_FLAG"
+  # A successful apply means the stored theme is active again; a stale "restore
+  # happened" marker from the extension's disable() must not trigger another run.
+  rm -f "$STATE/restore-pending"
+
+  # Remember the user's original accent/scheme so uninstall restores them
+  # instead of resetting to defaults. Saved once, before the first install.
+  GPREV="$STATE/gsettings-prev.txt"
+  if [[ ! -f "$GPREV" ]]; then
+    : > "$GPREV"
+    for _key in accent-color color-scheme; do
+      _val="$(gsettings get org.gnome.desktop.interface "$_key" 2>/dev/null || true)"
+      [[ -n "$_val" ]] && printf '%s|%s\n' "$_key" "$_val" >> "$GPREV"
+    done
+  fi
 fi
 
 log()  { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
@@ -115,7 +135,7 @@ PY
   echo "  ./install.sh --list-palettes         list them all"
   echo "  ./install.sh --palette 'Tokyo Night'  use a Ptyxis palette"
   echo "  ./install.sh --wallpaper PATH|URI    derive colors from a wallpaper image"
-  echo "  ./install.sh --tint 0.0..1.0         wallpaper colour strength (default 1)"
+  echo "  ./install.sh --tint 0.0..1.0         wallpaper colour strength slider (default 0.5 = original, 1 = double)"
   echo "  ./install.sh --no-extension          skip the Shell picker extension (installed by default)"
   echo "  ./install.sh --no-install-user-theme skip auto-installing the User Themes extension"
   echo "  ./install.sh --restart-apps          opt in to restarting Firefox/OpenCode after applying"
@@ -227,7 +247,7 @@ UT_SCHEMA_GLOBAL=""
 install_user_theme() {
   local version tmpdir zip
   command -v gnome-extensions >/dev/null 2>&1 || return 1
-  version="$(gnome-shell --version 2>/dev/null | awk '{print $NF}')"
+  version="$(gnome-shell --version 2>/dev/null | awk '{print $NF}' || true)"
   [[ -n "$version" ]] || return 1
   tmpdir="$(mktemp -d 2>/dev/null || true)"
   [[ -n "$tmpdir" ]] || return 1
@@ -272,32 +292,57 @@ PY
   return 1
 }
 
-# Enable User Themes. Freshly installed extensions are only known to a running
-# Shell after a restart, so fall back to queuing the UUID for the next login.
-enable_user_theme() {
+# Enable an extension by UUID. Freshly installed extensions are only known
+# to a running Shell after a restart, so if `gnome-extensions enable` cannot
+# do it now, queue the UUID in enabled-extensions (and out of
+# disabled-extensions, which takes precedence) for the next login.
+# Returns 0 = enabled now, 2 = queued for next login, 1 = failed.
+enable_extension_uuid() {
+  local uuid="$1"
   if command -v gnome-extensions >/dev/null 2>&1 && \
-     gnome-extensions enable "$UT_UUID" >/dev/null 2>&1; then
+     gnome-extensions enable "$uuid" >/dev/null 2>&1; then
     return 0
   fi
-  python3 - "$UT_UUID" <<'PY'
+  if python3 - "$uuid" <<'PY'
 import re, subprocess, sys
 uuid = sys.argv[1]
-try:
-    raw = subprocess.check_output(
-        ['gsettings', 'get', 'org.gnome.shell', 'enabled-extensions'],
-        text=True).strip()
-except Exception:
+
+def load(key):
+    try:
+        raw = subprocess.check_output(
+            ['gsettings', 'get', 'org.gnome.shell', key],
+            text=True).strip()
+    except Exception:
+        return None
+    if not raw.startswith('['):
+        return None
+    return re.findall(r"'((?:[^'\\]|\\.)*)'", raw)
+
+def store(key, items):
+    value = '[' + ', '.join("'%s'" % item for item in items) + ']'
+    return subprocess.run(['gsettings', 'set', 'org.gnome.shell',
+                           key, value]).returncode == 0
+
+enabled = load('enabled-extensions')
+disabled = load('disabled-extensions')
+if enabled is None:
     sys.exit(1)
-if not raw.startswith('['):
-    sys.exit(1)
-items = re.findall(r"'((?:[^'\\]|\\.)*)'", raw)
-if uuid not in items:
-    items.append(uuid)
-value = '[' + ', '.join("'%s'" % item for item in items) + ']'
-subprocess.run(['gsettings', 'set', 'org.gnome.shell',
-                'enabled-extensions', value], check=False)
+ok = True
+if uuid not in enabled:
+    ok = store('enabled-extensions', enabled + [uuid]) and ok
+if disabled and uuid in disabled:
+    ok = store('disabled-extensions',
+               [item for item in disabled if item != uuid]) and ok
+sys.exit(0 if ok else 1)
 PY
+  then
+    return 2
+  fi
   return 1
+}
+
+enable_user_theme() {
+  enable_extension_uuid "$UT_UUID"
 }
 
 # The User Themes schema is shipped by the extension, not always in the global
@@ -339,25 +384,40 @@ reload_themes() {
 # the theme is applied without manual steps.
 restart_apps() {
   local pids
-  pids="$(pgrep -x firefox 2>/dev/null | tr '\n' ' ')"
+  # Native installs may run as firefox-bin; match both names everywhere
+  # (detection, wait loop and relaunch must agree).
+  pids="$({ pgrep -x firefox; pgrep -x firefox-bin; } 2>/dev/null | tr '\n' ' ' || true)"
   if [[ -n "${pids// /}" ]]; then
-    log "Restarting Firefox (Flatpak) to apply the theme"
+    log "Restarting Firefox to apply the theme"
     read -r -a firefox_pids <<< "$pids"
     kill -TERM "${firefox_pids[@]}" 2>/dev/null || true
     for _ in $(seq 1 50); do
-      pgrep -x firefox >/dev/null 2>&1 || break
+      { pgrep -x firefox; pgrep -x firefox-bin; } >/dev/null 2>&1 || break
       sleep 0.2
     done
-    find "$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox" \
-      -maxdepth 2 \( -name lock -o -name .parentlock \) -delete 2>/dev/null || true
-    (flatpak run org.mozilla.firefox >/dev/null 2>&1 &) || true
+    # Only clear locks once the process is actually gone (the loop above
+    # breaks immediately when nothing matches anymore).
+    if ! { pgrep -x firefox; pgrep -x firefox-bin; } >/dev/null 2>&1; then
+      find "$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox" \
+        -maxdepth 2 \( -name lock -o -name .parentlock \) -delete 2>/dev/null || true
+      find "$HOME/.mozilla/firefox" \
+        -maxdepth 2 \( -name lock -o -name .parentlock \) -delete 2>/dev/null || true
+    fi
+    # Relaunch the way it was running: Flatpak if that app is installed,
+    # otherwise the native binary.
+    if command -v flatpak >/dev/null 2>&1 && \
+       flatpak info org.mozilla.firefox >/dev/null 2>&1; then
+      (flatpak run org.mozilla.firefox >/dev/null 2>&1 &) || true
+    elif command -v firefox >/dev/null 2>&1; then
+      (firefox >/dev/null 2>&1 &) || true
+    fi
   fi
 
   if command -v opencode >/dev/null 2>&1; then
     log "Restarting OpenCode service and desktop app to apply the theme"
     opencode service restart >/dev/null 2>&1 || true
   fi
-  pids="$(pgrep -f '^/opt/OpenCode/ai\.opencode' 2>/dev/null | tr '\n' ' ')"
+  pids="$(pgrep -f '^/opt/OpenCode/ai\.opencode' 2>/dev/null | tr '\n' ' ' || true)"
   if [[ -n "${pids// /}" ]]; then
     read -r -a desktop_pids <<< "$pids"
     kill -TERM "${desktop_pids[@]}" 2>/dev/null || true
@@ -365,14 +425,15 @@ restart_apps() {
       pgrep -f '^/opt/OpenCode/ai\.opencode' >/dev/null 2>&1 || break
       sleep 0.2
     done
-  fi
-  if [[ -x /opt/OpenCode/ai.opencode ]]; then
-    (/opt/OpenCode/ai.opencode >/dev/null 2>&1 &) || true
+    # Relaunch only if it was actually running (not merely installed).
+    if [[ -x /opt/OpenCode/ai.opencode ]]; then
+      (/opt/OpenCode/ai.opencode >/dev/null 2>&1 &) || true
+    fi
   fi
 }
 
 # Report the environment up front; unsupported parts degrade gracefully.
-SHELL_VER="$(gnome-shell --version 2>/dev/null | awk '{print $3}')"
+SHELL_VER="$(gnome-shell --version 2>/dev/null | awk '{print $3}' || true)"
 mapfile -t GTK4_INFO < <(python3 - <<'PY' 2>/dev/null || printf 'unknown\nnew\n'
 import gi
 gi.require_version('Gtk', '4.0')
@@ -440,27 +501,48 @@ declare -A APPLY_SET=()
 # caller does not pass THEMEDECK_APPLY. The explicit env var still wins so
 # manual CLI applies are not limited by a stale UI selection.
 if [[ -z "${THEMEDECK_APPLY:-}" && -f "$STATE/apply.json" ]]; then
-  THEMEDECK_APPLY="$(python3 - "$STATE/apply.json" <<'SEL'
+  # A present-but-invalid apply.json means "none", never "all": expanding a
+  # corrupt selection to every component would override the user's explicit
+  # (unticked) UI selection.
+  THEMEDECK_APPLY="$(python3 - "$STATE/apply.json" <<'SEL' 2>/dev/null || echo none
 import json, sys
 try:
     parts = json.load(open(sys.argv[1])).get('components')
 except Exception:
     parts = None
 if isinstance(parts, list):
-    print(','.join(parts) if parts else 'none')
+    names = [str(p) for p in parts if isinstance(p, str) and p]
+    print(','.join(names) if names else 'none')
+else:
+    print('none')
 SEL
 )"
+  [[ "$THEMEDECK_APPLY" == "none" ]] && \
+    warn "apply.json is empty or invalid; treating selection as 'none'"
 fi
 log "Selected components: ${THEMEDECK_APPLY:-all}"
-if [[ -n "${THEMEDECK_APPLY:-}" ]]; then
+if [[ -n "${THEMEDECK_APPLY:-}" && "${THEMEDECK_APPLY:-}" != none ]]; then
   IFS=',' read -ra _apply_list <<< "$THEMEDECK_APPLY"
+  _had_tokens=0
   for _c in "${_apply_list[@]}"; do
     _c="${_c//[[:space:]]/}"
+    _c="${_c,,}"
     # Older extension versions wrote GSettings-style keys (apply-shell).
     _c="${_c#apply-}"
-    [[ -n "$_c" ]] && APPLY_SET["$_c"]=1
+    [[ -n "$_c" ]] || continue
+    _had_tokens=1
+    case "$_c" in
+      shell|gtk|icons|opencode|opencode-desktop|firefox|btop|vscode|\
+      qbittorrent|ptyxis|flatpak|dhruva|extension) APPLY_SET["$_c"]=1 ;;
+      *) warn "ignoring unknown component in selection: $_c" ;;
+    esac
   done
   unset _apply_list _c
+  if [[ $_had_tokens -eq 1 && ${#APPLY_SET[@]} -eq 0 ]]; then
+    warn "selection contained no known components; treating it as 'none'"
+    THEMEDECK_APPLY=none
+  fi
+  unset _had_tokens
 fi
 component_enabled() {
   local key="$1"
@@ -492,6 +574,13 @@ RESTORE_SKIPPED=1
 ASK_ALL=0
 ASK_NONE=0
 while [[ $# -gt 0 ]]; do
+  # Options taking a value must have one that is not another option.
+  case "$1" in
+    --accent|--accent-hex|--name|--palette|--wallpaper|--tint)
+      if [[ $# -lt 2 || "${2:-}" == --* ]]; then
+        warn "option $1 requires a value"; exit 1
+      fi ;;
+  esac
   case "$1" in
     --accent)       ACCENT="${2:-}"; shift 2 ;;
     --accent-hex)   ACCENT_HEX="${2:-}"; shift 2 ;;
@@ -519,12 +608,12 @@ if [[ -t 0 && $ASK_ALL -eq 0 && $ASK_NONE -eq 0 && -z "$ACCENT$ACCENT_HEX$NAME$P
   printf 'Generate theme from current wallpaper? [Y/n]: '
   read -r choice || true
   if [[ -z "$choice" || "$choice" =~ ^[Yy]$ ]]; then
-    SCHEME="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'")"
+    SCHEME="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)"
     if [[ "$SCHEME" == "prefer-dark" ]]; then
-      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'")"
+      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'" || true)"
     fi
     [[ -z "$WALLPAPER" || "$WALLPAPER" == "none" ]] && \
-      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'")"
+      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'" || true)"
   else
     printf "Terminal palette (Enter = Breath Silverfox, 'l' = list all, or a name): "
     read -r choice || true
@@ -559,13 +648,13 @@ import json, sys
 sys.exit(0 if json.load(open(sys.argv[1])).get('enabled') else 1)
 PY
   then
-    _wp_scheme="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'")"
+    _wp_scheme="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)"
     WALLPAPER=""
     if [[ "$_wp_scheme" == "prefer-dark" ]]; then
-      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'")"
+      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'" || true)"
     fi
     [[ -z "$WALLPAPER" || "$WALLPAPER" == "none" ]] && \
-      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'")"
+      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'" || true)"
     PALETTE=""
   else
     PALETTE=""
@@ -579,14 +668,29 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -n "$PALETTE" ]] && RENDER_ARGS+=(--palette "$PALETTE")
 [[ -n "$WALLPAPER" ]] && RENDER_ARGS+=(--wallpaper "$WALLPAPER")
 [[ -n "$WALLPAPER" && -n "$TINT" ]] && RENDER_ARGS+=(--tint "$TINT")
+[[ -z "$WALLPAPER" && -n "$TINT" ]] && warn "--tint ignored without --wallpaper"
 
 # Read the GNOME colour scheme once and share it with the renderer and the
 # embedded Python blocks instead of spawning gsettings repeatedly.
-GS_SCHEME="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'")"
+GS_SCHEME="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)"
 export THEMEDECK_COLOR_SCHEME="$GS_SCHEME"
 
 log "1/16  Rendering accent"
 python3 "$ROOT/scripts/render.py" "${RENDER_ARGS[@]}"
+# Preflight: fail before mutating anything if the renderer did not produce
+# a file an enabled component needs (partial installs are hard to undo).
+_stage_ok=1
+for _need in palette.json theme/index.theme gtk-4.0/gtk.css; do
+  [[ -f "$STAGE/$_need" ]] || { warn "render output missing: $_need"; _stage_ok=0; }
+done
+if component_enabled shell && [[ ! -f "$STAGE/theme/gnome-shell/gnome-shell.css" ]]; then
+  warn "render output missing: theme/gnome-shell/gnome-shell.css"; _stage_ok=0
+fi
+if component_enabled gtk && [[ ! -d "$STAGE/theme/gtk-3.0" ]]; then
+  warn "render output missing: theme/gtk-3.0/"; _stage_ok=0
+fi
+[[ $_stage_ok -eq 1 ]] || exit 1
+unset _stage_ok _need
 # Keep a durable copy of a generated Wallpaper palette (stage is ephemeral).
 if [[ -f "$STAGE/palettes/Wallpaper.palette" ]]; then
   mkdir -p "$STATE/palettes"
@@ -639,21 +743,37 @@ fi
 log "2/16  GNOME Shell + GTK3 theme ($THEME)"
 THEME_DIR="$HOME/.local/share/themes/$THEME"
 if component_enabled shell || component_enabled gtk; then
-  if [[ -d "$THEME_DIR" ]] && diff -qr "$STAGE/theme" "$THEME_DIR" >/dev/null 2>&1; then
+  # Shell and GTK share one metatheme directory. Only (re)build the subdirs of
+  # enabled components and leave the others untouched: an rm -rf rebuild used
+  # to delete gtk-3.0/ on a shell-only apply (while gtk-theme still named
+  # ThemeDeck) and index.theme on a gtk-only one.
+  _theme_current=1
+  if component_enabled shell; then
+    cmp -s "$STAGE/theme/gnome-shell/gnome-shell.css" "$THEME_DIR/gnome-shell/gnome-shell.css" 2>/dev/null &&
+      cmp -s "$STAGE/theme/index.theme" "$THEME_DIR/index.theme" 2>/dev/null || _theme_current=0
+  fi
+  if [[ $_theme_current -eq 1 ]] && component_enabled gtk; then
+    diff -qr "$STAGE/theme/gtk-3.0" "$THEME_DIR/gtk-3.0" >/dev/null 2>&1 || _theme_current=0
+  fi
+  if [[ $_theme_current -eq 1 && -d "$THEME_DIR" ]]; then
     log "2/16  GNOME Shell + GTK3 theme ($THEME) - already up to date"
   else
     CHANGED=1
     backup "$THEME_DIR"
-    rm -rf "$THEME_DIR"
-    mkdir -p "$THEME_DIR/gnome-shell" "$THEME_DIR/gtk-3.0"
+    mkdir -p "$THEME_DIR"
     if component_enabled shell; then
+      mkdir -p "$THEME_DIR/gnome-shell"
       cp -a "$STAGE/theme/gnome-shell/gnome-shell.css" "$THEME_DIR/gnome-shell/gnome-shell.css"
-      cp -a "$STAGE/theme/index.theme" "$THEME_DIR/index.theme"
     fi
     if component_enabled gtk; then
+      mkdir -p "$THEME_DIR/gtk-3.0"
       cp -a "$STAGE/theme/gtk-3.0/." "$THEME_DIR/gtk-3.0/"
     fi
+    # index.theme belongs to the metatheme as a whole: refresh it whenever
+    # either face is applied.
+    cp -a "$STAGE/theme/index.theme" "$THEME_DIR/index.theme"
   fi
+  unset _theme_current
 else
   log "2/16  GNOME Shell + GTK3 theme - skipped"
 fi
@@ -953,9 +1073,13 @@ if component_enabled shell; then
     UT_DIR="$(find_user_theme_dir || true)"
   fi
   if [[ -n "$UT_DIR" ]]; then
-    if ! enable_user_theme; then
-      warn "User Themes will activate after the next login (newly installed extensions need a Shell restart)"
+    _ut_rc=0; enable_user_theme || _ut_rc=$?
+    if [[ $_ut_rc -eq 2 ]]; then
+      log "User Themes queued for the next login (newly installed extensions need a Shell restart)"
+    elif [[ $_ut_rc -eq 1 ]]; then
+      warn "could not enable User Themes - enable it in GNOME Extensions"
     fi
+    unset _ut_rc
   elif [[ $AUTO_INSTALL_USER_THEME -eq 1 ]]; then
     warn "could not install User Themes automatically - install gnome-shell-extension-user-theme or enable it from GNOME Extensions"
   fi
@@ -1045,14 +1169,14 @@ PY
     # would store the already-themed palette and make restore a no-op.
     if [[ ! -s "$STATE/ptyxis-prev.txt" ]]; then
       : > "$STATE/ptyxis-prev.txt"
-      UUIDS="$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null | tr -d "[]'," )"
+      UUIDS="$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null | tr -d "[]'," || true)"
       for uuid in $UUIDS; do
         schema="org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/"
-        old="$(gsettings get "$schema" palette 2>/dev/null | tr -d "'")"
+        old="$(gsettings get "$schema" palette 2>/dev/null | tr -d "'" || true)"
         printf '%s|%s\n' "$uuid" "$old" >> "$STATE/ptyxis-prev.txt"
       done
     fi
-    UUIDS="$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null | tr -d "[]'," )"
+    UUIDS="$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null | tr -d "[]'," || true)"
     for uuid in $UUIDS; do
       schema="org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/"
       gsettings set "$schema" palette "$PTYXIS_NAME" 2>/dev/null || \
@@ -1067,7 +1191,7 @@ PY
     # An unchecked component must not keep the palette from an earlier apply.
     # Reset every profile to the schema default. A stored "previous" value
     # may itself be an old ThemeDeck palette from an earlier install.
-    UUIDS="$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null | tr -d "[]'," )"
+    UUIDS="$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null | tr -d "[]'," || true)"
     for uuid in $UUIDS; do
       gsettings reset "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
         palette 2>/dev/null || true
@@ -1236,8 +1360,13 @@ if [[ $WITH_EXTENSION -eq 1 ]]; then
   fi
   if component_enabled extension; then
     if ! gsettings get org.gnome.shell enabled-extensions 2>/dev/null | grep -q 'themedeck@local'; then
-      gnome-extensions enable themedeck@local 2>/dev/null || \
+      _ext_rc=0; enable_extension_uuid themedeck@local || _ext_rc=$?
+      if [[ $_ext_rc -eq 2 ]]; then
+        log "15/16  GNOME Shell picker extension queued for the next login"
+      elif [[ $_ext_rc -eq 1 ]]; then
         warn "could not enable themedeck@local - enable it in GNOME Extensions"
+      fi
+      unset _ext_rc
     fi
   else
     log "15/16  GNOME Shell picker extension kept installed, not enabled"
@@ -1249,14 +1378,20 @@ fi
 ###############################################################################
 python3 - "$STATE/installed.json" "$THEME" "$ICON" "$OC" "$BTOP" "$QBTHEME" \
     "$ACCENT" "$PRESET" "$TERMINAL" "$PTYXIS_NAME" "$ROOT" "${THEMEDECK_APPLY:-all}" "${UT_DIR:-}" <<'PY'
-import json, sys
+import json, os, sys
 keys = ("theme", "icon", "opencode", "btop", "qb",
         "accent", "preset", "terminal", "ptyxis", "repo", "apply", "ut_dir")
-json.dump(dict(zip(keys, sys.argv[2:])), open(sys.argv[1], "w"), indent=2)
+tmp = sys.argv[1] + ".tmp"
+with open(tmp, "w") as handle:
+    json.dump(dict(zip(keys, sys.argv[2:])), handle, indent=2)
+os.replace(tmp, sys.argv[1])
 PY
 python3 - "$STATE/theme.json" "$TERMINAL" <<'PY'
-import json, sys
-json.dump({"theme": sys.argv[2]}, open(sys.argv[1], "w"), indent=2)
+import json, os, sys
+tmp = sys.argv[1] + ".tmp"
+with open(tmp, "w") as handle:
+    json.dump({"theme": sys.argv[2]}, handle, indent=2)
+os.replace(tmp, sys.argv[1])
 PY
 
 # Make running GTK3 apps and the Shell pick up the new CSS. GTK4 apps,
