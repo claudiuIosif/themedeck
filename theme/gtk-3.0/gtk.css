@@ -39,7 +39,7 @@
    semantic error/warning/success trio. Without these they keep Adwaita's
    neutral literals (#2d2d2d, #15539e, ...) in every palette. The semantic
    trio is rewritten to the palette ANSI slots by the renderer. */
-@define-color borders shade(@theme_bg_color, 0.7);
+@define-color borders shade(@theme_bg_color, 0.88);
 @define-color content_view_bg @theme_base_color;
 @define-color text_view_bg @theme_base_color;
 @define-color insensitive_base_color shade(@theme_base_color, 1.15);

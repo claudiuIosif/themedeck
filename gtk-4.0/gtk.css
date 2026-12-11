@@ -152,7 +152,7 @@
 @define-color theme_base_color #21252B;
 @define-color theme_selected_bg_color #ED1515;
 @define-color theme_selected_fg_color #FFFFFF;
-@define-color borders shade(#1E2229, 0.7);
+@define-color borders shade(#1E2229, 0.88);
 @define-color insensitive_fg_color alpha(#BBBBBB, 0.55);
 @define-color insensitive_bg_color shade(#1E2229, 1.25);
 @define-color insensitive_base_color shade(#21252B, 1.15);
