@@ -190,6 +190,16 @@ function prefBool(settings, key, fallback = false) {
     return fallback;
 }
 
+function prefDouble(settings, key, fallback = 0.5) {
+    try {
+        if (settings?.settings_schema.has_key(key))
+            return settings.get_double(key);
+    } catch (e) {
+        /* fall through */
+    }
+    return fallback;
+}
+
 function prefSetBool(settings, key, value) {
     try {
         if (settings?.settings_schema.has_key(key))
@@ -582,6 +592,31 @@ export default class ThemeDeckExtension extends Extension {
             this._themeBlurId = 0;
         }
         try {
+            this._blurIntensityId =
+                this._prefs?.settings_schema.has_key('blur-intensity')
+                    ? this._prefs.connect('changed::blur-intensity', () => {
+                        if (!this._indicator)
+                            return;
+                        const gen = this._enableGen;
+                        if (this._blurTimer)
+                            GLib.source_remove(this._blurTimer);
+                        this._blurTimer = GLib.timeout_add(
+                            GLib.PRIORITY_DEFAULT, 600, () => {
+                                this._blurTimer = 0;
+                                if (gen !== this._enableGen || !this._indicator)
+                                    return GLib.SOURCE_REMOVE;
+                                if (this._wallpaperMode)
+                                    this._applyWallpaper();
+                                else if (this._current?.terminal)
+                                    this._apply(this._current.terminal);
+                                return GLib.SOURCE_REMOVE;
+                            });
+                    })
+                    : 0;
+        } catch (e) {
+            this._blurIntensityId = 0;
+        }
+        try {
             this._hideIconId = this._prefs?.connect('changed::hide-icon', () =>
                 this._syncIconVisibility());
         } catch (e) {
@@ -913,6 +948,14 @@ export default class ThemeDeckExtension extends Extension {
         if (this._themeBlurId) {
             this._prefs?.disconnect(this._themeBlurId);
             this._themeBlurId = 0;
+        }
+        if (this._blurIntensityId) {
+            this._prefs?.disconnect(this._blurIntensityId);
+            this._blurIntensityId = 0;
+        }
+        if (this._blurTimer) {
+            GLib.source_remove(this._blurTimer);
+            this._blurTimer = 0;
         }
         if (this._hideIconId) {
             this._prefs?.disconnect(this._hideIconId);
@@ -1571,7 +1614,8 @@ export default class ThemeDeckExtension extends Extension {
         // Compute the selection BEFORE claiming _busy: writeApplySelection
         // must never be able to throw with _busy stuck true.
         const env = GLib.get_environ().filter(v =>
-            !v.startsWith('THEMEDECK_APPLY=') && !v.startsWith('THEMEDECK_BLUR='));
+            !v.startsWith('THEMEDECK_APPLY=') && !v.startsWith('THEMEDECK_BLUR=') &&
+            !v.startsWith('THEMEDECK_BLUR_INTENSITY='));
         let selected = null;
         try {
             selected = writeApplySelection(this._prefs);
@@ -1610,6 +1654,8 @@ export default class ThemeDeckExtension extends Extension {
         }
         env.push('THEMEDECK_BLUR=' +
             (prefBool(this._prefs, 'theme-blur', false) ? '1' : '0'));
+        env.push('THEMEDECK_BLUR_INTENSITY=' +
+            String(prefDouble(this._prefs, 'blur-intensity', 0.5)));
         // selectedList null (no GSettings, no apply.json): omit the variable
         // entirely; install.sh then falls back to apply.json, which is the
         // documented behaviour for that case.

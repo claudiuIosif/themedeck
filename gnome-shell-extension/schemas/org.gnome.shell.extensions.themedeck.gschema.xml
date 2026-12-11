@@ -78,6 +78,12 @@
       <summary>Coloured blur on theme surfaces</summary>
       <description>Make Shell/GTK4 surfaces (panel, menus, windows, sidebars, popovers) translucent with a saturated backdrop blur, keeping the palette colours. Needs GTK 4.22+ for real backdrop blur; apps must restart.</description>
     </key>
+    <key name="blur-intensity" type="d">
+      <default>0.5</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Blur intensity</summary>
+      <description>Strength of the coloured surface blur (0 = none, 0.5 = 20px radius at 82% opacity, 1 = 40px at 64%). Applied only while theme-blur is on.</description>
+    </key>
     <key name="last-theme" type="s">
       <default>'Breath Silverfox'</default>
       <summary>Last selected palette</summary>

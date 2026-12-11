@@ -377,6 +377,16 @@ function prefString(settings, key, fallback = '') {
     return fallback;
 }
 
+function prefDouble(settings, key, fallback = 0.5) {
+    try {
+        if (settings?.settings_schema.has_key(key))
+            return settings.get_double(key);
+    } catch (e) {
+        /* fall through */
+    }
+    return fallback;
+}
+
 function prefSetBool(settings, key, value) {
     try {
         if (settings?.settings_schema.has_key(key))
@@ -466,7 +476,8 @@ function baseArgs(settings, fromPicker = false) {
 
 function spawn(argv, env, done) {
     const fullEnv = GLib.get_environ().filter(v =>
-        !v.startsWith('THEMEDECK_APPLY=') && !v.startsWith('THEMEDECK_BLUR='));
+        !v.startsWith('THEMEDECK_APPLY=') && !v.startsWith('THEMEDECK_BLUR=') &&
+        !v.startsWith('THEMEDECK_BLUR_INTENSITY='));
     if (env)
         fullEnv.push(...(Array.isArray(env) ? env : [env]));
     let proc;
@@ -538,6 +549,8 @@ function runInstaller(settings, keys = null, fromPicker = false) {
         spawn(argv, [
             'THEMEDECK_APPLY=' + selected.join(','),
             'THEMEDECK_BLUR=' + (prefBool(settings, 'theme-blur', false) ? '1' : '0'),
+            'THEMEDECK_BLUR_INTENSITY=' +
+                String(prefDouble(settings, 'blur-intensity', 0.5)),
         ], done);
     });
 }
@@ -630,6 +643,73 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         settings.bind('theme-blur', blurRow, 'active',
             Gio.SettingsBindFlags.DEFAULT);
         themeGroup.add(blurRow);
+
+        const blurIntensityRow = new Adw.ActionRow({
+            title: 'Blur intensity',
+            subtitle: '0% = no blur, 50% = 20px radius, 100% = 40px strongest.',
+        });
+        const blurScale = new Gtk.Scale({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            adjustment: new Gtk.Adjustment({
+                lower: 0, upper: 100, step_increment: 1, page_increment: 10,
+            }),
+            digits: 0,
+            draw_value: false,
+            hexpand: true,
+            width_request: 240,
+            valign: Gtk.Align.CENTER,
+        });
+        const blurPercent = () =>
+            Math.round(prefDouble(settings, 'blur-intensity', 0.5) * 100);
+        blurScale.set_value(blurPercent());
+        const blurValue = new Gtk.Label({
+            label: `${blurPercent()}%`, width_chars: 4, xalign: 1,
+        });
+        blurIntensityRow.add_suffix(blurScale);
+        blurIntensityRow.add_suffix(blurValue);
+        themeGroup.add(blurIntensityRow);
+
+        let blurTimer = 0;
+        let blurSyncing = false;
+        blurScale.connect('value-changed', () => {
+            if (blurSyncing)
+                return;
+            const value = Math.round(blurScale.get_value());
+            blurValue.set_label(`${value}%`);
+            if (blurTimer)
+                GLib.source_remove(blurTimer);
+            blurTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+                blurTimer = 0;
+                if (settings.settings_schema.has_key('blur-intensity'))
+                    settings.set_double('blur-intensity', value / 100);
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        const blurIntensityChangedId = settings.connect(
+            'changed::blur-intensity', () => {
+                blurSyncing = true;
+                const pct = blurPercent();
+                blurScale.set_value(pct);
+                blurValue.set_label(`${pct}%`);
+                blurSyncing = false;
+            });
+        const syncBlurSensitivity = () =>
+            blurIntensityRow.set_sensitive(
+                prefBool(settings, 'theme-blur', false));
+        syncBlurSensitivity();
+        const blurModeId = settings.connect(
+            'changed::theme-blur', syncBlurSensitivity);
+        window.connect('close-request', () => {
+            settings.disconnect(blurIntensityChangedId);
+            settings.disconnect(blurModeId);
+            if (blurTimer) {
+                GLib.source_remove(blurTimer);
+                blurTimer = 0;
+                if (settings.settings_schema.has_key('blur-intensity'))
+                    settings.set_double('blur-intensity',
+                        Math.round(blurScale.get_value()) / 100);
+            }
+        });
 
         let tintTimer = 0;
         let tintSyncing = false;

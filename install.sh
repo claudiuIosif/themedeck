@@ -593,6 +593,7 @@ PALETTE=""
 WALLPAPER=""
 TINT=""
 BLUR=""
+BLUR_INTENSITY=""
 WITH_EXTENSION=1
 AUTO_INSTALL_USER_THEME=1
 RESTART_APPS=0
@@ -615,7 +616,8 @@ while [[ $# -gt 0 ]]; do
     --wallpaper)    WALLPAPER="${2:-}"; shift 2 ;;
     --tint)         TINT="${2:-}"; shift 2 ;;
     --blur)         BLUR=1; shift ;;
-    --no-blur)      BLUR=0; shift ;;
+    --no-blur)      BLUR=0; BLUR_INTENSITY=0; shift ;;
+    --blur-intensity) BLUR=1; BLUR_INTENSITY="${2:-}"; shift 2 ;;
     --with-extension) WITH_EXTENSION=1; shift ;;
     --no-extension)   WITH_EXTENSION=0; shift ;;
     --install-user-theme)    AUTO_INSTALL_USER_THEME=1; shift ;;
@@ -698,7 +700,13 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -n "$WALLPAPER" && -n "$TINT" ]] && RENDER_ARGS+=(--tint "$TINT")
 # Coloured blur opt-in: CLI flag wins, then the extension's env setting.
 [[ -z "$BLUR" && -n "${THEMEDECK_BLUR:-}" ]] && BLUR="$THEMEDECK_BLUR"
-[[ "$BLUR" == 1 ]] && RENDER_ARGS+=(--blur)
+[[ -z "$BLUR_INTENSITY" && -n "${THEMEDECK_BLUR_INTENSITY:-}" ]] && \
+  BLUR_INTENSITY="$THEMEDECK_BLUR_INTENSITY"
+if [[ "$BLUR" == 1 && -n "$BLUR_INTENSITY" ]]; then
+  RENDER_ARGS+=(--blur-intensity "$BLUR_INTENSITY")
+elif [[ "$BLUR" == 1 ]]; then
+  RENDER_ARGS+=(--blur)
+fi
 # Generating the icon set is the slowest render step; skip it entirely
 # when the icons component is not selected. Guarded: a partially updated
 # checkout (new install.sh, old render.py) must not pass unknown flags.
