@@ -69,27 +69,55 @@ function writeJsonAtomic(path, value) {
 }
 
 let _checkingUpdates = false;
+let _updateProc = null;
+let _updateWatchdog = 0;
+let _updateTimedOut = false;
 
 // "Check for updates" explicitly pulls (install.sh itself never pulls) and
-// reports the result in the row subtitle.
+// reports the result in the row subtitle. Watchdogged: a network or
+// credential hang must not wedge the button for the whole prefs session.
 function checkForUpdates(repo, row, button) {
     if (_checkingUpdates)
         return;
     _checkingUpdates = true;
+    _updateTimedOut = false;
     button.sensitive = false;
     row.subtitle = 'Checking for updates…';
     let proc;
     try {
-        proc = Gio.Subprocess.new(
-            ['git', '-C', repo, 'pull', '--ff-only'],
-            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
+        const env = GLib.get_environ()
+            .filter(v => !v.startsWith('GIT_TERMINAL_PROMPT='));
+        env.push('GIT_TERMINAL_PROMPT=0');
+        const launcher = new Gio.SubprocessLauncher({
+            flags: Gio.SubprocessFlags.STDOUT_PIPE |
+                Gio.SubprocessFlags.STDERR_PIPE,
+        });
+        launcher.set_environ(env);
+        proc = launcher.spawnv(['git', '-C', repo, 'pull', '--ff-only']);
     } catch (e) {
         _checkingUpdates = false;
         button.sensitive = true;
         row.subtitle = 'Could not run git: ' + e.message;
         return;
     }
+    _updateProc = proc;
+    _updateWatchdog = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 30, () => {
+        _updateWatchdog = 0;
+        _updateTimedOut = true;
+        try {
+            proc.force_exit();
+        } catch (e) {
+            /* already gone */
+        }
+        return GLib.SOURCE_REMOVE;
+    });
     proc.communicate_utf8_async(null, null, (p, res) => {
+        if (_updateWatchdog) {
+            GLib.source_remove(_updateWatchdog);
+            _updateWatchdog = 0;
+        }
+        if (_updateProc === p)
+            _updateProc = null;
         _checkingUpdates = false;
         button.sensitive = true;
         let out = '', err = '';
@@ -98,14 +126,19 @@ function checkForUpdates(repo, row, button) {
         } catch (e) {
             err = e.message;
         }
-        if (!p.get_successful()) {
+        if (_updateTimedOut) {
+            row.subtitle = 'Update timed out after 30s.';
+        } else if (!p.get_successful()) {
             row.subtitle = 'Update failed: ' + (err || out || 'git pull failed')
                 .trim().split('\n').pop().slice(-160);
         } else if ((out || '').includes('Already up to date')) {
             row.subtitle = 'Up to date.';
         } else {
+            _cachedRepo = null;
+            _themeColorCache.clear();
             row.subtitle = 'Updated — reopen ThemeDeck to use the new version.';
         }
+        _updateTimedOut = false;
     });
 }
 
@@ -119,8 +152,12 @@ function readJson(path) {
 }
 
 // No user input needed: prefer the path recorded by the installer, then
-// check the usual checkout locations for a usable install.sh.
+// check the usual checkout locations for a usable install.sh. Cached:
+// themeColors() calls this once per palette (~245 sync reads/probes).
+let _cachedRepo = null;
 function detectRepo() {
+    if (_cachedRepo)
+        return _cachedRepo;
     const candidates = [];
     const installed = readJson(GLib.build_filenamev([
         HOME, '.local', 'share', 'themedeck', 'installed.json']));
@@ -130,10 +167,13 @@ function detectRepo() {
     candidates.push(GLib.build_filenamev([HOME, 'themedeck']));
     for (const dir of candidates) {
         if (dir && Gio.File.new_for_path(
-            GLib.build_filenamev([dir, 'install.sh'])).query_exists(null))
+            GLib.build_filenamev([dir, 'install.sh'])).query_exists(null)) {
+            _cachedRepo = dir;
             return dir;
+        }
     }
-    return candidates[0] || GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
+    _cachedRepo = candidates[0] || GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
+    return _cachedRepo;
 }
 
 function repoPath() {
@@ -203,14 +243,19 @@ function previewHex(color, fg, pct = 0.07) {
     return mixHex(color, '#ffffff', pct);
 }
 
+// Cached: styleRow used to construct a fresh Gio.Settings per palette row.
+let _lightCache = null;
 function isLightPrefs() {
+    if (_lightCache !== null)
+        return _lightCache;
     try {
-        return new Gio.Settings({
+        _lightCache = new Gio.Settings({
             schema_id: 'org.gnome.desktop.interface',
         }).get_string('color-scheme') !== 'prefer-dark';
     } catch (e) {
-        return false;
+        _lightCache = false;
     }
+    return _lightCache;
 }
 
 // GTK4 has no Widget.set_style (that is St). Apply per-widget colours with a
@@ -296,9 +341,7 @@ function themeColors(name, light) {
             }
         }
         fg = ensureReadable(fg, bg);
-        const hover = previewHex(bg, fg, 0.07);
-        const active = previewHex(bg, fg, 0.11);
-        const result = { bg, fg, hover, active };
+        const result = { bg, fg };
         _themeColorCache.set(key, result);
         return result;
     } catch (e) {
@@ -312,8 +355,48 @@ function applyKey(key) {
     return key.startsWith('apply-') ? key.slice('apply-'.length) : key;
 }
 
+// GSettings getters throw on keys missing from an older installed
+// schema; guard every optional key (same pattern as extension.js).
+function prefBool(settings, key, fallback = false) {
+    try {
+        if (settings?.settings_schema.has_key(key))
+            return settings.get_boolean(key);
+    } catch (e) {
+        /* fall through */
+    }
+    return fallback;
+}
+
+function prefString(settings, key, fallback = '') {
+    try {
+        if (settings?.settings_schema.has_key(key))
+            return settings.get_string(key);
+    } catch (e) {
+        /* fall through */
+    }
+    return fallback;
+}
+
+function prefSetBool(settings, key, value) {
+    try {
+        if (settings?.settings_schema.has_key(key))
+            settings.set_boolean(key, value);
+    } catch (e) {
+        /* older schema */
+    }
+}
+
+function prefSetString(settings, key, value) {
+    try {
+        if (settings?.settings_schema.has_key(key))
+            settings.set_string(key, value);
+    } catch (e) {
+        /* older schema */
+    }
+}
+
 function selectedComponents(settings) {
-    return COMPONENTS.filter(([key]) => settings.get_boolean(key))
+    return COMPONENTS.filter(([key]) => prefBool(settings, key, true))
         .map(([key]) => applyKey(key));
 }
 
@@ -323,13 +406,23 @@ function runOrQueue(fn) {
         return;
     }
     _busy = true;
-    fn(() => {
+    let doneCalled = false;
+    const done = () => {
+        if (doneCalled || !_busy)
+            return;
+        doneCalled = true;
         _busy = false;
         const next = _pending;
         _pending = null;
         if (next)
             runOrQueue(next);
-    });
+    };
+    try {
+        fn(done);
+    } catch (e) {
+        // A throw before spawn must not wedge _busy forever.
+        done();
+    }
 }
 
 function baseArgs(settings, fromPicker = false) {
@@ -353,7 +446,7 @@ function baseArgs(settings, fromPicker = false) {
         }
     } else {
         // 'Wallpaper' is a generated sentinel, never a palette name.
-        let themeName = settings.get_string('last-theme');
+        let themeName = prefString(settings, 'last-theme', '');
         if (!themeName || themeName === 'Wallpaper')
             themeName = state.terminal;
         if (themeName && themeName !== 'Wallpaper')
@@ -389,7 +482,22 @@ function spawn(argv, env, done) {
         done?.(false, e.message);
         return;
     }
+    // Watchdog: a hung installer must still reach done() (via the
+    // communicate callback after force_exit) so runOrQueue unblocks.
+    const watchdog = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 180, () => {
+        try {
+            proc.force_exit();
+        } catch (e) {
+            /* already gone */
+        }
+        return GLib.SOURCE_REMOVE;
+    });
+    let finished = false;
     proc.communicate_utf8_async(null, null, (p, res) => {
+        if (finished)
+            return;
+        finished = true;
+        GLib.source_remove(watchdog);
         let out = '', err = '';
         try {
             [, out, err] = p.communicate_utf8_finish(res);
@@ -535,7 +643,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         });
         // Only meaningful while wallpaper mode is on.
         const syncTintSensitivity = () =>
-            tintRow.set_sensitive(settings.get_boolean('wallpaper-mode'));
+            tintRow.set_sensitive(prefBool(settings, 'wallpaper-mode', false));
         syncTintSensitivity();
         const tintModeId = settings.connect(
             'changed::wallpaper-mode', syncTintSensitivity);
@@ -582,11 +690,11 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         // can be stale (e.g. after dev/apply.sh applied a palette directly).
         const installedState = readJson(INSTALLED) || {};
         let currentTheme = installedState.terminal ||
-            settings.get_string('last-theme') || 'Breath Silverfox';
+            prefString(settings, 'last-theme', '') || 'Breath Silverfox';
         if (!names.includes(currentTheme))
             currentTheme = names[0] || '';
-        if (installedState.terminal && installedState.terminal !== settings.get_string('last-theme'))
-            settings.set_string('last-theme', installedState.terminal);
+        if (installedState.terminal && installedState.terminal !== prefString(settings, 'last-theme', ''))
+            prefSetString(settings, 'last-theme', installedState.terminal);
 
         const paletteButton = new Gtk.MenuButton({
             label: currentTheme,
@@ -641,8 +749,8 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         for (const name of names) {
             const button = new Gtk.Button({ label: name, hexpand: true });
             button.connect('clicked', () => {
-                const wasWallpaper = settings.get_boolean('wallpaper-mode');
-                settings.set_string('last-theme', name);
+                const wasWallpaper = prefBool(settings, 'wallpaper-mode', false);
+                prefSetString(settings, 'last-theme', name);
                 currentTheme = name;
                 paletteButton.set_label(name);
                 // Selecting a theme turns wallpaper mode off, like the panel menu.
@@ -660,7 +768,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 popover.popdown();
                 if (wasWallpaper) {
                     // The extension applies the last theme when this flips off.
-                    settings.set_boolean('wallpaper-mode', false);
+                    prefSetBool(settings, 'wallpaper-mode', false);
                 } else {
                     scheduleApply();
                 }
@@ -687,13 +795,13 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             if (wallpaperRow.active) {
                 paletteButton.set_label('Wallpaper');
             } else {
-                let name = settings.get_string('last-theme');
+                let name = prefString(settings, 'last-theme', '');
                 if (!name || name === 'Wallpaper')
                     name = currentTheme;
                 paletteButton.set_label(name || 'Breath Silverfox');
             }
-            for (const row of paletteRows)
-                styleRow(row.get_child(), row._name);
+            // No row restyle here: toggling wallpaper mode does not change
+            // palette colours, and restyling allocated ~245 CssProviders.
             // wallpaper.json is the installer's source of truth (baseArgs and
             // dev/apply.sh read it), so Preferences must keep it in sync —
             // not only the Shell extension. When the extension is disabled it
@@ -703,7 +811,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 const state = readJson(wpPath) || {};
                 state.enabled = wallpaperRow.active;
                 if (!state.lastTheme || state.lastTheme === 'Wallpaper')
-                    state.lastTheme = settings.get_string('last-theme') || currentTheme;
+                    state.lastTheme = prefString(settings, 'last-theme', '') || currentTheme;
                 writeJsonAtomic(wpPath, state);
             } catch (e) {
                 /* best effort */
@@ -722,9 +830,9 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         // Keep the picker in sync if the theme changes from the top bar while
         // Preferences is open.
         const lastThemeChangedId = settings.connect('changed::last-theme', () => {
-            if (settings.get_boolean('wallpaper-mode'))
+            if (prefBool(settings, 'wallpaper-mode', false))
                 return;
-            const name = settings.get_string('last-theme');
+            const name = prefString(settings, 'last-theme', '');
             if (name && names.includes(name))
                 paletteButton.set_label(name);
         });
@@ -732,7 +840,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             settings.disconnect(lastThemeChangedId);
         });
 
-        if (settings.get_boolean('wallpaper-mode'))
+        if (prefBool(settings, 'wallpaper-mode', false))
             paletteButton.set_label('Wallpaper');
 
         page.add(themeGroup);
@@ -780,8 +888,13 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         }
         _accentCssProvider.load_from_data(accentCss(), -1);
         const styleManager = Adw.StyleManager.get_default();
-        const darkChangedId = styleManager.connect('notify::dark', () =>
-            _accentCssProvider.load_from_data(accentCss(), -1));
+        const darkChangedId = styleManager.connect('notify::dark', () => {
+            _lightCache = null;
+            _accentCssProvider.load_from_data(accentCss(), -1);
+            // Legitimate restyle: palette previews depend on the scheme.
+            for (const row of paletteRows)
+                styleRow(row.get_child(), row._name);
+        });
         const buttons = [];
         let updating = false;
         const syncAccent = () => {
@@ -798,11 +911,18 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             accentRow.subtitle = iface.get_string('accent-color');
             updating = false;
         };
+        let firstAccentButton = null;
         for (const [name, label] of ACCENTS) {
             const button = new Gtk.ToggleButton({
                 tooltip_text: label,
                 valign: Gtk.Align.CENTER,
             });
+            // Radio group: clicking the active swatch must not toggle it
+            // off into a no-accent-selected state.
+            if (firstAccentButton)
+                button.set_group(firstAccentButton);
+            else
+                firstAccentButton = button;
             button._accentName = name;
             button.add_css_class('themedeck-accent');
             button.add_css_class('themedeck-accent-' + name);
@@ -833,7 +953,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             description: 'Toggle on to apply just that component, toggle off to restore its pre-theme state.',
         });
         let updatingSelectAll = false;
-        const allSelected = () => COMPONENTS.every(([key]) => settings.get_boolean(key));
+        const allSelected = () => COMPONENTS.every(([key]) => prefBool(settings, key, true));
         const selectAllRow = new Adw.SwitchRow({
             title: 'Select all',
             subtitle: 'Enable every integration below.',
@@ -900,10 +1020,20 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             depRows.push(row);
         };
         let depsGeneration = 0;
+        let depsProc = null;
         const checkDeps = () => {
             // Ignore callbacks from superseded checks (rapid Re-check clicks
-            // used to interleave duplicate rows).
+            // used to interleave duplicate rows), and kill the previous
+            // installer process instead of letting N clicks run N installs.
             const generation = ++depsGeneration;
+            if (depsProc) {
+                try {
+                    depsProc.force_exit();
+                } catch (e) {
+                    /* already gone */
+                }
+                depsProc = null;
+            }
             for (const row of depRows)
                 depsGroup.remove(row);
             depRows.length = 0;
@@ -916,7 +1046,10 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 addStatus('Dependency check', e.message, false);
                 return;
             }
+            depsProc = proc;
             proc.communicate_utf8_async(null, null, (p, res) => {
+                if (depsProc === p)
+                    depsProc = null;
                 if (generation !== depsGeneration)
                     return;
                 let out = '', err = '';

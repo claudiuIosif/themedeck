@@ -41,7 +41,6 @@ const COMPONENTS = [
 // period. A logout also calls disable(); the Shell exits before the timer
 // fires, so the theme survives logout/login. Re-enabling cancels it.
 let _restoreTimer = 0;
-let _prefs = null;
 
 // The repo path comes from installed.json. Cache it: themeColors()/allPalettes()
 // are called once per palette, so re-reading the JSON 245 times per rebuild is
@@ -77,6 +76,25 @@ const ACCENT_HEX = {
     yellow: '#FDBC4B', orange: '#F67400', pink: '#D56199',
     purple: '#9B59B6', slate: '#7F8C8D',
 };
+
+// Nearest named GNOME accent for a hex colour (installed.json stores the
+// resolved accent hex, not a name; presets also include custom/wallpaper/
+// ptyxis names that are not in ACCENT_HEX at all).
+function nearestAccentName(hex) {
+    if (!/^#[0-9A-Fa-f]{6}$/.test(hex || ''))
+        return null;
+    const t = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    let best = null, bestDist = Infinity;
+    for (const [name, value] of Object.entries(ACCENT_HEX)) {
+        const c = [1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16));
+        const d = (t[0] - c[0]) ** 2 + (t[1] - c[1]) ** 2 + (t[2] - c[2]) ** 2;
+        if (d < bestDist) {
+            bestDist = d;
+            best = name;
+        }
+    }
+    return best;
+}
 
 // Names must match the .palette filenames exactly.
 const FEATURED_PALETTES = [
@@ -121,7 +139,7 @@ function writeApplySelection(prefs) {
     // If GSettings is unavailable for this Shell instance, keep the last
     // known UI selection instead of silently applying everything.
     const selected = prefs
-        ? COMPONENTS.filter(([key]) => prefs.get_boolean(key))
+        ? COMPONENTS.filter(([key]) => prefBool(prefs, key, true))
             .map(([key]) => key.replace(/^apply-/, ''))
         : readApplySelection();
     if (selected) {
@@ -404,7 +422,7 @@ export default class ThemeDeckExtension extends Extension {
         } catch (e) {
             this._prefs = null;
         }
-        _prefs = this._prefs;
+        this._enableGen = (this._enableGen || 0) + 1;
         // A session logout also disables every extension. Remember whether the
         // session is shutting down so disable() does not undo the theme (which
         // used to disable the extension and revert it on the next login).
@@ -445,7 +463,11 @@ export default class ThemeDeckExtension extends Extension {
             // Re-enabled before the restore fired: keep the theme and reapply.
             GLib.source_remove(_restoreTimer);
             _restoreTimer = 0;
-            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            const gen = this._enableGen;
+            this._restoreIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._restoreIdleId = 0;
+                if (gen !== this._enableGen)
+                    return GLib.SOURCE_REMOVE;
                 const theme = this._current?.terminal;
                 if (this._indicator && theme && !this._busy) {
                     if (this._wallpaperMode)
@@ -458,7 +480,48 @@ export default class ThemeDeckExtension extends Extension {
         }
         // An installer started before a lock/unlock cycle may still be
         // running; do not claim idle (or start a second one) while it is.
-        this._busy = isApplying();
+        // But a flag left by a killed installer (SIGKILL cannot run
+        // install.sh's EXIT trap) must not wedge _busy forever: recover
+        // stale flags at once, and watchdog the recent ones.
+        this._busy = false;
+        if (isApplying()) {
+            let stale = false;
+            try {
+                const info = Gio.File.new_for_path(APPLYING_FLAG).query_info(
+                    'time::modified', Gio.FileQueryInfoFlags.NONE, null);
+                const mt = info.get_modification_date_time();
+                stale = !!mt &&
+                    GLib.DateTime.new_now_local().difference(mt) > 180 * 1000000;
+            } catch (e) {
+                stale = false;
+            }
+            if (stale) {
+                try {
+                    Gio.File.new_for_path(APPLYING_FLAG).delete(null);
+                } catch (e) {
+                    /* best effort */
+                }
+            } else {
+                this._busy = true;
+                const gen = this._enableGen;
+                this._applyingWatchdog = GLib.timeout_add_seconds(
+                    GLib.PRIORITY_DEFAULT, 180, () => {
+                        this._applyingWatchdog = 0;
+                        if (gen !== this._enableGen || this._installProc)
+                            return GLib.SOURCE_REMOVE;
+                        try {
+                            if (isApplying())
+                                Gio.File.new_for_path(APPLYING_FLAG).delete(null);
+                        } catch (e) {
+                            /* best effort */
+                        }
+                        this._busy = false;
+                        if (this._indicator)
+                            this._drainPendingsAfterStall();
+                        return GLib.SOURCE_REMOVE;
+                    });
+            }
+        }
         this._current = readJson(STATE) || {};
         this._indicator = new PanelMenu.Button(0.0, 'ThemeDeck', false);
         const iconFile = Gio.File.new_for_path(
@@ -472,19 +535,33 @@ export default class ThemeDeckExtension extends Extension {
         Main.panel.addToStatusArea(this.uuid, this._indicator);
         this._indicator.menu.actor.add_style_class_name('themedeck-menu');
         this._makeScrollable();
-        this._wallpaperPrefId = this._prefs?.connect(
-            'changed::wallpaper-mode', () => {
-                const on = prefBool(this._prefs, 'wallpaper-mode', this._wallpaperMode === true);
-                const state = readJson(WALLPAPER_STATE);
-                // A toggle coming from our own switch already wrote the file;
-                // skip it. A GSettings change from Preferences with a stale
-                // wallpaper.json is forced through so it actually regenerates.
-                if (on === this._wallpaperMode && state?.enabled === on)
-                    return;
-                this._setWallpaperMode(on, true, null, true);
-            });
-        this._wallpaperTintId = this._prefs?.connect(
-            'changed::wallpaper-tint', () => this._onWallpaperTintChanged());
+        try {
+            this._wallpaperPrefId =
+                this._prefs?.settings_schema.has_key('wallpaper-mode')
+                    ? this._prefs.connect(
+                        'changed::wallpaper-mode', () => {
+                            const on = prefBool(this._prefs, 'wallpaper-mode', this._wallpaperMode === true);
+                            const state = readJson(WALLPAPER_STATE);
+                            // A toggle coming from our own switch already wrote the file;
+                            // skip it. A GSettings change from Preferences with a stale
+                            // wallpaper.json is forced through so it actually regenerates.
+                            if (on === this._wallpaperMode && state?.enabled === on)
+                                return;
+                            this._setWallpaperMode(on, true, null, true);
+                        })
+                    : 0;
+        } catch (e) {
+            this._wallpaperPrefId = 0;
+        }
+        try {
+            this._wallpaperTintId =
+                this._prefs?.settings_schema.has_key('wallpaper-tint')
+                    ? this._prefs.connect(
+                        'changed::wallpaper-tint', () => this._onWallpaperTintChanged())
+                    : 0;
+        } catch (e) {
+            this._wallpaperTintId = 0;
+        }
         try {
             this._hideIconId = this._prefs?.connect('changed::hide-icon', () =>
                 this._syncIconVisibility());
@@ -505,7 +582,6 @@ export default class ThemeDeckExtension extends Extension {
         this._accentSettings = new Gio.Settings({
             schema_id: 'org.gnome.desktop.interface',
         });
-        this._styleSettings = this._accentSettings;
         this._expectedAccent = this._accentSettings.get_string('accent-color');
 
         // The installer writes accent-color itself; ignore that change, but
@@ -537,7 +613,9 @@ export default class ThemeDeckExtension extends Extension {
         this._pendingWallpaperApply = false;
         this._pendingTheme = null;
         this._pendingThemeFromPicker = false;
-        this._styleChangedId = this._styleSettings.connect(
+        this._pendingRequest = null;
+        this._themeColorsDirty = false;
+        this._styleChangedId = this._accentSettings.connect(
             'changed::color-scheme', () => {
                 if (!this._current.terminal)
                     return;
@@ -547,8 +625,10 @@ export default class ThemeDeckExtension extends Extension {
                 // _runInstall) decides at completion whether it is needed.
                 if (this._busy || isApplying())
                     this._pendingSchemeApply = true;
-                // Refresh list colors in place: no need to recreate 244 items.
-                this._refreshThemeColors();
+                // Defer restyling ~245 items (each a style parse, plus file
+                // reads on first toggle to the other scheme) until the menu
+                // next opens, where the open handler rebuilds on mismatch.
+                this._themeColorsDirty = true;
                 if (this._busy || isApplying())
                     return;
                 if (this._wallpaperMode)
@@ -587,7 +667,8 @@ export default class ThemeDeckExtension extends Extension {
                 const scheme = this._accentSettings?.get_string('color-scheme');
                 const state = readJson(STATE);
                 const terminal = state?.terminal || this._current.terminal;
-                if (scheme !== this._lastColorScheme || terminal !== this._current.terminal) {
+                if (scheme !== this._lastColorScheme || terminal !== this._current.terminal ||
+                    this._themeColorsDirty) {
                     if (state)
                         this._current = state;
                     this._buildMenu();
@@ -596,24 +677,59 @@ export default class ThemeDeckExtension extends Extension {
 
         // A real disable ran uninstall.sh --keep-state and restored the default
         // GNOME theme; re-enabling the extension should bring the stored theme
-        // back instead of leaving the session unthemed.
+        // back instead of leaving the session unthemed. The marker carries a
+        // timestamp: a week-old marker (e.g. from a disable months ago) must
+        // not force-apply over whatever the user chose manually meanwhile.
+        // The marker is deleted only once the apply actually starts; while
+        // busy, retry instead of losing the restore.
         if (this._current.terminal &&
             Gio.File.new_for_path(RESTORE_MARKER).query_exists(null)) {
+            let markerAlive = true;
             try {
-                Gio.File.new_for_path(RESTORE_MARKER).delete(null);
+                const data = readJson(RESTORE_MARKER);
+                if (typeof data?.at === 'number' &&
+                    Date.now() - data.at > 7 * 24 * 3600 * 1000)
+                    markerAlive = false;
             } catch (e) {
-                /* best effort */
+                /* unreadable marker: keep existence semantics */
             }
-            const theme = this._current.terminal;
-            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                if (this._indicator && !this._busy) {
+            if (!markerAlive) {
+                try {
+                    Gio.File.new_for_path(RESTORE_MARKER).delete(null);
+                } catch (e) {
+                    /* best effort */
+                }
+            } else {
+                const theme = this._current.terminal;
+                const gen = this._enableGen;
+                const attempt = () => {
+                    this._markerIdleId = 0;
+                    if (gen !== this._enableGen || !this._indicator)
+                        return;
+                    if (this._busy) {
+                        this._markerRetryId = GLib.timeout_add_seconds(
+                            GLib.PRIORITY_DEFAULT, 5, () => {
+                                this._markerRetryId = 0;
+                                attempt();
+                                return GLib.SOURCE_REMOVE;
+                            });
+                        return;
+                    }
+                    try {
+                        Gio.File.new_for_path(RESTORE_MARKER).delete(null);
+                    } catch (e) {
+                        /* best effort */
+                    }
                     if (this._wallpaperMode)
                         this._applyWallpaper();
                     else
                         this._apply(theme);
-                }
-                return GLib.SOURCE_REMOVE;
-            });
+                };
+                this._markerIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                    attempt();
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
         }
     }
 
@@ -633,18 +749,33 @@ export default class ThemeDeckExtension extends Extension {
         // Cross-version construction: GNOME 51 removed the `vertical`
         // constructor property, and `orientation` as a constructor
         // property only exists on newer St.BoxLayout. Build plain, then
-        // set the layout manager's orientation (present in all versions);
-        // fall back to the legacy property, then to a plain container.
+        // set BOTH orientation surfaces independently: St.BoxLayout's own
+        // `orientation` (Shell >= 50, where the layout-manager assignment
+        // silently does nothing) and the layout manager's (older Shells,
+        // where the former is not a real property). Setting both is
+        // harmless where only one exists; fall back to a plain container.
         let wrapper = new St.BoxLayout({
             x_expand: true,
             style_class: 'popup-menu-content themedeck-wrapper',
         });
+        let oriented = false;
+        try {
+            wrapper.orientation = Clutter.Orientation.VERTICAL;
+            oriented = true;
+        } catch (e) {
+            /* older Shell: try the layout manager below */
+        }
         try {
             wrapper.layout_manager.orientation = Clutter.Orientation.VERTICAL;
+            oriented = true;
         } catch (e) {
+            /* no box layout manager on this Shell version */
+        }
+        if (!oriented) {
             try {
                 wrapper.vertical = true;
-            } catch (e2) {
+                oriented = true;
+            } catch (e) {
                 wrapper = new St.Bin({ x_expand: true });
             }
         }
@@ -659,6 +790,19 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     disable() {
+        // Invalidate every idle/timeout closure captured during enable().
+        this._enableGen = (this._enableGen || 0) + 1;
+        for (const field of ['_restoreIdleId', '_markerIdleId', '_markerRetryId',
+                             '_applyingWatchdog', '_installWatchdog']) {
+            if (this[field]) {
+                try {
+                    GLib.source_remove(this[field]);
+                } catch (e) {
+                    /* already gone */
+                }
+                this[field] = 0;
+            }
+        }
         if (this._endSessionId) {
             try {
                 Gio.DBus.session.signal_unsubscribe(this._endSessionId);
@@ -715,7 +859,15 @@ export default class ThemeDeckExtension extends Extension {
                         /* best effort */
                     }
                     try {
-                        Gio.Subprocess.new([script, '--keep-state'], Gio.SubprocessFlags.NONE);
+                        const restoreProc = Gio.Subprocess.new(
+                            [script, '--keep-state'], Gio.SubprocessFlags.NONE);
+                        restoreProc.communicate_async(null, null, (p, res) => {
+                            try {
+                                p.communicate_finish(res);
+                            } catch (e) {
+                                logError(e);
+                            }
+                        });
                     } catch (e) {
                         logError(e);
                     }
@@ -757,10 +909,10 @@ export default class ThemeDeckExtension extends Extension {
             this._accentSettings?.disconnect(this._accentChangedId);
             this._accentChangedId = 0;
         }
-        // _styleSettings is the same object as _accentSettings, so the old
-        // inequality guard never fired and the callback stayed connected.
+        // _styleChangedId lives on the same Gio.Settings object as the
+        // accent handler above (both are org.gnome.desktop.interface).
         if (this._styleChangedId) {
-            this._styleSettings?.disconnect(this._styleChangedId);
+            this._accentSettings?.disconnect(this._styleChangedId);
         }
         if (this._wallpaperChangedId) {
             this._backgroundSettings?.disconnect(this._wallpaperChangedId);
@@ -784,23 +936,41 @@ export default class ThemeDeckExtension extends Extension {
         this._wallpaperChangedId = 0;
         this._wallpaperDarkChangedId = 0;
         this._accentSettings = null;
-        this._styleSettings = null;
         // Stop a still-running installer: it would keep writing state after
         // disable (e.g. across a lock/unlock cycle) and race the next enable.
-        // Its completion callback is dropped by the identity guard below.
-        try {
-            this._installProc?.force_exit();
-        } catch (e) {
-            /* already gone */
+        // SIGTERM first so install.sh's EXIT trap removes the applying flag
+        // (SIGKILL cannot run traps and used to wedge the flag forever);
+        // SIGKILL only if it ignores the grace period. The completion
+        // callback is dropped by the identity guard in _runInstall.
+        if (this._installProc) {
+            const proc = this._installProc;
+            try {
+                proc.send_signal(15);
+                GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
+                    try {
+                        proc.force_exit();
+                    } catch (e) {
+                        /* already gone */
+                    }
+                    return GLib.SOURCE_REMOVE;
+                });
+            } catch (e) {
+                try {
+                    proc.force_exit();
+                } catch (e2) {
+                    /* already gone */
+                }
+            }
         }
         this._installProc = null;
         this._searchEntry = null;
         this._fixedSearchItem = null;
         this._fixedSettingsItem = null;
         this._themeItems = [];
+        this._paletteColorCache?.clear();
+        this._pendingRequest = null;
         invalidateRepoCache();
         // Settings signals are disconnected above; drop the object last.
-        _prefs = null;
         this._prefs = null;
     }
 
@@ -841,24 +1011,29 @@ export default class ThemeDeckExtension extends Extension {
         }
     }
 
-    _refreshThemeColors() {
-        if (!this._indicator || !this._themeItems?.length)
-            return;
-        const light = isLightMode(this._accentSettings);
-        this._lastColorScheme = this._accentSettings?.get_string('color-scheme');
-        for (const entry of this._themeItems) {
-            const c = themeColors(entry.name, light, this._paletteColorCache);
-            entry.c = c;
-            entry.hoverBg = previewHex(c.bg, c.fg, 0.07);
-            entry.activeBg = previewHex(c.bg, c.fg, 0.11);
-            this._styleItem(entry);
-        }
-    }
+    // Colour-scheme changes no longer restyle every item here (that was
+    // ~245 style parses plus file reads on the main loop); the scheme
+    // handler sets _themeColorsDirty and the menu-open handler rebuilds.
 
     _buildMenu() {
         const menu = this._indicator?.menu;
         if (!menu)
             return;
+        // Disconnect the previous build's component-sync handlers first:
+        // removeAll() destroys their menu items, and stale closures used
+        // to pile up (and fire on destroyed items) on every rebuild.
+        for (const id of this._componentSyncIds || []) {
+            try {
+                this._prefs?.disconnect(id);
+            } catch (e) {
+                /* prefs already gone */
+            }
+        }
+        this._componentSyncIds = [];
+        // Same for the wallpaper switch: removeAll() destroys it when it
+        // was added as a plain menu item (no-scroll fallback), so it must
+        // always be recreated below instead of reusing a disposed actor.
+        this._wallpaperSwitch = null;
         menu.removeAll();
         this._themeItems = [];
 
@@ -985,6 +1160,7 @@ export default class ThemeDeckExtension extends Extension {
         const extras = names.filter(p => !featured.includes(p));
         const light = isLightMode(this._accentSettings);
         this._lastColorScheme = this._accentSettings?.get_string('color-scheme');
+        this._themeColorsDirty = false;
         if (!this._paletteColorCache)
             this._paletteColorCache = new Map();
 
@@ -1216,7 +1392,14 @@ export default class ThemeDeckExtension extends Extension {
             // uninstaller writes skip-restore-once before disabling us, so
             // disable() will not schedule a full restore on top of this.
             try {
-                Gio.Subprocess.new(uninstallArgv, Gio.SubprocessFlags.NONE);
+                const proc = Gio.Subprocess.new(uninstallArgv, Gio.SubprocessFlags.NONE);
+                proc.communicate_async(null, null, (p, res) => {
+                    try {
+                        p.communicate_finish(res);
+                    } catch (e) {
+                        logError(e);
+                    }
+                });
                 Main.notify('ThemeDeck', label + ' restoring…');
             } catch (e) {
                 logError(e);
@@ -1227,15 +1410,56 @@ export default class ThemeDeckExtension extends Extension {
             { forceArgv: uninstallArgv });
     }
 
+    // Drain queued requests after a stalled/killed installer was recovered
+    // in enable(): there is no completion callback to do it.
+    _drainPendingsAfterStall() {
+        if (this._pendingTheme) {
+            const theme = this._pendingTheme;
+            const fromPicker = this._pendingThemeFromPicker;
+            this._pendingTheme = null;
+            this._pendingThemeFromPicker = false;
+            this._apply(theme, fromPicker);
+            return;
+        }
+        if (this._pendingRequest) {
+            const request = this._pendingRequest;
+            this._pendingRequest = null;
+            this._runInstall(request.argv, request.label, request.opts);
+            return;
+        }
+        if (this._pendingWallpaperApply || this._pendingTintApply) {
+            this._pendingWallpaperApply = false;
+            this._pendingTintApply = false;
+            this._applyWallpaper();
+            return;
+        }
+        if ((this._pendingAccentApply || this._pendingSchemeApply) &&
+            this._current?.terminal) {
+            this._pendingAccentApply = false;
+            this._pendingSchemeApply = false;
+            if (this._wallpaperMode)
+                this._applyWallpaper();
+            else
+                this._apply(this._current.terminal);
+        }
+    }
+
     // opts.only: run the installer for these components only (panel-menu
     // component toggles), instead of the full UI selection.
     // opts.forceArgv: run this argv verbatim (component restore via
     // uninstall.sh --only=...), bypassing the empty-selection logic.
+    // opts.preservePendings: replaying a queued request at completion;
+    // keep the pending flags restored by the completion drain.
     _runInstall(argv, label, opts = {}) {
         // Never run two installers at once: they share the stage dir and the
         // state files. Queue the request for the completion callback instead.
         if (this._busy) {
-            if (argv.includes('--wallpaper')) {
+            if (opts.forceArgv || opts.only) {
+                // Structured queue: replayed verbatim at completion instead
+                // of being reconstructed from argv (which dropped component
+                // restores and misreplayed component applies as full ones).
+                this._pendingRequest = { argv: [...argv], label, opts: { ...opts } };
+            } else if (argv.includes('--wallpaper')) {
                 this._pendingWallpaperApply = true;
                 this._pendingTheme = null;
             } else {
@@ -1247,21 +1471,30 @@ export default class ThemeDeckExtension extends Extension {
             }
             return;
         }
+        // Compute the selection BEFORE claiming _busy: writeApplySelection
+        // must never be able to throw with _busy stuck true.
+        const env = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
+        let selected = null;
+        try {
+            selected = writeApplySelection(this._prefs);
+        } catch (e) {
+            selected = null;
+        }
         this._busy = true;
         // Snapshot accent/scheme now: completion compares against these to
         // detect manual changes made while the installer was running (the
         // installer changes both itself, so live values move legitimately -
         // the pending flags separate our own changes from the user's).
         const startAccent = this._accentSettings?.get_string('accent-color') ?? null;
-        const startScheme = this._styleSettings?.get_string('color-scheme') ?? null;
-        this._pendingAccentApply = false;
-        this._pendingSchemeApply = false;
-        this._pendingTintApply = false;
-        this._pendingWallpaperApply = false;
-        this._pendingTheme = null;
+        const startScheme = this._accentSettings?.get_string('color-scheme') ?? null;
+        if (!opts.preservePendings) {
+            this._pendingAccentApply = false;
+            this._pendingSchemeApply = false;
+            this._pendingTintApply = false;
+            this._pendingWallpaperApply = false;
+            this._pendingTheme = null;
+        }
 
-        const env = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
-        const selected = writeApplySelection(this._prefs);
         const selectedList = selected ? selected : null;
         const isNone = Array.isArray(selectedList) && selectedList.length === 0;
 
@@ -1296,10 +1529,27 @@ export default class ThemeDeckExtension extends Extension {
             return;
         }
         this._installProc = proc;
+        // Watchdog: a hung installer (e.g. network stall in the
+        // user-theme download) must not wedge _busy forever and swallow
+        // every later request into the pending slot.
+        this._installWatchdog = GLib.timeout_add_seconds(
+            GLib.PRIORITY_DEFAULT, 180, () => {
+                this._installWatchdog = 0;
+                try {
+                    proc.force_exit();
+                } catch (e) {
+                    /* already gone */
+                }
+                return GLib.SOURCE_REMOVE;
+            });
 
         proc.communicate_utf8_async(null, null, (p, result) => {
             if (p !== this._installProc)
                 return; // disabled/replaced while installing
+            if (this._installWatchdog) {
+                GLib.source_remove(this._installWatchdog);
+                this._installWatchdog = 0;
+            }
             let output = '';
             try {
                 const [, stdout, stderr] = p.communicate_utf8_finish(result);
@@ -1325,6 +1575,7 @@ export default class ThemeDeckExtension extends Extension {
             if (this._current.terminal && this._current.terminal !== 'Wallpaper' && this._prefs)
                 prefSetString(this._prefs, 'last-theme', this._current.terminal);
             invalidateRepoCache();
+            this._paletteColorCache?.clear();
             this._expectedAccent = this._accentSettings?.get_string('accent-color')
                 ?? this._expectedAccent;
             this._lastColorScheme = this._accentSettings?.get_string('color-scheme')
@@ -1334,9 +1585,9 @@ export default class ThemeDeckExtension extends Extension {
                 // Re-assert after the installer's toggle so a race with the
                 // Shell stylesheet reload cannot leave the default theme.
                 try {
-                    if (!this._prefs || this._prefs.get_boolean('apply-gtk'))
+                    if (prefBool(this._prefs, 'apply-gtk', true))
                         this._accentSettings.set_string('gtk-theme', this._current.theme);
-                    if (!this._prefs || this._prefs.get_boolean('apply-icons')) {
+                    if (prefBool(this._prefs, 'apply-icons', true)) {
                         if (this._current.icon) {
                             const iconDir = GLib.build_filenamev([
                                 HOME, '.local', 'share', 'icons', this._current.icon]);
@@ -1346,7 +1597,7 @@ export default class ThemeDeckExtension extends Extension {
                     }
                     // The user-theme name never changes between palettes, so
                     // set it again to force the Shell to reload the new CSS.
-                    if (!this._prefs || this._prefs.get_boolean('apply-shell')) {
+                    if (prefBool(this._prefs, 'apply-shell', true)) {
                         const shell = userThemeSettings();
                         shell?.set_string('name', this._current.theme);
                     }
@@ -1381,36 +1632,59 @@ export default class ThemeDeckExtension extends Extension {
             // against the values captured at install start, because the
             // completion code above already refreshed _expectedAccent.
             const pendingAccent = this._accentSettings?.get_string('accent-color');
-            const pendingScheme = this._styleSettings?.get_string('color-scheme');
+            const pendingScheme = this._accentSettings?.get_string('color-scheme');
             // The installer sets accent-color itself (to the palette's mapped
             // GNOME accent), so a change vs. the start value is expected and
             // must not re-trigger. Only a final accent that differs from the
             // installer's intended one means the user changed it manually
-            // during the install.
-            const intendedAccent = (this._current.preset && ACCENT_HEX[this._current.preset])
-                ? this._current.preset : null;
-            const accentChanged = pendingAccent !== null && (intendedAccent
-                ? pendingAccent !== intendedAccent &&
-                    (this._pendingAccentApply || pendingAccent !== startAccent)
-                : this._pendingAccentApply && pendingAccent !== startAccent);
+            // during the install. The intended accent is derived from the
+            // installed accent hex (nearest named accent): preset names like
+            // custom/wallpaper/ptyxis:<palette> are not in ACCENT_HEX and
+            // used to make every install re-trigger itself once more.
+            const pendingNorm = pendingAccent === 'default' ? 'blue' : pendingAccent;
+            const startNorm = startAccent === 'default' ? 'blue' : startAccent;
+            const intendedAccent = nearestAccentName(this._current.accent) ||
+                ((this._current.preset && ACCENT_HEX[this._current.preset])
+                    ? this._current.preset : null) ||
+                ((this._current.accent && ACCENT_HEX[this._current.accent])
+                    ? this._current.accent : null);
+            const accentChanged = pendingNorm !== null && (intendedAccent
+                ? pendingNorm !== intendedAccent &&
+                    (this._pendingAccentApply || pendingNorm !== startNorm)
+                : this._pendingAccentApply && pendingNorm !== startNorm);
             const schemeChanged = this._pendingSchemeApply ||
                 (pendingScheme !== null && pendingScheme !== startScheme);
             const tintChanged = this._pendingTintApply;
             const wallpaperChanged = this._pendingWallpaperApply;
             const pendingTheme = this._pendingTheme;
             const pendingFromPicker = this._pendingThemeFromPicker;
+            const pendingRequest = this._pendingRequest;
             this._pendingSchemeApply = false;
             this._pendingTintApply = false;
             this._pendingAccentApply = false;
             this._pendingWallpaperApply = false;
             this._pendingTheme = null;
             this._pendingThemeFromPicker = false;
-            // A component restore must not be undone by the queued-change
-            // reapply below; only an explicit theme pick queued during the
-            // restore still applies (with the then-current selection).
-            if (this._indicator && (pendingTheme ||
-                (!isNone && !isUninstallRun &&
-                 (accentChanged || schemeChanged || tintChanged || wallpaperChanged)))) {
+            this._pendingRequest = null;
+            if (this._indicator && pendingRequest && !pendingTheme) {
+                // Replay the queued component request verbatim; restore the
+                // captured flag pendings so they drain after it completes
+                // (preservePendings stops _runInstall from clearing them).
+                this._pendingAccentApply = accentChanged;
+                this._pendingSchemeApply = schemeChanged;
+                this._pendingTintApply = tintChanged;
+                this._pendingWallpaperApply = wallpaperChanged;
+                this._runInstall(pendingRequest.argv, pendingRequest.label,
+                    { ...pendingRequest.opts, preservePendings: true });
+            } else if (this._indicator && (pendingTheme || pendingRequest ||
+                (!isNone && (isUninstallRun
+                    // Accent/scheme flags after a component restore mostly
+                    // come from the uninstaller itself, so only user-only
+                    // signals (tint drags, wallpaper changes) may drain.
+                    // Those apply with the then-current selection, so the
+                    // restored component stays restored.
+                    ? (tintChanged || wallpaperChanged)
+                    : (accentChanged || schemeChanged || tintChanged || wallpaperChanged))))) {
                 this._expectedAccent = pendingAccent ?? this._expectedAccent;
                 this._lastColorScheme = pendingScheme ?? this._lastColorScheme;
                 if (pendingTheme)
