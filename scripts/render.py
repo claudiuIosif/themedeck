@@ -1323,7 +1323,7 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
         handle.write(text)
 
 
-def tweak_headerbar_colors(out_dir, hb_hex):
+def tweak_headerbar_colors(out_dir, hb_hex, ansi1_hex=None):
     """Pull headerbar/sidebar backgrounds close to the theme background.
 
     The canonical Breath headerbar token (#3A4049) maps to a raised surface
@@ -1347,12 +1347,36 @@ def tweak_headerbar_colors(out_dir, hb_hex):
 
     define = (r'(@define-color (?:headerbar_bg_color|sidebar_bg_color) )#[0-9A-Fa-f]{6}',
               r'\g<1>' + hb_hex)
-    sub_file(os.path.join(out_dir, "theme", "gtk-3.0", "gtk.css"), [define])
-    sub_file(os.path.join(out_dir, "gtk-4.0", "gtk.css"), [
+    # Cards (e.g. Boxes VM tiles) sit on the same near-background shade
+    # instead of Adwaita's white-overlay grey.
+    card_define = (r'(@define-color card_bg_color )[^;]+;',
+                   r'\g<1>' + hb_hex + ';')
+    sub_file(os.path.join(out_dir, "theme", "gtk-3.0", "gtk.css"), [define, card_define])
+    gtk4_subs = [
         define,
+        card_define,
         (r'(headerbar,\s*window > headerbar,.*?background-color:\s*)#[0-9A-Fa-f]{6}',
          r'\g<1>' + hb_hex),
-    ])
+    ]
+    if ansi1_hex:
+        gtk4_subs.append(
+            (r'(@define-color destructive_bg_color )[^;]+;',
+             r'\g<1>' + ansi1_hex + ';'))
+    sub_file(os.path.join(out_dir, "gtk-4.0", "gtk.css"), gtk4_subs)
+    if ansi1_hex:
+        # GTK3 resolves destructive buttons from Adwaita's literal red;
+        # point them at the palette's red slot instead.
+        for rel in (os.path.join("theme", "gtk-3.0", "gtk.css"),
+                    os.path.join("gtk-3.0", "gtk.css")):
+            path = os.path.join(out_dir, rel)
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as handle:
+                    text = handle.read()
+                if "button.destructive-action" not in text:
+                    text += ("\nbutton.destructive-action { background-color: "
+                             + ansi1_hex + "; }\n")
+                    with open(path, "w", encoding="utf-8") as handle:
+                        handle.write(text)
     sub_file(os.path.join(out_dir, "gtk-3.0", "gtk.css"), [
         (r'((?:#disks-side-headerbar|headerbar(?!:backdrop)|window\.csd > headerbar)[^}]*?background-color:\s*)#[0-9A-Fa-f]{6}',
          r'\g<1>' + hb_hex),
@@ -1787,7 +1811,8 @@ def main():
     else:
         _hb = None
     if _hb:
-        tweak_headerbar_colors(out, _hb)
+        _ansi1 = term.get("Color1") if term else None
+        tweak_headerbar_colors(out, _hb, _ansi1)
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
