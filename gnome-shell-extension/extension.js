@@ -5,6 +5,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
+import Meta from 'gi://Meta';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -1081,49 +1082,55 @@ export default class ThemeDeckExtension extends Extension {
     // this is what actually produces the panel blur; the CSS alpha
     // tint from the shell theme sits on top of it. Every failure path
     // degrades to no actor (translucent CSS look only).
-    _makeNativeBlurEffect(radius) {
-        // Report what this Shell actually accepts instead of guessing:
-        // every constructor spelling that throws is logged once with its
-        // error, and a created effect's real property values are logged
-        // once per session by the caller-facing flag in _reportBlurApi().
-        const modeBg = Shell.BlurMode?.BACKGROUND ??
-            Shell.BlurEffectMode?.BACKGROUND ?? 1; // SHELL_BLUR_MODE_BACKGROUND
+    _makeActorBlurEffect(radius) {
+        // ACTOR mode (the default): blurs the actor's own content. Used
+        // on Meta.BackgroundActor children for static wallpaper blur.
         const attempts = [
-            { mode: modeBg, radius, brightness: 1.0 },
             { radius, brightness: 1.0 },
             { blur_radius: radius, brightness: 1.0 },
             { sigma: Math.max(1, Math.round(radius / 2)), brightness: 1.0 },
             {},
         ];
-        for (let i = 0; i < attempts.length; i++) {
-            const props = attempts[i];
+        for (const props of attempts) {
             try {
                 const effect = new Shell.BlurEffect(props);
-                const got = {};
-                for (const key of ['mode', 'radius', 'blur_radius', 'sigma', 'brightness']) {
-                    try {
-                        got[key] = effect[key];
-                    } catch (e) {
-                        got[key] = '<err:' + e.message + '>';
-                    }
-                }
-                if (!this._blurApiLogged) {
-                    this._blurApiLogged = true;
-                    log(`ThemeDeck: BlurEffect via attempt#${i} got ` +
-                        Object.entries(got).map(([k, v]) => `${k}=${v}`).join(' '));
-                }
-                // Force the real values through setters when present.
-                try { effect.mode = modeBg; } catch (e) { /* no mode prop */ }
                 try { effect.radius = radius; } catch (e) { /* no radius prop */ }
                 try { effect.sigma = Math.max(1, Math.round(radius / 2)); } catch (e) { /* no sigma prop */ }
                 try { effect.brightness = 1.0; } catch (e) { /* optional */ }
                 return effect;
             } catch (e) {
-                log(`ThemeDeck: BlurEffect attempt#${i} ` +
-                    JSON.stringify(props) + ' failed: ' + e.message);
+                /* try the next property spelling */
             }
         }
         return null;
+    }
+
+    // Static-blur container: a clipped Clutter.Actor holding a
+    // full-monitor Meta.BackgroundActor with an ACTOR-mode blur effect.
+    // The blurred wallpaper texture is drawn once and cached by
+    // Clutter, so per-frame cost is a plain textured blit. (The old
+    // BACKGROUND-mode actors only ever saw the shell surface's own
+    // framebuffer - wallpaper only, never app windows - and rendered
+    // nothing visible at all on some versions.)
+    _makeStaticBlurContainer(name, radius) {
+        try {
+            const effect = this._makeActorBlurEffect(radius);
+            if (!effect)
+                return null;
+            const container = new Clutter.Actor({
+                name, reactive: false, visible: false,
+                'clip-to-allocation': true,
+            });
+            const bg = new Meta.BackgroundActor({ monitor: 0 });
+            bg.add_effect(effect);
+            container.add_child(bg);
+            container._tdBg = bg;
+            container._tdEffect = effect;
+            return container;
+        } catch (e) {
+            logError(e);
+            return null;
+        }
     }
 
     _syncPanelBlur() {
@@ -1133,14 +1140,10 @@ export default class ThemeDeckExtension extends Extension {
         if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
             return; // bottom of the slider: no native blur cost at all
         try {
-            const effect = this._makeNativeBlurEffect(this._blurRadius());
-            if (!effect)
+            const actor = this._makeStaticBlurContainer(
+                'themedeck-panel-blur', this._blurRadius());
+            if (!actor)
                 return;
-            const actor = new St.Widget({
-                name: 'themedeck-panel-blur', reactive: false, visible: false,
-                style: 'background-color: rgba(0,0,0,0.01);',
-            });
-            actor.add_effect(effect);
             if (!this._insertBlurBelow(actor, Main.panel))
                 return;
             this._panelBlurActor = actor;
@@ -1192,6 +1195,23 @@ export default class ThemeDeckExtension extends Extension {
             // a frozen backdrop. Geometry syncs happen on allocation
             // changes, so queue a repaint there (damage only this actor,
             // no layout impact - cannot retrigger the target's signal).
+            const bg = blurActor._tdBg;
+            if (bg) {
+                try {
+                    const mon = Main.layoutManager?.findMonitorForActor?.(target) ??
+                        Main.layoutManager?.primaryMonitor;
+                    const mw = mon?.width ?? global.stage.width;
+                    const mh = mon?.height ?? global.stage.height;
+                    const mx = mon?.x ?? 0, my = mon?.y ?? 0;
+                    if (bg.width !== mw || bg.height !== mh)
+                        bg.set_size(mw, mh);
+                    const bx = mx - x, by = my - y;
+                    if (bg.x !== bx || bg.y !== by)
+                        bg.set_position(bx, by);
+                } catch (e) {
+                    /* monitor lookup failed */
+                }
+            }
             blurActor.queue_repaint();
             return true;
         } catch (e) {
@@ -1420,13 +1440,21 @@ export default class ThemeDeckExtension extends Extension {
                 return;
             }
             if (!this._popupBlurActor) {
-                this._popupBlurActor = new St.Widget({
-                name: 'themedeck-popup-blur', reactive: false, visible: false,
-                style: 'background-color: rgba(0,0,0,0.01);',
-            });
-            }
-            if (!this._popupBlurEffect || this._popupBlurRadiusUsed !== radius) {
-                const effect = this._makeNativeBlurEffect(radius);
+                const container = this._makeStaticBlurContainer(
+                    'themedeck-popup-blur', radius);
+                if (!container) {
+                    if (!entry._fxLogged) {
+                        entry._fxLogged = true;
+                        logError(new Error(
+                            'ThemeDeck: Shell.BlurEffect unavailable for popup blur'));
+                    }
+                    return;
+                }
+                this._popupBlurActor = container;
+                this._popupBlurEffect = container._tdEffect;
+                this._popupBlurRadiusUsed = radius;
+            } else if (this._popupBlurRadiusUsed !== radius) {
+                const effect = this._makeActorBlurEffect(radius);
                 if (!effect) {
                     if (!entry._fxLogged) {
                         entry._fxLogged = true;
@@ -1435,14 +1463,12 @@ export default class ThemeDeckExtension extends Extension {
                     }
                     return;
                 }
-                if (this._popupBlurEffect) {
-                    try {
-                        this._popupBlurActor.remove_effect(this._popupBlurEffect);
-                    } catch (e) {
-                        /* already gone */
-                    }
+                try {
+                    this._popupBlurActor._tdBg.remove_effect(this._popupBlurEffect);
+                } catch (e) {
+                    /* already gone */
                 }
-                this._popupBlurActor.add_effect(effect);
+                this._popupBlurActor._tdBg.add_effect(effect);
                 this._popupBlurEffect = effect;
                 this._popupBlurRadiusUsed = radius;
             }
@@ -1566,14 +1592,10 @@ export default class ThemeDeckExtension extends Extension {
             const dock = this._findDockActor();
             if (!dock)
                 return;
-            const effect = this._makeNativeBlurEffect(this._blurRadius());
-            if (!effect)
+            const actor = this._makeStaticBlurContainer(
+                'themedeck-dock-blur', this._blurRadius());
+            if (!actor)
                 return;
-            const actor = new St.Widget({
-                name: 'themedeck-dock-blur', reactive: false, visible: false,
-                style: 'background-color: rgba(0,0,0,0.01);',
-            });
-            actor.add_effect(effect);
             const parent = dock.get_parent();
             if (!parent)
                 return;
