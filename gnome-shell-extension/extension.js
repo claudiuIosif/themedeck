@@ -605,6 +605,22 @@ export default class ThemeDeckExtension extends Extension {
                         if (!this._indicator)
                             return;
                         const gen = this._enableGen;
+                        // Live native preview while dragging: update the
+                        // panel/popup/dock blur radii immediately
+                        // (throttled), independent of the full reapply
+                        // debounced below.
+                        if (this._blurNativeTimer)
+                            GLib.source_remove(this._blurNativeTimer);
+                        this._blurNativeTimer = GLib.timeout_add(
+                            GLib.PRIORITY_DEFAULT, 100, () => {
+                                this._blurNativeTimer = 0;
+                                if (gen !== this._enableGen || !this._indicator)
+                                    return GLib.SOURCE_REMOVE;
+                                this._syncPanelBlur();
+                                this._syncDockBlur();
+                                this._refreshPopupBlurs();
+                                return GLib.SOURCE_REMOVE;
+                            });
                         if (this._blurTimer)
                             GLib.source_remove(this._blurTimer);
                         this._blurTimer = GLib.timeout_add(
@@ -861,7 +877,7 @@ export default class ThemeDeckExtension extends Extension {
         // Invalidate every idle/timeout closure captured during enable().
         this._enableGen = (this._enableGen || 0) + 1;
         for (const field of ['_restoreIdleId', '_markerIdleId', '_markerRetryId',
-                             '_applyingWatchdog', '_installWatchdog']) {
+                             '_applyingWatchdog', '_installWatchdog', '_blurNativeTimer']) {
             if (this[field]) {
                 try {
                     GLib.source_remove(this[field]);

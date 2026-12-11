@@ -669,6 +669,54 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         blurIntensityRow.add_suffix(blurValue);
         themeGroup.add(blurIntensityRow);
 
+        // Live preview: while dragging, temporarily restyle THIS window
+        // with the would-be blur values (same formulas as render.py,
+        // perf-cap honoured), so the effect is visible immediately
+        // instead of after a full reapply + app restart. The provider
+        // lives on the window's style context and dies with it.
+        let blurPreviewProvider = null;
+        let blurPreviewTimer = 0;
+        let blurPreviewValue = 0;
+        const applyBlurPreview = v => {
+            try {
+                const ctx = window.get_style_context();
+                if (blurPreviewProvider) {
+                    ctx.remove_provider(blurPreviewProvider);
+                    blurPreviewProvider = null;
+                }
+                if (!prefBool(settings, 'theme-blur', false) || v < 0.08)
+                    return;
+                let radius = Math.round(v * 64);
+                try {
+                    if (Gio.File.new_for_path(GLib.build_filenamev([
+                        HOME, '.local', 'share', 'themedeck',
+                        'blur-perf-cap'])).query_exists(null))
+                        radius = Math.min(radius, 32);
+                } catch (e) {
+                    /* uncapped */
+                }
+                const alphaPct = Math.round(Math.max(0.45, 1 - 0.55 * v) * 100);
+                const sat = Math.round(100 + 250 * v);
+                blurPreviewProvider = new Gtk.CssProvider();
+                blurPreviewProvider.load_from_data(
+                    `window.background { background-color: color-mix(in srgb, @window_bg_color ${alphaPct}%, transparent); backdrop-filter: blur(${radius}px) saturate(${sat}%); }`, -1);
+                ctx.add_provider(blurPreviewProvider,
+                    Gtk.STYLE_PROVIDER_PRIORITY_USER + 1);
+            } catch (e) {
+                /* preview is best-effort */
+            }
+        };
+        const queueBlurPreview = v => {
+            blurPreviewValue = v;
+            if (blurPreviewTimer)
+                return;
+            blurPreviewTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 80, () => {
+                blurPreviewTimer = 0;
+                applyBlurPreview(blurPreviewValue);
+                return GLib.SOURCE_REMOVE;
+            });
+        };
+
         let blurTimer = 0;
         let blurSyncing = false;
         blurScale.connect('value-changed', () => {
@@ -676,6 +724,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 return;
             const value = Math.round(blurScale.get_value());
             blurValue.set_label(`${value}%`);
+            queueBlurPreview(value / 100);
             if (blurTimer)
                 GLib.source_remove(blurTimer);
             blurTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
@@ -693,9 +742,11 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 blurValue.set_label(`${pct}%`);
                 blurSyncing = false;
             });
-        const syncBlurSensitivity = () =>
+        const syncBlurSensitivity = () => {
             blurIntensityRow.set_sensitive(
                 prefBool(settings, 'theme-blur', false));
+            applyBlurPreview(blurPercent() / 100);
+        };
         syncBlurSensitivity();
         const blurModeId = settings.connect(
             'changed::theme-blur', syncBlurSensitivity);
