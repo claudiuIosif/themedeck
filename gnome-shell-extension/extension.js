@@ -5,6 +5,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GdkPixbuf from 'gi://GdkPixbuf';
+import Cogl from 'gi://Cogl';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -1128,10 +1129,44 @@ export default class ThemeDeckExtension extends Extension {
         }
     }
 
-    _applyStaticBlurImage(container) {
+    _blurredWallpaperTexture() {
         try {
             const uri = this._blurredWallpaperFile();
-            if (uri && container?._tdBg)
+            if (!uri)
+                return null;
+            const path = GLib.filename_from_uri(uri)[0];
+            if (this._blurTexCachePath === path && this._blurTexCache)
+                return this._blurTexCache;
+            let texture = null;
+            try {
+                texture = Cogl.Texture2D.from_file(path);
+            } catch (e) {
+                const pixbuf = GdkPixbuf.Pixbuf.new_from_file(path);
+                texture = new Cogl.Texture2D({ pixbuf });
+            }
+            if (texture) {
+                this._blurTexCache = texture;
+                this._blurTexCachePath = path;
+                log(`ThemeDeck: static blur texture ${path}`);
+            }
+            return texture;
+        } catch (e) {
+            logError(e);
+            return null;
+        }
+    }
+
+    _applyStaticBlurImage(container) {
+        try {
+            if (!container?._tdBg)
+                return;
+            const tex = this._blurredWallpaperTexture();
+            if (tex) {
+                container._tdBg.content = tex;
+                return;
+            }
+            const uri = this._blurredWallpaperFile();
+            if (uri && typeof container._tdBg.set_style === 'function')
                 container._tdBg.set_style(
                     `background-image: url("${uri}");`);
         } catch (e) {
@@ -1159,13 +1194,21 @@ export default class ThemeDeckExtension extends Extension {
                 name, reactive: false, visible: false,
                 'clip-to-allocation': true,
             });
-            const uri = this._blurredWallpaperFile();
-            const bg = new St.Widget({
-                style: uri
-                    ? `background-image: url("${uri}");`
-                    : 'background-color: rgba(0,0,0,0.01);',
-            });
-            bg._tdUnblurred = !uri;
+            const tex = this._blurredWallpaperTexture();
+            let bg;
+            if (tex) {
+                bg = new Clutter.Actor({
+                    name: name + '-bg', reactive: false, content: tex,
+                });
+            } else {
+                const uri = this._blurredWallpaperFile();
+                bg = new St.Widget({
+                    style: uri
+                        ? `background-image: url("${uri}");`
+                        : 'background-color: rgba(0,0,0,0.01);',
+                });
+                bg._tdUnblurred = !uri;
+            }
             container.add_child(bg);
             container._tdBg = bg;
             container._tdMonitor = monitorIndex;
