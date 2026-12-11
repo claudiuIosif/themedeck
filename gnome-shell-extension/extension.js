@@ -1275,10 +1275,22 @@ export default class ThemeDeckExtension extends Extension {
         const entry = { menu, actor: null, openId: 0, retried: false };
         try {
             entry.openId = menu.connect('open-state-changed', (_m, open) => {
-                if (open)
+                if (open) {
+                    // Panel/dock geometry may have been read too early at
+                    // enable (transient position during startup) and then
+                    // frozen; every menu open is a cheap chance to resync.
+                    this._syncPanelBlurGeometry();
+                    try {
+                        if (this._dockBlurActor)
+                            this._syncBlurActorGeometry(
+                                this._dockBlurActor, this._dockBlurTarget);
+                    } catch (e) {
+                        /* dock gone */
+                    }
                     this._showPopupBlur(entry);
-                else
+                } else {
                     this._hidePopupBlur(entry);
+                }
             });
             this._popupBlurMenus.set(menu, entry);
         } catch (e) {
