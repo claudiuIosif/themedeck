@@ -38,13 +38,17 @@ if [[ $_INFORMATIONAL -eq 0 ]]; then
   # happened" marker from the extension's disable() must not trigger another run.
   rm -f "$STATE/restore-pending"
 
-  # Remember the user's original accent/scheme so uninstall restores them
-  # instead of resetting to defaults. Saved once, before the first install.
+  # Remember the user's original accent/scheme/icon theme so uninstall
+  # restores them instead of resetting to defaults. Saved once, before
+  # the first install; the icon theme is only recorded while it is still
+  # the user's own set (never our generated Papirus-ThemeDeck), since the
+  # renderer depends on it to remember the base set.
   GPREV="$STATE/gsettings-prev.txt"
   if [[ ! -f "$GPREV" ]]; then
     : > "$GPREV"
-    for _key in accent-color color-scheme; do
+    for _key in accent-color color-scheme icon-theme; do
       _val="$(gsettings get org.gnome.desktop.interface "$_key" 2>/dev/null || true)"
+      [[ "$_key" == icon-theme && "$_val" == *ThemeDeck* ]] && continue
       [[ -n "$_val" ]] && printf '%s|%s\n' "$_key" "$_val" >> "$GPREV"
     done
   fi
@@ -831,41 +835,31 @@ if component_enabled icons; then
     # contents) over a full-tree diff - thousands of files on Papirus.
     # icon-theme.cache is generated locally after install; ignore it when
     # deciding whether the icon files themselves changed.
-    if [[ -d "$ICON_DIR" && -f "$STAGE/icons/$ICON/.themedeck-stamp" && \
+    # Self-heal: a stamp match must not preserve a broken installed tree
+    # (e.g. relative symlinks broken by an older assembly method).
+    _icon_broken=""
+    [[ -d "$ICON_DIR" ]] && _icon_broken="$(find "$ICON_DIR" -xtype l -print -quit 2>/dev/null)"
+    if [[ -z "$_icon_broken" && -d "$ICON_DIR" && -f "$STAGE/icons/$ICON/.themedeck-stamp" && \
           -f "$ICON_DIR/.themedeck-stamp" ]] && \
        cmp -s "$STAGE/icons/$ICON/.themedeck-stamp" "$ICON_DIR/.themedeck-stamp"; then
       log "4/16  Papirus icons ($ICON) - already up to date"
-    elif [[ -d "$ICON_DIR" ]] && diff -qr --exclude=icon-theme.cache --exclude=.themedeck-stamp "$STAGE/icons/$ICON" "$ICON_DIR" >/dev/null 2>&1; then
+    elif [[ -z "$_icon_broken" && -d "$ICON_DIR" ]] && diff -qr --exclude=icon-theme.cache --exclude=.themedeck-stamp "$STAGE/icons/$ICON" "$ICON_DIR" >/dev/null 2>&1; then
       log "4/16  Papirus icons ($ICON) - already up to date"
     else
       CHANGED=1
       backup "$ICON_DIR"
       rm -rf "$ICON_DIR"
       mkdir -p "$HOME/.local/share/icons"
-      # The stage holds only the overlay (index.theme + recoloured folder
-      # icons + stamp); assemble the full theme from its base set (named
-      # by the overlay index.theme's Inherits) plus the overlay.
-      _icon_base_name="$(sed -n 's/^Inherits=\([^,]*\).*/\1/p' "$STAGE/icons/$ICON/index.theme" 2>/dev/null | head -1)"
-      _icon_base_dir=""
-      for _icon_root in "$HOME/.local/share/icons" /usr/share/icons; do
-        if [[ -n "$_icon_base_name" && -d "$_icon_root/$_icon_base_name" ]]; then
-          _icon_base_dir="$_icon_root/$_icon_base_name"
-          break
-        fi
-      done
+      # The stage is an overlay only (index.theme with Directories=
+      # limited to the provided dirs, recoloured folder icons, stamp);
+      # everything else resolves through Inherits=<base>. Copying the
+      # base tree would break its relative directory symlinks (Papirus-
+      # Dark is mostly links into ../Papirus) when relocated to ~/.local.
       mkdir -p "$ICON_DIR"
-      if [[ -n "$_icon_base_dir" ]]; then
-        cp -a "$_icon_base_dir/." "$ICON_DIR/"
-      else
-        warn "icon base theme '$_icon_base_name' not found; installing overlay only"
-      fi
-      # --remove-destination: Papirus folder icons are symlinks to their
-      # colour variants (folder.svg -> folder-blue.svg); a plain cp -a
-      # would write through the link and recolours the variant itself.
       cp -a --remove-destination "$STAGE/icons/$ICON/." "$ICON_DIR/"
-      unset _icon_base_name _icon_base_dir _icon_root
       gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
     fi
+    unset _icon_broken
   else
     warn "Icon theme source not present in stage; skipped icon install"
   fi

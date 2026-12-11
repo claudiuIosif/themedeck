@@ -964,64 +964,74 @@ def _active_icon_theme_name():
     return _saved_icon_theme_name()
 
 
-def _icon_accent_pairs(base, accent_hex):
-    """Map the base theme's own accent colours onto the selected accent.
+def _accent_pairs_from_texts(texts, accent_hex):
+    """Map every saturated colour used by the visited folder icons onto the
+    selected accent hue, preserving relative lightness.
 
-    An icon set has no canonical ThemeDeck tokens, so replacing the default
-    red tokens would do nothing. Instead we sample the saturated colours used
-    by the set (from its folder icons) and remap them to hues of the selected
-    accent, preserving each colour's relative lightness.
+    Two-pass by design: the caller first collects all folder SVG texts
+    (through symlinked size dirs too), so colours that only appear in
+    some sizes (e.g. Papirus 16x16's #4285f4) are mapped as well, and no
+    hardcoded colour list is needed.
     """
-    samples = []
-    for rel in ("scalable/places/folder.svg", "48x48/places/folder.svg",
-                "32x32/places/folder.svg"):
-        path = os.path.join(base, rel)
-        if os.path.isfile(path):
-            try:
-                samples.append(open(path, encoding="utf-8").read())
-            except Exception:
-                pass
-    if not samples:
-        for folder, _dirs, files in os.walk(base):
-            if os.path.basename(folder) != "places":
-                continue
-            for name in files:
-                if name in ("folder.svg", "user-home.svg"):
-                    try:
-                        samples.append(open(os.path.join(folder, name),
-                                            encoding="utf-8").read())
-                    except Exception:
-                        pass
-            if samples:
-                break
     colors = set()
-    for text in samples:
+    for text in texts:
         colors.update(c.upper() for c in re.findall(r"#[0-9A-Fa-f]{6}", text))
     ah, al, ash = colorsys.rgb_to_hls(*(c / 255 for c in parse_hex(accent_hex)))
     pairs = []
+    seen = set()
     for color in sorted(colors):
         rgb = parse_hex(color)
-        h, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
+        _h, lightness, sat = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
         if sat < 0.10:  # keep greys/whites/symbolic colours untouched
             continue
-        target = colorsys.hls_to_rgb(ah, l, min(max(ash, 0.35), 0.85))
-        pairs.append((color, to_hex(tuple(int(round(c * 255)) for c in target))))
-        pairs.append((color.lower(), to_hex(tuple(int(round(c * 255)) for c in target)).lower()))
-    # A few well-known Papirus/Adwaita folder accents that may not be in the
-    # sampled file but are common across icon sets.
-    for color in ("#5294E2", "#3B78D2", "#4A90D9", "#3584E4", "#1D99F3"):
-        target = to_hex(parse_hex(accent_hex))
-        pairs.append((color, target))
-        pairs.append((color.lower(), target.lower()))
-    # Longest first, unique, so replacements cannot cascade.
-    seen = set()
-    out = []
-    for pair in pairs:
-        if pair[0] in seen or pair[0] == pair[1]:
-            continue
-        seen.add(pair[0])
-        out.append(pair)
-    return out
+        target = to_hex(tuple(int(round(c * 255)) for c in
+                              colorsys.hls_to_rgb(ah, lightness,
+                                                  min(max(ash, 0.35), 0.85))))
+        for token, value in ((color, target), (color.lower(), target.lower())):
+            if token not in seen and token != value:
+                seen.add(token)
+                pairs.append((token, value))
+    return pairs
+
+
+def _walk_follow(base):
+    """Yield (dirpath, filenames) following symlinked dirs.
+
+    Papirus-Dark is mostly symlinks into ../Papirus (whole size dirs), so
+    followlinks is required to reach the files at all. Loop protection is
+    by ancestor chain only: the same directory reached via two different
+    alias paths (e.g. 64x64 -> 48x48) is visited under both paths, because
+    the overlay must contain a recoloured file at every alias path -
+    otherwise that size falls back to the unrecoloured base via Inherits.
+    """
+    def rec(folder, ancestors):
+        try:
+            st = os.stat(folder)
+        except OSError:
+            return
+        key = (st.st_dev, st.st_ino)
+        if key in ancestors:
+            return
+        ancestors = ancestors | {key}
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            return
+        files = []
+        dirs = []
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=True):
+                    dirs.append(entry.path)
+                elif entry.is_file(follow_symlinks=True):
+                    files.append(entry.name)
+            except OSError:
+                continue
+        yield folder, files
+        for d in dirs:
+            yield from rec(d, ancestors)
+
+    yield from rec(base, frozenset())
 
 
 def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
@@ -1046,30 +1056,13 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     if os.path.exists(dst):
         shutil.rmtree(dst)
     os.makedirs(dst)
-    # Stage only what differs from the base: the renamed index.theme and
-    # the recoloured folder icons. install.sh assembles the full theme
-    # from the base plus this overlay (and skips the assembly entirely
-    # when the stamp below matches). Copying a whole set like Papirus
+    # Stage only what differs from the base: a rewritten index.theme
+    # (Directories= limited to the dirs we actually provide) and the
+    # recoloured folder icons. install.sh installs this overlay as a
+    # theme inheriting the base set - copying a whole set like Papirus
     # (tens of thousands of mostly-symlink files, often on another
-    # filesystem) on every render took seconds even when nothing changed.
-    index_src = os.path.join(base, "index.theme")
-    try:
-        index = open(index_src, encoding="utf-8").read()
-    except Exception:
-        index = "[Icon Theme]\nName=%s\n" % icon_name
-    if not index.startswith("[Icon Theme]"):
-        index = "[Icon Theme]\n" + index
-    index = re.sub(r"(?m)^Name=.*$", "Name=" + icon_name, index, count=1)
-    index = re.sub(r"(?m)^Comment=.*$",
-                   "Comment=%s icons themed by ThemeDeck" % base_name, index, count=1)
-    if not re.search(r"(?m)^Inherits=", index):
-        index = index.replace("[Icon Theme]\n",
-                              "[Icon Theme]\nInherits=%s,hicolor\n" % base_name, 1)
-    else:
-        index = re.sub(r"(?m)^Inherits=.*$",
-                       "Inherits=%s,hicolor" % base_name, index, count=1)
-    with open(os.path.join(dst, "index.theme"), "w", encoding="utf-8") as handle:
-        handle.write(index if index.endswith("\n") else index + "\n")
+    # filesystem, with relative dir links that break when copied) is
+    # both slow and fragile, and unnecessary thanks to Inherits.
 
     # Only folder/place icons are tinted; every other icon keeps the look of
     # the user's own set (apps, mimetypes, status, symbolic, ...).
@@ -1083,7 +1076,6 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
         "user-documents.svg", "user-downloads.svg", "user-pictures.svg",
         "user-music.svg", "user-videos.svg",
     }
-    recolor = _icon_accent_pairs(base, accent_hex)
     # Papirus has hundreds of folder-* variants (folder-projects, folder-code,
     # folder-videos, ...). Recolour all of them except the deliberate colour
     # variants (folder-blue, folder-red-projects, ...), which keep the colour
@@ -1097,60 +1089,58 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
         "carmine", "deeporange", "darkcyan", "bluegrey",
     )
 
-    def _is_folder_svg(name):
-        if name in folder_icons or name == "inode-directory.svg":
+    def _is_folder_name(name, stem):
+        if name in folder_icons or name == "inode-directory.svg" or stem in (
+                "inode-directory", "folder-bookmarks"):
             return True
         if not name.startswith("folder-"):
             return False
-        suffix = name[len("folder-"):-len(".svg")]
+        suffix = stem[len("folder-"):]
         return not any(suffix == c or suffix.startswith(c + "-")
                        for c in _color_words)
 
-    stamp_entries = []
-    for folder, _dirs, files in os.walk(base):
+    # Pass 1: collect every folder SVG (through symlinked size dirs, which
+    # is where Papirus keeps most of them) for colour sampling.
+    svg_entries = []
+    for folder, files in _walk_follow(base):
         for name in files:
-            if not name.endswith(".svg") or not _is_folder_svg(name):
+            if not name.endswith(".svg") or not _is_folder_name(name, name[:-4]):
                 continue
             src = os.path.join(folder, name)
             try:
                 text = open(src, encoding="utf-8").read()
             except Exception:
                 continue
-            changed = text
-            for token, value in recolor + pairs:
-                changed = changed.replace(token, value)
-            rel = os.path.relpath(src, base)
-            stamp_entries.append((rel, changed.encode("utf-8")))
-            if changed == text:
-                continue
-            # Papirus ships folder.svg as a symlink to folder-blue.svg in
-            # most sizes; reading through the link and writing a regular
-            # file at the overlay path leaves the variant untouched.
-            out_path = os.path.join(dst, rel)
-            os.makedirs(os.path.dirname(out_path), exist_ok=True)
-            with open(out_path, "w", encoding="utf-8") as handle:
-                handle.write(changed)
+            svg_entries.append((os.path.relpath(src, base), text))
+
+    recolor = _accent_pairs_from_texts([t for _r, t in svg_entries], accent_hex)
+    written_dirs = set()
+    stamp_entries = []
+    for rel, text in svg_entries:
+        changed = text
+        for token, value in recolor + pairs:
+            changed = changed.replace(token, value)
+        stamp_entries.append((rel, changed.encode("utf-8")))
+        if changed == text:
+            continue
+        # Papirus ships folder.svg as a symlink to folder-blue.svg in
+        # most sizes; reading through the link and writing a regular
+        # file at the overlay path leaves the variant untouched.
+        out_path = os.path.join(dst, rel)
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write(changed)
+        written_dirs.add(os.path.dirname(rel))
 
     # Raster folder icons (16x16/places/folder.png in Adwaita-style sets,
     # per-size PNGs in Papirus-style sets) must match the recoloured SVGs:
     # shift the hue of saturated pixels to the accent, keeping lightness -
     # the same trade the SVG pairs make. Only folder icons, only in places/.
-    folder_png_stems = {name[:-4] for name in folder_icons} | {
-        "folder-bookmarks", "inode-directory"}
-
-    def _is_folder_png_stem(stem):
-        if stem in folder_png_stems:
-            return True
-        if not stem.startswith("folder-"):
-            return False
-        suffix = stem[len("folder-"):]
-        return not any(suffix == c or suffix.startswith(c + "-")
-                       for c in _color_words)
-    for folder, _dirs, files in os.walk(base):
+    for folder, files in _walk_follow(base):
         if os.path.basename(folder) != "places":
             continue
         for name in files:
-            if not name.endswith(".png") or not _is_folder_png_stem(name[:-4]):
+            if not name.endswith(".png") or not _is_folder_name(name, name[:-4]):
                 continue
             src = os.path.join(folder, name)
             rel = os.path.relpath(src, base)
@@ -1159,6 +1149,7 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
             if _recolor_png(src, accent_hex, out_path):
                 with open(out_path, "rb") as handle:
                     stamp_entries.append((rel, handle.read()))
+                written_dirs.add(os.path.dirname(rel))
             else:
                 try:
                     with open(src, "rb") as handle:
@@ -1166,11 +1157,46 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
                 except Exception:
                     pass
 
-    # Stamp of everything that determines the generated tree (base set,
-    # accent, final folder contents). install.sh compares stamps instead
-    # of diffing thousands of files on every apply.
+    # index.theme: base header with our name/inherits, Directories= limited
+    # to dirs we actually provide, per-dir sections copied from the base.
+    # Everything else resolves through Inherits=<base>.
+    index_src = os.path.join(base, "index.theme")
+    try:
+        base_index = open(index_src, encoding="utf-8").read()
+    except Exception:
+        base_index = "[Icon Theme]\nName=%s\n" % icon_name
+    sections = {}
+    order = []
+    current = None
+    for line in base_index.splitlines():
+        match = re.match(r"\[(.*)\]", line.strip())
+        if match:
+            current = match.group(1)
+            sections[current] = []
+            order.append(current)
+        elif current is not None:
+            sections[current].append(line)
+    header = [l for l in sections.get("Icon Theme", [])
+              if not l.startswith(("Name=", "Comment=", "Inherits=", "Directories="))]
+    provided = sorted(written_dirs)
+    lines = ["[Icon Theme]",
+             "Name=" + icon_name,
+             "Comment=%s icons themed by ThemeDeck" % base_name,
+             "Inherits=%s,hicolor" % base_name,
+             "Directories=" + ",".join(provided)] + header
+    for d in provided:
+        if d in sections:
+            lines.append("")
+            lines.append("[%s]" % d)
+            lines.extend(sections[d])
+    with open(os.path.join(dst, "index.theme"), "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+    # Stamp of everything that determines the overlay (base set, accent,
+    # final folder contents). install.sh compares stamps instead of
+    # diffing thousands of files on every apply. v3: overlay-only layout.
     stamp = hashlib.sha256()
-    stamp.update(b"v2\0")
+    stamp.update(b"v3\0")
     stamp.update(accent_hex.encode())
     stamp.update(b"\0")
     stamp.update(base_name.encode())
@@ -1181,7 +1207,6 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     with open(os.path.join(dst, ".themedeck-stamp"), "w", encoding="utf-8") as handle:
         handle.write(stamp.hexdigest() + "\n")
     return True
-
 
 def _recolor_png(path, accent_hex, out_path=None):
     """Shift saturated pixels of a PNG toward the accent hue, keeping L."""
