@@ -1083,6 +1083,8 @@ export default class ThemeDeckExtension extends Extension {
         this._teardownPanelBlur();
         if (!prefBool(this._prefs, 'theme-blur', false) || !Main.panel)
             return;
+        if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
+            return; // bottom of the slider: no native blur cost at all
         try {
             const effect = this._makeNativeBlurEffect(this._blurRadius());
             if (!effect)
@@ -1091,10 +1093,18 @@ export default class ThemeDeckExtension extends Extension {
                 name: 'themedeck-panel-blur', reactive: false,
             });
             actor.add_effect(effect);
-            const parent = Main.panel.get_parent();
+            // Insert below the panel's top-level uiGroup container, not
+            // into the panel's own (layout-managed) parent: a layout
+            // parent would allocate the blur actor a slot and fight
+            // our explicit geometry on every allocation-changed.
+            let container = Main.panel;
+            while (container.get_parent() &&
+                   container.get_parent() !== Main.layoutManager.uiGroup)
+                container = container.get_parent();
+            const parent = container.get_parent() || Main.panel.get_parent();
             if (!parent)
                 return;
-            parent.insert_child_below(actor, Main.panel);
+            parent.insert_child_below(actor, container);
             this._panelBlurActor = actor;
             this._syncPanelBlurGeometry();
             this._panelBlurAllocId = Main.panel.connect('allocation-changed',
@@ -1121,8 +1131,14 @@ export default class ThemeDeckExtension extends Extension {
         try {
             const [x, y] = target.get_transformed_position();
             const box = target.get_allocation_box();
-            blurActor.set_position(x, y);
-            blurActor.set_size(box.x2 - box.x1, box.y2 - box.y1);
+            const w = box.x2 - box.x1, h = box.y2 - box.y1;
+            // Only touch the actor when geometry actually changed:
+            // unconditional set_size in an allocation-changed handler
+            // can fight the parent layout and spin repaints at 60fps.
+            if (blurActor.x !== x || blurActor.y !== y)
+                blurActor.set_position(x, y);
+            if (blurActor.width !== w || blurActor.height !== h)
+                blurActor.set_size(w, h);
         } catch (e) {
             /* target gone */
         }
@@ -1204,6 +1220,8 @@ export default class ThemeDeckExtension extends Extension {
         this._hidePopupBlur(entry);
         if (!prefBool(this._prefs, 'theme-blur', false))
             return;
+        if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
+            return; // bottom of the slider: no native blur cost at all
         const menu = entry.menu;
         try {
             const parent = menu.actor.get_parent();

@@ -2016,6 +2016,11 @@ def main():
     _blur_i = args.blur_intensity if args.blur_intensity is not None \
         else (0.5 if args.blur else 0.0)
     _blur_i = max(0.0, min(1.0, _blur_i))
+    # Below 8% the radius is a few px but backdrop-filter still forces
+    # compositor blur passes on every repaint - pure cost, no visible
+    # blur. Treat the bottom of the slider as fully off.
+    if _blur_i < 0.08:
+        _blur_i = 0.0
     if _blur_i > 0:
         # Coloured blur everywhere the theme paints (not the wallpaper):
         # surfaces become translucent versions of their palette colours
