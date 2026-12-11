@@ -2088,7 +2088,11 @@ def main():
                                        _pal_name + ".palette"), "w",
                           encoding="utf-8") as handle:
                     handle.write("".join(_out_lines))
-        _panel_a = max(0.82, 1.0 - 0.18 * _blur_i)
+        # Panel/menus stay more transparent than windows on purpose:
+        # at 82%+ the backdrop blur is buried under the surface tint
+        # and the top bar reads solid. 45% at max keeps the blurred
+        # wallpaper visible there while windows stay whiter.
+        _panel_a = 1.0 - 0.55 * _blur_i
         _menu_a = min(0.96, _panel_a + 0.04)
         with open(os.path.join(out, "theme", "gnome-shell",
                                "gnome-shell.css"), "a",
