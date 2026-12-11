@@ -1186,7 +1186,15 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
         return
     bg = parse_hex(term.get("Background", "#1E2229"))
     if luminance(bg) > 0.5:
-        return  # light-only palette: keep the static dark surfaces
+        # Light-only palette: keep the static surfaces, but still expand the
+        # v2Overrides placeholders so the file stays valid JS.
+        with open(path, encoding="utf-8") as handle:
+            _text = handle.read()
+        _text = _text.replace("__THEMEDECK_V2_DARK__", "{}")
+        _text = _text.replace("__THEMEDECK_V2_LIGHT__", "{}")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(_text)
+        return
     fg = parse_hex(term.get("Foreground", "#BBBBBB"))
     bright = parse_hex(term.get("Color15", "#FFFFFF"))
     muted = parse_hex(term.get("Color8", "#7F8C8D"))
@@ -1241,7 +1249,7 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
     # so static Breath roles would clash with the palette even when the
     # overridden surfaces match.
     dark_roles = {
-        "neutral": surfaces["background-strong"],
+        "neutral": to_hex(bg),
         "ink": to_hex(fg),
         "success": to_hex(ansi[2]),
         "warning": to_hex(ansi[3]),
@@ -1275,6 +1283,29 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
 
     text = re.sub(r'"light": \{\s*"palette": \{[^}]*\}',
                   _fix_light, text, count=1)
+    # The v2 layer variables (window layers, top bar, sidebar) come from a
+    # generated grey ramp anchored at `neutral` with chroma capped near
+    # zero - they render as blue-grey for every palette. Override the ramp
+    # with same-hue steps from this palette's background instead.
+    def _ramp(base, toward, deep_mix, lightest):
+        steps = [(1200, None), (1100, 0.0), (1000, 0.05), (900, 0.10),
+                 (800, 0.16), (700, 0.24), (600, 0.34), (500, 0.46),
+                 (400, 0.58), (300, 0.70), (200, 0.82), (100, 0.92)]
+        out = {}
+        for name, weight in steps:
+            key = "v2-grey-%d" % name
+            if weight is None:
+                out[key] = to_hex(mix(base, (0, 0, 0), deep_mix))
+            else:
+                out[key] = to_hex(mix(base, toward, weight))
+        out["v2-grey-50"] = to_hex(mix(toward, (255, 255, 255), lightest))
+        return out
+
+    dark_v2 = _ramp(bg, fg, 0.35, 0.35)
+    light_base = mix(fg, (255, 255, 255), 0.90)
+    light_v2 = _ramp(light_base, bg, 0.18, 0.50)
+    text = text.replace("__THEMEDECK_V2_DARK__", json.dumps(dark_v2))
+    text = text.replace("__THEMEDECK_V2_LIGHT__", json.dumps(light_v2))
     # Auto-select the variant matching the applied accent (the plugin's
     # setup() switches opencode-theme-id to it on startup).
     variant_id = "red"

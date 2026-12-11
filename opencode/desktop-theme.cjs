@@ -65,6 +65,7 @@ function variant(id, label, accent, info) {
         "interactive": "#1D99F3",
         "diffAdd": "#1ABC9C", "diffDelete": "#F67400",
       },
+      "v2Overrides": __THEMEDECK_V2_LIGHT__,
     },
     "dark": {
       "palette": {
@@ -83,6 +84,7 @@ function variant(id, label, accent, info) {
         "syntax-keyword": accent,
         "syntax-operator": info,
       },
+      "v2Overrides": __THEMEDECK_V2_DARK__,
     },
   }
 }
