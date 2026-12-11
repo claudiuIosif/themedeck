@@ -1209,8 +1209,11 @@ c=configparser.ConfigParser(); c.optionxform=str; c.read(sys.argv[1])
 print('yes' if 'Light' in c and 'Dark' in c else 'no')
 PY
   )"
-      if ptyxis_has_palette "$TERMINAL" && [[ "$has_dual" != "yes" ]]; then
+      if ptyxis_has_palette "$TERMINAL" && [[ "$has_dual" != "yes" ]] && \
+         { [[ "$BLUR" != 1 ]] || [[ ! -f "$STAGE/palettes/$TERMINAL.palette" ]]; }; then
         :  # built into Ptyxis and our version adds nothing: just select it
+        # (with blur on, the stage palette carries Background alpha and
+        # must be copied instead so the terminal surface blurs too)
       else
         PTYXIS_NAME="$TERMINAL (Themes)"
         mkdir -p "$PDIR"
