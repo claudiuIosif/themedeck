@@ -1203,6 +1203,12 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
     def w(weight):
         return to_hex(mix(bg, fg, weight))
 
+    # Secondary/strong text derives from the palette foreground hue, not
+    # from the palette's neutral grey slots (Color8/Color15): with Aci the
+    # weak text was neutral #828282 against blue body text.
+    weak_hex = adjust(to_hex(mix(bg, fg, 0.55)), to_hex(bg), 4.5)
+    strong_hex = to_hex(mix(fg, (255, 255, 255), 0.35))
+
     surfaces = {
         "background-base": to_hex(bg),
         "background-weak": w(0.03),
@@ -1225,14 +1231,14 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
         "border-weak-base": w(0.17),
         "border-strong-base": w(0.27),
         "text-base": to_hex(fg),
-        "text-strong": to_hex(bright),
-        "text-weak": adjust(to_hex(muted), to_hex(bg), 4.5),
+        "text-strong": strong_hex,
+        "text-weak": weak_hex,
         "button-secondary-base": w(0.17),
         "button-secondary-hover": w(0.23),
         "icon-base": to_hex(fg),
-        "icon-hover": to_hex(bright),
+        "icon-hover": strong_hex,
         # Syntax colours follow the palette ANSI slots, not Breath's.
-        "syntax-comment": adjust(to_hex(muted), to_hex(bg), 4.5),
+        "syntax-comment": weak_hex,
         "syntax-string": to_hex(ansi[2]),
         "syntax-primitive": to_hex(ansi[4]),
         "syntax-property": to_hex(ansi[3]),

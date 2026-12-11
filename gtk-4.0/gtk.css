@@ -289,6 +289,23 @@ button.titlebutton:hover {
   background-color: alpha(#BBBBBB, 0.08);
 }
 
+/* Every headerbar button stays transparent at rest (libadwaita packs many
+   headerbar buttons without .flat); the generic button fill above would
+   otherwise turn them into filled squares. Suggested-action (higher
+   specificity) and .pill buttons keep their fill. */
+headerbar button,
+.titlebar button {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+headerbar button:hover,
+.titlebar button:hover {
+  background-color: alpha(#BBBBBB, 0.10);
+}
+
 entry {
   background-color: #21252B;
   background-image: none;

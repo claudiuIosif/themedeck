@@ -162,6 +162,20 @@ button.titlebutton:hover {
   background-color: alpha(#BBBBBB, 0.08);
 }
 
+/* Headerbar buttons stay transparent at rest (see GTK4 stylesheet). */
+headerbar button,
+.titlebar button {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+headerbar button:hover,
+.titlebar button:hover {
+  background-color: alpha(#BBBBBB, 0.10);
+}
+
 entry,
 spinbutton:not(.vertical) {
   background-color: #21252B;
