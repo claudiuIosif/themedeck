@@ -365,8 +365,10 @@ export default class ThemeDeckExtension extends Extension {
         // session is shutting down so disable() does not undo the theme (which
         // used to disable the extension and revert it on the next login).
         this._sessionEnding = false;
+        this._sleeping = false;
         this._endSessionId = 0;
         this._cancelEndSessionId = 0;
+        this._sleepId = 0;
         try {
             this._endSessionId = Gio.DBus.session.signal_subscribe(
                 'org.gnome.SessionManager', 'org.gnome.SessionManager',
@@ -381,6 +383,19 @@ export default class ThemeDeckExtension extends Extension {
         } catch (e) {
             this._endSessionId = 0;
             this._cancelEndSessionId = 0;
+        }
+        // Lid close / suspend is not a logout: keep the theme across sleep.
+        try {
+            this._sleepId = Gio.DBus.system.signal_subscribe(
+                'org.freedesktop.login1', 'org.freedesktop.login1.Manager',
+                'PrepareForSleep', '/org/freedesktop/login1', null,
+                Gio.DBusSignalFlags.NONE,
+                (conn, sender, path, iface, signal, params) => {
+                    const [sleeping] = params.deepUnpack();
+                    this._sleeping = sleeping === true;
+                });
+        } catch (e) {
+            this._sleepId = 0;
         }
         if (_restoreTimer) {
             // Re-enabled before the restore fired: keep the theme and reapply.
@@ -602,6 +617,14 @@ export default class ThemeDeckExtension extends Extension {
             }
             this._cancelEndSessionId = 0;
         }
+        if (this._sleepId) {
+            try {
+                Gio.DBus.system.signal_unsubscribe(this._sleepId);
+            } catch (e) {
+                /* bus already gone */
+            }
+            this._sleepId = 0;
+        }
         // apply.sh sets this before logging out: a session restart must not
         // run the delayed restore while GNOME Shell is shutting down.
         const skipFlag = GLib.build_filenamev([
@@ -615,8 +638,13 @@ export default class ThemeDeckExtension extends Extension {
                 /* consumed either way */
             }
         }
-        if (this._sessionEnding || skipOnce) {
-            // Logout/reboot: keep the theme so it survives the next login.
+        // GNOME disables extensions that do not support 'unlock-dialog' when
+        // the screen locks (lid close / suspend) and re-enables them on
+        // unlock. Restoring here would wipe the theme on every lock and, via
+        // uninstall.sh, remove the extension from enabled-extensions.
+        const locked = Main.sessionMode?.currentMode === 'unlock-dialog';
+        if (this._sessionEnding || this._sleeping || locked || skipOnce) {
+            // Logout/reboot/lock/suspend: keep the theme so it survives.
         } else if (!_restoreTimer) {
             const repo = repoPath();
             const script = GLib.build_filenamev([repo, 'uninstall.sh']);
@@ -688,7 +716,9 @@ export default class ThemeDeckExtension extends Extension {
             GLib.source_remove(this._tintTimer);
             this._tintTimer = 0;
         }
-        this._wallpaperSwitch?.destroy();
+        // The switch is a child of the indicator's menu, which was destroyed
+        // above. Calling destroy() here on the already-disposed GObject throws
+        // during lock/suspend and leaves the extension in ERROR state.
         this._wallpaperSwitch = null;
         this._styleChangedId = 0;
         this._wallpaperChangedId = 0;

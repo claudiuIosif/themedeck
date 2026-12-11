@@ -150,6 +150,9 @@ gear icon). It provides:
 Disabling the extension restores the pre-install state after a short delay
 (using `uninstall.sh --keep-state`); a logout/login is detected through the
 session manager's `EndSession` signal and does **not** wipe the theme.
+Locking the screen or suspending (lid close) also keeps the theme: GNOME
+temporarily disables extensions that do not support `unlock-dialog` on lock and
+re-enables them on unlock, so no restore runs in that case.
 Re-enabling the extension after a real disable re-applies the stored theme, and
 re-enabling within the grace period cancels the restore. Disabling the extension
 does **not** delete it; only `./uninstall.sh` does that.
