@@ -5,7 +5,6 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GdkPixbuf from 'gi://GdkPixbuf';
-import Cogl from 'gi://Cogl';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -1138,12 +1137,13 @@ export default class ThemeDeckExtension extends Extension {
             if (this._blurTexCachePath === path && this._blurTexCache)
                 return this._blurTexCache;
             let texture = null;
-            try {
-                texture = Cogl.Texture2D.from_file(path);
-            } catch (e) {
-                const pixbuf = GdkPixbuf.Pixbuf.new_from_file(path);
-                texture = new Cogl.Texture2D({ pixbuf });
-            }
+            const pixbuf = GdkPixbuf.Pixbuf.new_from_file(path);
+            const image = new Clutter.Image();
+            image.set_data(pixbuf.get_pixels(),
+                pixbuf.get_has_alpha(),
+                pixbuf.get_width(), pixbuf.get_height(),
+                pixbuf.get_rowstride());
+            texture = image;
             if (texture) {
                 this._blurTexCache = texture;
                 this._blurTexCachePath = path;
