@@ -1157,11 +1157,17 @@ export default class ThemeDeckExtension extends Extension {
                     if (menu?.actor && menu.connect)
                         candidates.add(menu);
             };
-            for (const entry of Object.values(area))
+            // statusArea is a Map on newer Shells, a plain object on older
+            // ones; Object.values() on a Map yields nothing (the bug that
+            // left Quick Settings untracked), so normalize first.
+            const entries = area instanceof Map
+                ? [...area.values()] : Object.values(area);
+            for (const entry of entries)
                 collect(entry);
-            collect(area.quickSettings);
-            collect(area.aggregateMenu);
-            collect(area.dateMenu);
+            const byKey = key => area instanceof Map ? area.get(key) : area[key];
+            collect(byKey('quickSettings'));
+            collect(byKey('aggregateMenu'));
+            collect(byKey('dateMenu'));
             let tracked = 0;
             for (const menu of candidates) {
                 if (!this._popupBlurMenus.has(menu)) {
