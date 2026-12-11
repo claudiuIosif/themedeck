@@ -1112,6 +1112,45 @@ export default class ThemeDeckExtension extends Extension {
     // BACKGROUND-mode actors only ever saw the shell surface's own
     // framebuffer - wallpaper only, never app windows - and rendered
     // nothing visible at all on some versions.)
+    _wallpaperBackgroundContent() {
+        try {
+            const bgSettings = new Gio.Settings({
+                schema_id: 'org.gnome.desktop.background',
+            });
+            const iface = new Gio.Settings({
+                schema_id: 'org.gnome.desktop.interface',
+            });
+            let uri = bgSettings.get_string('picture-uri') || '';
+            if (iface.get_string('color-scheme') === 'prefer-dark' &&
+                bgSettings.settings_schema.has_key('picture-uri-dark')) {
+                const dark = bgSettings.get_string('picture-uri-dark');
+                if (dark)
+                    uri = dark;
+            }
+            if (!uri)
+                return null;
+            return new Meta.BackgroundContent({ picture_uri: uri });
+        } catch (e) {
+            logError(e);
+            return null;
+        }
+    }
+
+    _refreshStaticBackgrounds() {
+        const content = this._wallpaperBackgroundContent();
+        if (!content)
+            return;
+        for (const c of [this._panelBlurActor, this._dockBlurActor,
+                         this._popupBlurActor]) {
+            try {
+                if (c?._tdBg)
+                    c._tdBg.content = content;
+            } catch (e) {
+                /* actor gone */
+            }
+        }
+    }
+
     _makeStaticBlurContainer(name, radius) {
         try {
             const effect = this._makeActorBlurEffect(radius);
@@ -1121,7 +1160,11 @@ export default class ThemeDeckExtension extends Extension {
                 name, reactive: false, visible: false,
                 'clip-to-allocation': true,
             });
-            const bg = new Meta.BackgroundActor({ monitor: 0 });
+            const bgProps = { monitor: 0 };
+            const bgContent = this._wallpaperBackgroundContent();
+            if (bgContent)
+                bgProps.content = bgContent;
+            const bg = new Meta.BackgroundActor(bgProps);
             bg.add_effect(effect);
             container.add_child(bg);
             container._tdBg = bg;
@@ -1943,6 +1986,7 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _onWallpaperChanged() {
+        this._refreshStaticBackgrounds();
         this._queueBlurRepaints();
         if (!this._wallpaperMode || !this._indicator)
             return;
