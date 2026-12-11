@@ -1170,6 +1170,7 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     # accent, final folder contents). install.sh compares stamps instead
     # of diffing thousands of files on every apply.
     stamp = hashlib.sha256()
+    stamp.update(b"v2\0")
     stamp.update(accent_hex.encode())
     stamp.update(b"\0")
     stamp.update(base_name.encode())

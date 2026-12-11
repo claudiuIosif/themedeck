@@ -859,7 +859,10 @@ if component_enabled icons; then
       else
         warn "icon base theme '$_icon_base_name' not found; installing overlay only"
       fi
-      cp -a "$STAGE/icons/$ICON/." "$ICON_DIR/"
+      # --remove-destination: Papirus folder icons are symlinks to their
+      # colour variants (folder.svg -> folder-blue.svg); a plain cp -a
+      # would write through the link and recolours the variant itself.
+      cp -a --remove-destination "$STAGE/icons/$ICON/." "$ICON_DIR/"
       unset _icon_base_name _icon_base_dir _icon_root
       gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
     fi
