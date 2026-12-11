@@ -57,6 +57,9 @@ decoration,
 decoration.ssd,
 window.ssd decoration {
   background-color: @headerbar_bg_color;
+  /* Adwaita's headerbar rule paints a literal neutral gradient via
+     `background:` shorthand; without this the image covers our colour. */
+  background-image: none;
   color: @headerbar_fg_color;
   border-color: @headerbar_border_color;
   box-shadow: none;
@@ -69,6 +72,18 @@ window.ssd headerbar.titlebar:backdrop,
 decoration:backdrop {
   background-color: @headerbar_backdrop_color;
   color: rgba(255, 255, 255, 0.7);
+}
+
+/* Lists and sidebars: Adwaita hardcodes literal greys (#2d2d2d) for these
+   instead of using the theme variables, so restate them from the palette. */
+list,
+treeview.view {
+  background-color: @theme_base_color;
+  background-image: none;
+}
+
+.sidebar {
+  background-color: @sidebar_bg_color;
 }
 
 /* Notebooks & Tabs (FileZilla, Firefox, Text Editors) */

@@ -1323,6 +1323,42 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
         handle.write(text)
 
 
+def tweak_headerbar_colors(out_dir, hb_hex):
+    """Pull headerbar/sidebar backgrounds close to the theme background.
+
+    The canonical Breath headerbar token (#3A4049) maps to a raised surface
+    (10% toward the foreground), which reads as a detached grey band on
+    dark palettes - including Mutter's SSD titlebar for framed windows,
+    which styles itself from these very colours. Point the headerbar and
+    sidebar definitions (and the explicit headerbar rules in the GTK4 and
+    GTK3 user stylesheets) at a near-background shade instead.
+    """
+    def sub_file(path, subs):
+        if not os.path.exists(path):
+            return
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        original = text
+        for pattern, repl in subs:
+            text = re.sub(pattern, repl, text, count=0)
+        if text != original:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+
+    define = (r'(@define-color (?:headerbar_bg_color|sidebar_bg_color) )#[0-9A-Fa-f]{6}',
+              r'\g<1>' + hb_hex)
+    sub_file(os.path.join(out_dir, "theme", "gtk-3.0", "gtk.css"), [define])
+    sub_file(os.path.join(out_dir, "gtk-4.0", "gtk.css"), [
+        define,
+        (r'(headerbar,\s*window > headerbar,.*?background-color:\s*)#[0-9A-Fa-f]{6}',
+         r'\g<1>' + hb_hex),
+    ])
+    sub_file(os.path.join(out_dir, "gtk-3.0", "gtk.css"), [
+        (r'((?:#disks-side-headerbar|headerbar(?!:backdrop)|window\.csd > headerbar)[^}]*?background-color:\s*)#[0-9A-Fa-f]{6}',
+         r'\g<1>' + hb_hex),
+    ])
+
+
 def semantic_colors(values, term, light):
     """Shared semantic palette: theme tint + guaranteed readable contrast.
 
@@ -1741,6 +1777,17 @@ def main():
         with open(os.path.join(out, "palettes", "Wallpaper.palette"), "w",
                   encoding="utf-8") as handle:
             handle.write(palette_text(wp_term))
+
+    # Headerbars/sidebars sit near the background instead of a raised grey.
+    if is_light:
+        _hb = to_hex(mix(parse_hex(colors["bg"]), (0, 0, 0), 0.05))
+    elif term:
+        _hb = to_hex(mix(parse_hex(term["Background"]),
+                         parse_hex(term["Foreground"]), 0.04))
+    else:
+        _hb = None
+    if _hb:
+        tweak_headerbar_colors(out, _hb)
 
     ensure_firefox_contrast(out, values["accent_fg"])
 

@@ -38,6 +38,9 @@ headerbar.titlebar,
 window.csd > headerbar,
 window.csd > .titlebar {
   background-color: #3A4049;
+  /* Adwaita paints a literal neutral gradient image over headerbars;
+     kill it so our flat colour shows. */
+  background-image: none;
   color: #FFFFFF;
   box-shadow: none;
 }
@@ -45,7 +48,16 @@ window.csd > .titlebar {
 headerbar:backdrop,
 .titlebar:backdrop {
   background-color: #1E2229;
+  background-image: none;
   color: #FFFFFF;
+}
+
+/* Lists/treeviews (e.g. the Disks sidebar): Adwaita hardcodes #2d2d2d for
+   `list` instead of using theme colours. */
+list,
+treeview.view {
+  background-color: #21252B;
+  background-image: none;
 }
 
 sidebar,

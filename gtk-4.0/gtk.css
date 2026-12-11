@@ -229,6 +229,7 @@ window.ssd headerbar.titlebar,
 decoration.ssd,
 window.ssd decoration {
   background-color: #3A4049;
+  background-image: none;
   color: #FFFFFF;
 }
 
