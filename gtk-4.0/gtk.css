@@ -251,9 +251,12 @@ window.ssd decoration {
 }
 
 /* Window frame border (decoration node) blends into the window background
-   instead of a dark line around floating CSD windows. */
+   instead of a dark line around floating CSD windows. The inset shadow
+   that draws that border (and the outer drop shadow with it) is off:
+   floating windows are separated by their background colour alone. */
 decoration {
   border-color: transparent;
+  box-shadow: none;
 }
 
 /* Flat/titlebar buttons stay transparent (see GTK3 stylesheet). */
