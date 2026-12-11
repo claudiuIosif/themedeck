@@ -1234,12 +1234,16 @@ export default class ThemeDeckExtension extends Extension {
                 'org.gnome.shell.extensions.blur-my-shell.panel', true);
             const popup = src.lookup(
                 'org.gnome.shell.extensions.blur-my-shell.popup', true);
-            if (panel || popup) {
+            const apps = src.lookup(
+                'org.gnome.shell.extensions.blur-my-shell.applications', true);
+            if (panel || popup || apps) {
                 result = {
                     panel: panel
                         ? new Gio.Settings({settings_schema: panel}) : null,
                     popup: popup
                         ? new Gio.Settings({settings_schema: popup}) : null,
+                    applications: apps
+                        ? new Gio.Settings({settings_schema: apps}) : null,
                 };
             }
         } catch (e) {
@@ -1268,9 +1272,20 @@ export default class ThemeDeckExtension extends Extension {
         try {
             const i = prefDouble(this._prefs, 'blur-intensity', 0.5);
             const sigma = Math.min(80, Math.max(0, Math.round(10 + 40 * i)));
-            for (const st of [bms.panel, bms.popup]) {
+            for (const st of [bms.panel, bms.popup, bms.applications]) {
                 if (st && st.settings_schema.has_key('sigma'))
                     st.set_int('sigma', sigma);
+            }
+            if (bms.applications) {
+                const apps = bms.applications;
+                if (apps.settings_schema.has_key('enable-all'))
+                    apps.set_boolean('enable-all', true);
+                if (apps.settings_schema.has_key('static-blur'))
+                    apps.set_boolean('static-blur', true);
+                if (apps.settings_schema.has_key('opacity')) {
+                    const a = Math.min(0.97, Math.max(0.35, 1 - 0.35 * i));
+                    apps.set_int('opacity', Math.round(a * 255));
+                }
             }
             if (bms.panel?.settings_schema.has_key('customize'))
                 bms.panel.set_boolean('customize', true);

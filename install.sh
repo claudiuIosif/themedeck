@@ -330,6 +330,9 @@ configure_blur_my_shell() {
   local sigma
   sigma="$(python3 -c 'import sys; print(min(80, max(0, round(10 + 40 * float(sys.argv[1])))))' \
     "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 30)"
+  local opacity
+  opacity="$(python3 -c 'import sys; i=float(sys.argv[1]); print(round(min(0.97, max(0.35, 1 - 0.35 * i)) * 255))' \
+    "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 210)"
   local _prev_schema="${GSETTINGS_SCHEMA_DIR:-}"
   export GSETTINGS_SCHEMA_DIR="$dir/schemas"
   local S=org.gnome.shell.extensions.blur-my-shell
@@ -350,6 +353,15 @@ configure_blur_my_shell() {
   gsettings set "$S.popup" sigma "$sigma" 2>/dev/null || true
   gsettings set "$S.dash-to-dock" blur true 2>/dev/null || true
   gsettings set "$S.dash-to-dock" override-background false 2>/dev/null || true
+  # Application windows: static (wallpaper) blur behind every
+  # window, ThemeDeck CSS tint on top; opacity tracks the window
+  # alpha the renderer bakes into GTK (1 - 0.35*i).
+  gsettings set "$S.applications" enable-all true 2>/dev/null || true
+  gsettings set "$S.applications" blur true 2>/dev/null || true
+  gsettings set "$S.applications" static-blur true 2>/dev/null || true
+  gsettings set "$S.applications" blur-menus true 2>/dev/null || true
+  gsettings set "$S.applications" sigma "$sigma" 2>/dev/null || true
+  gsettings set "$S.applications" opacity "$opacity" 2>/dev/null || true
   if [[ -n "$_prev_schema" ]]; then
     export GSETTINGS_SCHEMA_DIR="$_prev_schema"
   else
