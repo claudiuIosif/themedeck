@@ -1136,23 +1136,12 @@ export default class ThemeDeckExtension extends Extension {
                 name: 'themedeck-panel-blur', reactive: false, visible: false,
             });
             actor.add_effect(effect);
-            // Insert below the panel's top-level uiGroup container, not
-            // into the panel's own (layout-managed) parent: a layout
-            // parent would allocate the blur actor a slot and fight
-            // our explicit geometry on every allocation-changed.
-            let container = Main.panel;
-            while (container.get_parent() &&
-                   container.get_parent() !== Main.layoutManager.uiGroup)
-                container = container.get_parent();
-            const parent = container.get_parent() || Main.panel.get_parent();
-            if (!parent)
+            if (!this._insertBlurBelow(actor, Main.panel))
                 return;
-            parent.insert_child_below(actor, container);
             this._panelBlurActor = actor;
-            this._syncPanelBlurGeometry();
-            actor.show();
+            this._ensureBlurShown(actor, Main.panel);
             this._panelBlurAllocId = Main.panel.connect('allocation-changed',
-                () => this._syncPanelBlurGeometry());
+                () => this._ensureBlurShown(this._panelBlurActor, Main.panel));
             try {
                 this._panelBlurPaintId = Main.panel.connect('paint', () => {
                     try {
@@ -1183,11 +1172,17 @@ export default class ThemeDeckExtension extends Extension {
 
     _syncBlurActorGeometry(blurActor, target) {
         if (!blurActor || !target)
-            return;
+            return false;
         try {
             const [x, y] = target.get_transformed_position();
             const box = target.get_allocation_box();
             const w = box.x2 - box.x1, h = box.y2 - box.y1;
+            // Not allocated yet (enable runs before the first allocation):
+            // mapping the actor now gives a NaN/0-size allocation and the
+            // blur effect aborts with cogl 'width >= 1' assertions. Report
+            // failure; the allocation-changed handler retries.
+            if (!Number.isFinite(x) || !Number.isFinite(y) || !(w >= 1) || !(h >= 1))
+                return false;
             // Only touch the actor when geometry actually changed:
             // unconditional set_size in an allocation-changed handler
             // can fight the parent layout and spin repaints at 60fps.
@@ -1201,8 +1196,39 @@ export default class ThemeDeckExtension extends Extension {
             // changes, so queue a repaint there (damage only this actor,
             // no layout impact - cannot retrigger the target's signal).
             blurActor.queue_repaint();
+            return true;
         } catch (e) {
-            /* target gone */
+            return false; // target gone
+        }
+    }
+
+    // Show a blur actor only once its target has a real allocation;
+    // callers re-invoke this from allocation-changed.
+    _ensureBlurShown(blurActor, target) {
+        if (this._syncBlurActorGeometry(blurActor, target) &&
+            !blurActor.visible)
+            blurActor.show();
+    }
+
+    // Insert a blur actor into uiGroup (no layout manager: our explicit
+    // geometry sticks) directly below the top-level uiGroup child that
+    // contains `target`. Inserting into a layout-managed parent instead
+    // let the layout re-allocate the actor to 0x0, which aborted the blur
+    // effect with cogl 'width >= 1' assertions.
+    _insertBlurBelow(blurActor, target) {
+        try {
+            const ui = Main.layoutManager?.uiGroup;
+            let top = target;
+            while (ui && top.get_parent() && top.get_parent() !== ui)
+                top = top.get_parent();
+            const parent = top.get_parent() || target.getParent?.() || target.get_parent();
+            if (!parent)
+                return false;
+            parent.insert_child_below(blurActor, top);
+            return true;
+        } catch (e) {
+            logError(e);
+            return false;
         }
     }
 
@@ -1222,7 +1248,7 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _syncPanelBlurGeometry() {
-        this._syncBlurActorGeometry(this._panelBlurActor, Main.panel);
+        this._ensureBlurShown(this._panelBlurActor, Main.panel);
     }
 
     // Same BACKGROUND-mode blur actor behind every panel popup menu
@@ -1371,12 +1397,12 @@ export default class ThemeDeckExtension extends Extension {
                 this._popupBlurEffect = effect;
                 this._popupBlurRadiusUsed = radius;
             }
-            parent.insert_child_below(this._popupBlurActor, menu.actor);
+            if (!this._insertBlurBelow(this._popupBlurActor, menu.actor))
+                return;
             this._popupBlurFor = entry;
-            this._syncBlurActorGeometry(this._popupBlurActor, menu.actor);
-            this._popupBlurActor.show();
+            this._ensureBlurShown(this._popupBlurActor, menu.actor);
             this._popupBlurAllocId = menu.actor.connect('allocation-changed',
-                () => this._syncBlurActorGeometry(this._popupBlurActor, menu.actor));
+                () => this._ensureBlurShown(this._popupBlurActor, menu.actor));
             try {
                 this._popupBlurPaintId = menu.actor.connect('paint', () => {
                     try {
@@ -1529,13 +1555,13 @@ export default class ThemeDeckExtension extends Extension {
             const parent = dock.get_parent();
             if (!parent)
                 return;
-            parent.insert_child_below(actor, dock);
+            if (!this._insertBlurBelow(actor, dock))
+                return;
             this._dockBlurActor = actor;
             this._dockBlurTarget = dock;
-            this._syncBlurActorGeometry(actor, dock);
-            actor.show();
+            this._ensureBlurShown(actor, dock);
             this._dockBlurAllocId = dock.connect('allocation-changed',
-                () => this._syncBlurActorGeometry(this._dockBlurActor, dock));
+                () => this._ensureBlurShown(this._dockBlurActor, this._dockBlurTarget));
             this._dockBlurDestroyId = dock.connect('destroy',
                 () => this._teardownDockBlur());
             try {
