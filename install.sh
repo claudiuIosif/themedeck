@@ -698,10 +698,30 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -n "$PALETTE" ]] && RENDER_ARGS+=(--palette "$PALETTE")
 [[ -n "$WALLPAPER" ]] && RENDER_ARGS+=(--wallpaper "$WALLPAPER")
 [[ -n "$WALLPAPER" && -n "$TINT" ]] && RENDER_ARGS+=(--tint "$TINT")
-# Coloured blur opt-in: CLI flag wins, then the extension's env setting.
+# Coloured blur opt-in: CLI flag wins, then the extension's env setting,
+# then the stored theme-blur/blur-intensity GSettings keys - so plain
+# CLI applies of preset themes honour the setting too, not only
+# wallpaper-generated ones applied through the extension/Prefs.
 [[ -z "$BLUR" && -n "${THEMEDECK_BLUR:-}" ]] && BLUR="$THEMEDECK_BLUR"
 [[ -z "$BLUR_INTENSITY" && -n "${THEMEDECK_BLUR_INTENSITY:-}" ]] && \
   BLUR_INTENSITY="$THEMEDECK_BLUR_INTENSITY"
+if [[ -z "$BLUR" || -z "$BLUR_INTENSITY" ]]; then
+  _td_schema="$HOME/.local/share/gnome-shell/extensions/themedeck@local/schemas"
+  if [[ -d "$_td_schema" ]]; then
+    if [[ -z "$BLUR" ]]; then
+      _b="$(GSETTINGS_SCHEMA_DIR="$_td_schema" gsettings get \
+        org.gnome.shell.extensions.themedeck theme-blur 2>/dev/null || true)"
+      [[ "$_b" == true ]] && BLUR=1
+      [[ "$_b" == false ]] && BLUR=0
+    fi
+    if [[ -z "$BLUR_INTENSITY" ]]; then
+      _bi="$(GSETTINGS_SCHEMA_DIR="$_td_schema" gsettings get \
+        org.gnome.shell.extensions.themedeck blur-intensity 2>/dev/null || true)"
+      [[ -n "$_bi" ]] && BLUR_INTENSITY="$_bi"
+    fi
+  fi
+  unset _td_schema _b _bi
+fi
 if [[ "$BLUR" == 1 && -n "$BLUR_INTENSITY" ]]; then
   RENDER_ARGS+=(--blur-intensity "$BLUR_INTENSITY")
 elif [[ "$BLUR" == 1 ]]; then
