@@ -465,9 +465,10 @@ function baseArgs(settings, fromPicker = false) {
 }
 
 function spawn(argv, env, done) {
-    const fullEnv = GLib.get_environ().filter(v => !v.startsWith('THEMEDECK_APPLY='));
+    const fullEnv = GLib.get_environ().filter(v =>
+        !v.startsWith('THEMEDECK_APPLY=') && !v.startsWith('THEMEDECK_BLUR='));
     if (env)
-        fullEnv.push(env);
+        fullEnv.push(...(Array.isArray(env) ? env : [env]));
     let proc;
     try {
         // Gio.Subprocess.new() ignores extra arguments, so the environment has
@@ -534,7 +535,10 @@ function runInstaller(settings, keys = null, fromPicker = false) {
         const argv = baseArgs(settings, fromPicker);
         // Only the chosen component is installed; the others are left untouched.
         argv.push('--no-restore-skipped');
-        spawn(argv, 'THEMEDECK_APPLY=' + selected.join(','), done);
+        spawn(argv, [
+            'THEMEDECK_APPLY=' + selected.join(','),
+            'THEMEDECK_BLUR=' + (prefBool(settings, 'theme-blur', false) ? '1' : '0'),
+        ], done);
     });
 }
 
@@ -617,12 +621,13 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         tintRow.add_suffix(tintValue);
         themeGroup.add(tintRow);
 
-        // Blurred wallpaper background (same average colours, soft detail).
+        // Coloured blur on every surface the theme paints (not the
+        // wallpaper itself); independent of wallpaper mode.
         const blurRow = new Adw.SwitchRow({
-            title: 'Blur wallpaper',
-            subtitle: 'Blurred copy as background, colours preserved (wallpaper mode only).',
+            title: 'Blurred surfaces',
+            subtitle: 'Translucent, colour-saturated blur behind panel, menus and windows (GTK4/Shell).',
         });
-        settings.bind('wallpaper-blur', blurRow, 'active',
+        settings.bind('theme-blur', blurRow, 'active',
             Gio.SettingsBindFlags.DEFAULT);
         themeGroup.add(blurRow);
 
@@ -654,7 +659,6 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         const syncTintSensitivity = () => {
             const on = prefBool(settings, 'wallpaper-mode', false);
             tintRow.set_sensitive(on);
-            blurRow.set_sensitive(on);
         };
         syncTintSensitivity();
         const tintModeId = settings.connect(

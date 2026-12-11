@@ -1745,6 +1745,8 @@ def main():
     parser.add_argument("--wallpaper", help="wallpaper path or file:// URI; derive the palette from its colors")
     parser.add_argument("--tint", type=float, default=0.5,
                         help="wallpaper colour strength slider, 0..1 (default 0.5 = original strength, 1 = double; only used with --wallpaper)")
+    parser.add_argument("--blur", action="store_true",
+                        help="coloured blur: translucent palette surfaces + backdrop-filter on Shell/GTK4 surfaces")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2008,6 +2010,47 @@ def main():
         _ansi2 = term.get("Color2") if term else None
         _ansi3 = term.get("Color3") if term else None
         tweak_headerbar_colors(out, _hb, _ansi1, _ansi2, _ansi3)
+
+    if args.blur:
+        # Coloured blur everywhere the theme paints (not the wallpaper):
+        # surfaces become translucent versions of their palette colours
+        # with a saturated backdrop blur where the toolkit honours it
+        # (GTK >= 4.22 backdrop-filter; St may ignore the property on
+        # some Shell versions, leaving the translucent glass look).
+        with open(os.path.join(out, "gtk-4.0", "gtk.css"), "a",
+                  encoding="utf-8") as handle:
+            handle.write(
+                "\n/* ThemeDeck coloured blur (opt-in) */\n"
+                "window.background,\nwindow.background.csd {\n"
+                "  background-color: color-mix(in srgb, @window_bg_color 82%, transparent);\n"
+                "  backdrop-filter: blur(20px) saturate(160%);\n}\n"
+                "headerbar,\n.adw-header-bar {\n"
+                "  background-color: color-mix(in srgb, @headerbar_bg_color 82%, transparent);\n"
+                "  backdrop-filter: blur(20px) saturate(160%);\n}\n"
+                ".navigation-sidebar,\n.sidebar {\n"
+                "  background-color: color-mix(in srgb, @sidebar_bg_color 84%, transparent);\n"
+                "  backdrop-filter: blur(20px) saturate(160%);\n}\n"
+                "popover > contents,\ndialog,\nmessagedialog {\n"
+                "  background-color: color-mix(in srgb, @popover_bg_color 86%, transparent);\n"
+                "  backdrop-filter: blur(24px) saturate(160%);\n}\n")
+        if is_light:
+            _blur_rgb = parse_hex(colors["bg"])
+        elif term and term.get("Background"):
+            _blur_rgb = parse_hex(term["Background"])
+        else:
+            _blur_rgb = (30, 34, 41)
+        _r, _g, _b = _blur_rgb
+        with open(os.path.join(out, "theme", "gnome-shell",
+                               "gnome-shell.css"), "a",
+                  encoding="utf-8") as handle:
+            handle.write(
+                "\n/* ThemeDeck coloured blur (opt-in) */\n"
+                f"#panel {{ background-color: rgba({_r},{_g},{_b},0.78); "
+                "backdrop-filter: blur(20px) saturate(160%); }\n"
+                f".popup-menu-content, .quick-settings, .modal-dialog, "
+                f".app-folder-dialog {{ background-color: "
+                f"rgba({_r},{_g},{_b},0.85); "
+                "backdrop-filter: blur(24px) saturate(160%); }\n")
 
     ensure_firefox_contrast(out, values["accent_fg"])
 

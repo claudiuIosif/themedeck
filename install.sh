@@ -592,6 +592,7 @@ NAME=""
 PALETTE=""
 WALLPAPER=""
 TINT=""
+BLUR=""
 WITH_EXTENSION=1
 AUTO_INSTALL_USER_THEME=1
 RESTART_APPS=0
@@ -613,6 +614,8 @@ while [[ $# -gt 0 ]]; do
     --palette)      PALETTE="${2:-}"; shift 2 ;;
     --wallpaper)    WALLPAPER="${2:-}"; shift 2 ;;
     --tint)         TINT="${2:-}"; shift 2 ;;
+    --blur)         BLUR=1; shift ;;
+    --no-blur)      BLUR=0; shift ;;
     --with-extension) WITH_EXTENSION=1; shift ;;
     --no-extension)   WITH_EXTENSION=0; shift ;;
     --install-user-theme)    AUTO_INSTALL_USER_THEME=1; shift ;;
@@ -693,6 +696,9 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -n "$PALETTE" ]] && RENDER_ARGS+=(--palette "$PALETTE")
 [[ -n "$WALLPAPER" ]] && RENDER_ARGS+=(--wallpaper "$WALLPAPER")
 [[ -n "$WALLPAPER" && -n "$TINT" ]] && RENDER_ARGS+=(--tint "$TINT")
+# Coloured blur opt-in: CLI flag wins, then the extension's env setting.
+[[ -z "$BLUR" && -n "${THEMEDECK_BLUR:-}" ]] && BLUR="$THEMEDECK_BLUR"
+[[ "$BLUR" == 1 ]] && RENDER_ARGS+=(--blur)
 # Generating the icon set is the slowest render step; skip it entirely
 # when the icons component is not selected. Guarded: a partially updated
 # checkout (new install.sh, old render.py) must not pass unknown flags.

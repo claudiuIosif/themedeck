@@ -73,10 +73,10 @@
       <summary>Wallpaper colour strength</summary>
       <description>How strongly the wallpaper colours tint the generated surfaces (0 = neutral grey, 0.5 = original strength, 1 = double saturation).</description>
     </key>
-    <key name="wallpaper-blur" type="b">
+    <key name="theme-blur" type="b">
       <default>false</default>
-      <summary>Blur the wallpaper background</summary>
-      <description>With wallpaper mode on, use a softly blurred copy of the wallpaper as the desktop background. Colours are preserved; only detail is softened. Turning it off restores the original wallpaper.</description>
+      <summary>Coloured blur on theme surfaces</summary>
+      <description>Make Shell/GTK4 surfaces (panel, menus, windows, sidebars, popovers) translucent with a saturated backdrop blur, keeping the palette colours. Needs GTK 4.22+ for real backdrop blur; apps must restart.</description>
     </key>
     <key name="last-theme" type="s">
       <default>'Breath Silverfox'</default>
