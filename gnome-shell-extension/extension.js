@@ -1126,10 +1126,11 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _blurRadius() {
-        // Capped at 20px: native panel/popup actors re-blur their area
-        // on every repaint (llvmpipe on VMs), and past ~20px the extra
-        // radius is invisible cost. GTK window blur caps at 24px in CSS.
-        return Math.round(2 + prefDouble(this._prefs, 'blur-intensity', 0.5) * 18);
+        // Capped at 48px: native panel/popup actors re-blur their area
+        // on every repaint (llvmpipe on VMs); past ~48px the extra
+        // radius is invisible cost. GTK window blur caps at 64px in CSS
+        // (32px on software renderers via --perf-cap).
+        return Math.round(2 + prefDouble(this._prefs, 'blur-intensity', 0.5) * 46);
     }
 
     _syncBlurActorGeometry(blurActor, target) {
