@@ -1084,17 +1084,39 @@ export default class ThemeDeckExtension extends Extension {
     // tint from the shell theme sits on top of it. Every failure path
     // degrades to no actor (translucent CSS look only).
     _makeNativeBlurEffect(radius) {
+        // GNOME 51 renamed the enum to Shell.BlurMode (BACKGROUND/ACTOR)
+        // and the property to `radius`; older shells used other names.
+        // A wrong guess here used to silently produce an ACTOR-mode,
+        // radius-0 (invisible) effect - hence no blur anywhere despite
+        // the actors existing. Try the spellings, then force the real
+        // values through the setters after construction.
+        const modeBg = Shell.BlurMode?.BACKGROUND ?? Shell.BlurEffectMode?.BACKGROUND;
         const attempts = [];
-        try {
-            attempts.push({ mode: Shell.BlurEffectMode?.BACKGROUND, radius, brightness: 1.0 });
-        } catch (e) {
-            /* older Shell without BlurEffectMode */
-        }
+        if (modeBg !== undefined)
+            attempts.push({ mode: modeBg, radius, brightness: 1.0 });
+        attempts.push({ radius, brightness: 1.0 });
         attempts.push({ blur_radius: radius, brightness: 1.0 });
         attempts.push({ sigma: Math.max(1, radius / 2), brightness: 1.0 });
         for (const props of attempts) {
             try {
-                return new Shell.BlurEffect(props);
+                const effect = new Shell.BlurEffect(props);
+                try {
+                    if (modeBg !== undefined)
+                        effect.mode = modeBg;
+                } catch (e) {
+                    /* setter absent on this Shell */
+                }
+                try {
+                    effect.radius = radius;
+                } catch (e) {
+                    /* older property spelling: constructor already set it */
+                }
+                try {
+                    effect.brightness = 1.0;
+                } catch (e) {
+                    /* optional */
+                }
+                return effect;
             } catch (e) {
                 /* try the next property spelling */
             }
