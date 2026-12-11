@@ -584,6 +584,7 @@ export default class ThemeDeckExtension extends Extension {
                         if (!this._indicator)
                             return;
                         this._syncPanelBlur();
+                        this._trackPopupMenusBlur();
                         if (this._wallpaperMode)
                             this._applyWallpaper();
                         else if (this._current?.terminal)
@@ -608,6 +609,7 @@ export default class ThemeDeckExtension extends Extension {
                                 if (gen !== this._enableGen || !this._indicator)
                                     return GLib.SOURCE_REMOVE;
                                 this._syncPanelBlur();
+                                this._refreshPopupBlurs();
                                 if (this._wallpaperMode)
                                     this._applyWallpaper();
                                 else if (this._current?.terminal)
@@ -733,6 +735,7 @@ export default class ThemeDeckExtension extends Extension {
             });
 
         this._syncPanelBlur();
+        this._trackPopupMenusBlur();
 
         // A real disable ran uninstall.sh --keep-state and restored the default
         // GNOME theme; re-enabling the extension should bring the stored theme
@@ -863,6 +866,7 @@ export default class ThemeDeckExtension extends Extension {
             }
         }
         this._teardownPanelBlur();
+        this._teardownPopupBlurs();
         if (this._endSessionId) {
             try {
                 Gio.DBus.session.signal_unsubscribe(this._endSessionId);
@@ -1080,9 +1084,7 @@ export default class ThemeDeckExtension extends Extension {
         if (!prefBool(this._prefs, 'theme-blur', false) || !Main.panel)
             return;
         try {
-            const radius = Math.round(
-                2 + prefDouble(this._prefs, 'blur-intensity', 0.5) * 62);
-            const effect = this._makeNativeBlurEffect(radius);
+            const effect = this._makeNativeBlurEffect(this._blurRadius());
             if (!effect)
                 return;
             const actor = new Clutter.Actor({
@@ -1106,17 +1108,155 @@ export default class ThemeDeckExtension extends Extension {
         }
     }
 
-    _syncPanelBlurGeometry() {
-        if (!this._panelBlurActor || !Main.panel)
+    _blurRadius() {
+        return Math.round(2 + prefDouble(this._prefs, 'blur-intensity', 0.5) * 62);
+    }
+
+    _syncBlurActorGeometry(blurActor, target) {
+        if (!blurActor || !target)
             return;
         try {
-            const [x, y] = Main.panel.get_transformed_position();
-            const box = Main.panel.get_allocation_box();
-            this._panelBlurActor.set_position(x, y);
-            this._panelBlurActor.set_size(box.x2 - box.x1, box.y2 - box.y1);
+            const [x, y] = target.get_transformed_position();
+            const box = target.get_allocation_box();
+            blurActor.set_position(x, y);
+            blurActor.set_size(box.x2 - box.x1, box.y2 - box.y1);
         } catch (e) {
-            /* panel gone */
+            /* target gone */
         }
+    }
+
+    _syncPanelBlurGeometry() {
+        this._syncBlurActorGeometry(this._panelBlurActor, Main.panel);
+    }
+
+    // Same BACKGROUND-mode blur actor behind every panel popup menu
+    // (calendar/notifications, quick settings, ThemeDeck's own menu,
+    // system indicators): created on open, destroyed on close,
+    // geometry-synced while open. Menus present at enable time are
+    // tracked; anything failing here just leaves the CSS translucency.
+    _trackPopupMenusBlur() {
+        try {
+            const area = Main.panel?.statusArea;
+            if (!area)
+                return;
+            if (!this._popupBlurMenus)
+                this._popupBlurMenus = new Map();
+            for (const entry of Object.values(area)) {
+                const menu = entry?.menu || entry?._menu;
+                if (menu?.actor && menu.connect &&
+                    !this._popupBlurMenus.has(menu))
+                    this._trackOnePopupBlur(menu);
+            }
+        } catch (e) {
+            logError(e);
+        }
+    }
+
+    _trackOnePopupBlur(menu) {
+        const entry = { menu, actor: null, allocId: 0, openId: 0, retried: false };
+        try {
+            entry.openId = menu.connect('open-state-changed', (_m, open) => {
+                if (open)
+                    this._showPopupBlur(entry);
+                else
+                    this._hidePopupBlur(entry);
+            });
+            this._popupBlurMenus.set(menu, entry);
+        } catch (e) {
+            logError(e);
+        }
+    }
+
+    _showPopupBlur(entry) {
+        this._hidePopupBlur(entry);
+        if (!prefBool(this._prefs, 'theme-blur', false))
+            return;
+        const menu = entry.menu;
+        try {
+            const parent = menu.actor.get_parent();
+            if (!parent) {
+                if (!entry.retried) {
+                    entry.retried = true;
+                    GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                        entry.retried = false;
+                        if (menu.isOpen)
+                            this._showPopupBlur(entry);
+                        return GLib.SOURCE_REMOVE;
+                    });
+                }
+                return;
+            }
+            const effect = this._makeNativeBlurEffect(this._blurRadius());
+            if (!effect)
+                return;
+            const actor = new Clutter.Actor({
+                name: 'themedeck-popup-blur', reactive: false,
+            });
+            actor.add_effect(effect);
+            parent.insert_child_below(actor, menu.actor);
+            entry.actor = actor;
+            this._syncBlurActorGeometry(actor, menu.actor);
+            entry.allocId = menu.actor.connect('allocation-changed',
+                () => this._syncBlurActorGeometry(entry.actor, menu.actor));
+            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._syncBlurActorGeometry(entry.actor, menu.actor);
+                return GLib.SOURCE_REMOVE;
+            });
+        } catch (e) {
+            logError(e);
+            entry.actor = null;
+        }
+    }
+
+    _hidePopupBlur(entry) {
+        if (entry.allocId) {
+            try {
+                entry.menu.disconnect(entry.allocId);
+            } catch (e) {
+                /* menu gone */
+            }
+            entry.allocId = 0;
+        }
+        if (entry.actor) {
+            try {
+                entry.actor.destroy();
+            } catch (e) {
+                /* already gone */
+            }
+            entry.actor = null;
+        }
+    }
+
+    _refreshPopupBlurs() {
+        if (!this._popupBlurMenus)
+            return;
+        for (const entry of this._popupBlurMenus.values()) {
+            if (entry.actor) {
+                try {
+                    if (entry.menu.isOpen)
+                        this._showPopupBlur(entry);
+                } catch (e) {
+                    /* menu gone */
+                }
+            }
+        }
+    }
+
+    _teardownPopupBlurs() {
+        if (!this._popupBlurMenus)
+            return;
+        for (const entry of this._popupBlurMenus.values()) {
+            this._hidePopupBlur(entry);
+            if (entry.openId) {
+                try {
+                    entry.menu.disconnect(entry.openId);
+                } catch (e) {
+                    /* menu gone */
+                }
+                entry.openId = 0;
+            }
+        }
+        this._popupBlurMenus.clear();
     }
 
     _teardownPanelBlur() {
