@@ -625,23 +625,21 @@ export default class ThemeDeckExtension extends Extension {
             y_expand: true,
             style: 'max-height:75vh; background-color:transparent; border:none; box-shadow:none;',
         });
-        // GNOME 51 removed St.BoxLayout:vertical in favour of :orientation.
-        let wrapper;
+        // Cross-version construction: GNOME 51 removed the `vertical`
+        // constructor property, and `orientation` as a constructor
+        // property only exists on newer St.BoxLayout. Build plain, then
+        // set the layout manager's orientation (present in all versions);
+        // fall back to the legacy property, then to a plain container.
+        let wrapper = new St.BoxLayout({
+            x_expand: true,
+            style_class: 'popup-menu-content themedeck-wrapper',
+        });
         try {
-            wrapper = new St.BoxLayout({
-                x_expand: true,
-                orientation: Clutter.Orientation.VERTICAL,
-                style_class: 'popup-menu-content themedeck-wrapper',
-            });
+            wrapper.layout_manager.orientation = Clutter.Orientation.VERTICAL;
         } catch (e) {
             try {
-                wrapper = new St.BoxLayout({
-                    x_expand: true,
-                    vertical: true,
-                    style_class: 'popup-menu-content themedeck-wrapper',
-                });
+                wrapper.vertical = true;
             } catch (e2) {
-                // Very old/new St without either spelling: plain container.
                 wrapper = new St.Bin({ x_expand: true });
             }
         }
