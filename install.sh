@@ -754,6 +754,7 @@ if component_enabled shell || component_enabled gtk; then
   fi
   if [[ $_theme_current -eq 1 ]] && component_enabled gtk; then
     diff -qr "$STAGE/theme/gtk-3.0" "$THEME_DIR/gtk-3.0" >/dev/null 2>&1 || _theme_current=0
+    cmp -s "$STAGE/gtk-4.0/gtk.css" "$THEME_DIR/gtk-4.0/gtk.css" 2>/dev/null || _theme_current=0
   fi
   if [[ $_theme_current -eq 1 && -d "$THEME_DIR" ]]; then
     log "2/16  GNOME Shell + GTK3 theme ($THEME) - already up to date"
@@ -768,6 +769,11 @@ if component_enabled shell || component_enabled gtk; then
     if component_enabled gtk; then
       mkdir -p "$THEME_DIR/gtk-3.0"
       cp -a "$STAGE/theme/gtk-3.0/." "$THEME_DIR/gtk-3.0/"
+      # Mutter's SSD titlebar (framed windows like Electron on Linux) is
+      # styled from the GTK4 side of the metatheme; without gtk-4.0/ here it
+      # falls back to the default Adwaita grey gradient.
+      mkdir -p "$THEME_DIR/gtk-4.0"
+      cp -a "$STAGE/gtk-4.0/gtk.css" "$THEME_DIR/gtk-4.0/gtk.css"
     fi
     # index.theme belongs to the metatheme as a whole: refresh it whenever
     # either face is applied.

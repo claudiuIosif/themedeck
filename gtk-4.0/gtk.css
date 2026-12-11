@@ -222,7 +222,12 @@ headerbar,
 window > headerbar,
 .adw-header-bar,
 .navigation-sidebar,
-window > .navigation-sidebar {
+window > .navigation-sidebar,
+/* Mutter SSD titlebars are styled through the GTK3 theme, but keep the
+   same selectors here for GTK4-based decoration contexts. */
+window.ssd headerbar.titlebar,
+decoration.ssd,
+window.ssd decoration {
   background-color: #3A4049;
   color: #FFFFFF;
 }

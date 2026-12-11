@@ -73,7 +73,7 @@ path_matches_only() {
     *,shell,*)   [[ "$p" == *"/themes/"*"/gnome-shell/"* || "$p" == *"/themes/"*"/index.theme" ]] && return 0 ;;
   esac
   case ",$ONLY," in
-    *,gtk,*)     [[ "$p" == *"/gtk-4.0/"* || "$p" == *"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-3.0/"* ]] && return 0 ;;
+    *,gtk,*)     [[ "$p" == *"/gtk-4.0/"* || "$p" == *"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-4.0/"* ]] && return 0 ;;
   esac
   case ",$ONLY," in
     *,icons,*)   [[ "$p" == *"/icons/"* ]] && return 0 ;;

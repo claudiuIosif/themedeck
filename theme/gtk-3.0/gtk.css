@@ -47,7 +47,15 @@ headerbar,
 headerbar.titlebar,
 .titlebar,
 window.csd > headerbar,
-window.csd > .titlebar {
+window.csd > .titlebar,
+/* Server-side decorations (Mutter SSD for framed windows, e.g. Electron
+   apps on Linux): without these selectors Mutter falls back to its default
+   Adwaita grey gradient, ignoring the theme entirely. */
+window.ssd headerbar.titlebar,
+headerbar.titlebar.ssd,
+decoration,
+decoration.ssd,
+window.ssd decoration {
   background-color: @headerbar_bg_color;
   color: @headerbar_fg_color;
   border-color: @headerbar_border_color;
@@ -56,7 +64,9 @@ window.csd > .titlebar {
 
 headerbar:backdrop,
 headerbar.titlebar:backdrop,
-.titlebar:backdrop {
+.titlebar:backdrop,
+window.ssd headerbar.titlebar:backdrop,
+decoration:backdrop {
   background-color: @headerbar_backdrop_color;
   color: rgba(255, 255, 255, 0.7);
 }
