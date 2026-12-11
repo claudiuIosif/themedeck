@@ -842,7 +842,7 @@ export default class ThemeDeckExtension extends Extension {
         // harmless where only one exists; fall back to a plain container.
         let wrapper = new St.BoxLayout({
             x_expand: true,
-            style_class: 'popup-menu-content themedeck-wrapper',
+            style_class: 'popup-menu-content themedeck-wrapper bms-popup-blur-target',
         });
         let oriented = false;
         try {
@@ -862,7 +862,7 @@ export default class ThemeDeckExtension extends Extension {
                 wrapper.vertical = true;
                 oriented = true;
             } catch (e) {
-                wrapper = new St.Bin({ x_expand: true });
+                wrapper = new St.Bin({ x_expand: true, style_class: 'popup-menu-content themedeck-wrapper bms-popup-blur-target' });
             }
         }
         const box = menu.box;
