@@ -342,15 +342,19 @@ configure_blur_my_shell() {
   gsettings set "$S.panel" override-background false 2>/dev/null || true
   gsettings set "$S.panel" customize true 2>/dev/null || true
   gsettings set "$S.panel" sigma "$sigma" 2>/dev/null || true
-  gsettings set "$S.panel" brightness 0.6 2>/dev/null || true
-  # Popups: BMS override only adds corner radius there; the theme
-  # background (translucent palette colour) is preserved.
+  gsettings set "$S.panel" brightness 1.0 2>/dev/null || true
+  # Popups: override OFF. With it on, BMS puts a
+  # bms-popup-background-transparent class on uiGroup whose
+  # background:transparent !important outranks the theme tint
+  # (higher specificity), leaving black popup surfaces; off
+  # keeps the theme background over the BMS blur actor.
   gsettings set "$S.popup" blur true 2>/dev/null || true
   gsettings set "$S.popup" blur-quick-settings true 2>/dev/null || true
   gsettings set "$S.popup" blur-calendar true 2>/dev/null || true
   gsettings set "$S.popup" blur-menus true 2>/dev/null || true
   gsettings set "$S.popup" blur-notifications true 2>/dev/null || true
   gsettings set "$S.popup" sigma "$sigma" 2>/dev/null || true
+  gsettings set "$S.popup" override-background false 2>/dev/null || true
   gsettings set "$S.dash-to-dock" blur true 2>/dev/null || true
   gsettings set "$S.dash-to-dock" override-background false 2>/dev/null || true
   # Application windows: static (wallpaper) blur behind every
@@ -362,6 +366,15 @@ configure_blur_my_shell() {
   gsettings set "$S.applications" blur-menus true 2>/dev/null || true
   gsettings set "$S.applications" sigma "$sigma" 2>/dev/null || true
   gsettings set "$S.applications" opacity "$opacity" 2>/dev/null || true
+  # Default pipeline darkens the backdrop (brightness 0.6); at
+  # 1.0 the blurred backdrop keeps its true colours under the
+  # theme tint instead of reading black.
+  local _pipes
+  _pipes="$(gsettings get "$S" pipelines 2>/dev/null || true)"
+  if [[ -n "$_pipes" ]]; then
+    _pipes="${_pipes/0.59999999999999998/1.0}"
+    gsettings set "$S" pipelines "$_pipes" 2>/dev/null || true
+  fi
   if [[ -n "$_prev_schema" ]]; then
     export GSETTINGS_SCHEMA_DIR="$_prev_schema"
   else

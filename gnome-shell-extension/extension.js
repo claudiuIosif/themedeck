@@ -2013,7 +2013,20 @@ export default class ThemeDeckExtension extends Extension {
         const { item, c } = entry;
         const bg = state === 'hover' ? entry.hoverBg
             : state === 'active' ? entry.activeBg : c.bg;
-        item.style = `background-color:${bg}; color:${c.fg};`;
+        // With blur on, rows keep their palette hue but go
+        // translucent so the blurred backdrop (BMS) shows through
+        // the menu instead of solid colour blocks.
+        let bgStyle = bg;
+        if (prefBool(this._prefs, 'theme-blur', false) &&
+            prefDouble(this._prefs, 'blur-intensity', 0.5) >= 0.08) {
+            const m = /^#([0-9a-f]{6})$/i.exec(bg);
+            if (m) {
+                const n = parseInt(m[1], 16);
+                const a = state === 'normal' ? 0.55 : 0.70;
+                bgStyle = `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+            }
+        }
+        item.style = `background-color:${bgStyle}; color:${c.fg};`;
         item.label.style = `color:${c.fg};`;
         if (item._ornamentIcon)
             item._ornamentIcon.style = `color:${c.fg};`;
