@@ -72,7 +72,7 @@ The installer checks which schemas and keys exist before writing them, so an old
 | GNOME Shell theme | Targeted at **GNOME 49–51** (work in progress; some widgets may still be off on specific versions) |
 | GTK4 / libadwaita | GTK 4.16+ (best effort) |
 | GTK3 | GTK 3 (best effort) |
-| Icons | Not shipped in this MIT-clean repo; ThemeDeck generates a best-effort folder/icon recolor from the active icon theme |
+| Icons | Not shipped in this MIT-clean repo; ThemeDeck copies the icon set active for the user and recolours only its folder/place icons (SVG and PNG) to the theme accent |
 | GNOME settings | `accent-color` / `color-scheme` handled when available; missing keys are skipped with a warning |
 | qBittorrent | v5 plain theme folder |
 | Firefox / VS Code | Recent releases (best effort) |

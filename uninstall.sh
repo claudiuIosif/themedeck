@@ -94,6 +94,9 @@ path_matches_only() {
     *,qbittorrent,*) [[ "$p" == *"/qBittorrent/"* ]] && return 0 ;;
   esac
   case ",$ONLY," in
+    *,ptyxis,*)  [[ "$p" == *"/org.gnome.Ptyxis/palettes/"* ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
     *,flatpak,*) [[ "$p" == *"/flatpak/overrides/"* ]] && return 0 ;;
   esac
   case ",$ONLY," in

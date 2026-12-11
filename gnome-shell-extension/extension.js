@@ -740,6 +740,9 @@ export default class ThemeDeckExtension extends Extension {
             this._prefs?.disconnect(this._hideIconId);
             this._hideIconId = 0;
         }
+        for (const id of this._componentSyncIds || [])
+            this._prefs?.disconnect(id);
+        this._componentSyncIds = [];
         if (this._hideMonitor) {
             if (this._hideMonitorId)
                 this._hideMonitor.disconnect(this._hideMonitorId);
@@ -879,16 +882,27 @@ export default class ThemeDeckExtension extends Extension {
         // Quick access to the same selection exposed in Preferences.
         if (this._prefs) {
             const submenu = new PopupMenu.PopupSubMenuMenuItem('Apply to', true);
+            if (!this._componentSyncIds)
+                this._componentSyncIds = [];
             for (const [key, label] of COMPONENTS) {
                 const item = new PopupMenu.PopupMenuItem(label);
                 const sync = () => item.setOrnament(
                     prefBool(this._prefs, key, true)
                         ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
                 sync();
+                // Stay in sync when Preferences flips the same key.
+                const syncId = this._prefs.connect('changed::' + key, sync);
+                this._componentSyncIds.push(syncId);
                 item.connect('activate', () => {
                     try {
-                        this._prefs.set_boolean(key, !this._prefs.get_boolean(key));
+                        const shortKey = key.replace(/^apply-/, '');
+                        const on = !prefBool(this._prefs, key, true);
+                        prefSetBool(this._prefs, key, on);
                         sync();
+                        // Actually apply/restore the component (Preferences
+                        // toggles do the same); flipping the checkmark alone
+                        // used to change nothing until the next full apply.
+                        this._setComponentEnabled(shortKey, label, on);
                     } catch (e) {
                         logError(e);
                     }
@@ -1023,7 +1037,7 @@ export default class ThemeDeckExtension extends Extension {
         }
     }
 
-    _apply(theme, fromPicker = false) {
+    _apply(theme, fromPicker = false, only = null) {
         if (!this._indicator || !this._accentSettings)
             return;
         if (this._busy) {
@@ -1050,7 +1064,7 @@ export default class ThemeDeckExtension extends Extension {
             if (accentHex)
                 argv.push('--accent-hex', accentHex, '--name', 'GNOME');
         }
-        this._runInstall(argv, theme);
+        this._runInstall(argv, theme, only ? { only } : {});
     }
 
     _currentWallpaperUri() {
@@ -1159,7 +1173,7 @@ export default class ThemeDeckExtension extends Extension {
             this._apply(state.lastTheme);
     }
 
-    _applyWallpaper() {
+    _applyWallpaper(only = null) {
         if (this._busy) {
             this._pendingWallpaperApply = true;
             this._pendingTheme = null;
@@ -1176,10 +1190,45 @@ export default class ThemeDeckExtension extends Extension {
         const accentHex = accentName ? ACCENT_HEX[accentName] : null;
         if (accentHex)
             argv.push('--accent-hex', accentHex, '--name', 'GNOME');
-        this._runInstall(argv, 'Wallpaper');
+        this._runInstall(argv, 'Wallpaper', only ? { only } : {});
     }
 
-    _runInstall(argv, label) {
+    // Panel-menu "Apply to" toggles, mirroring Preferences: ON installs just
+    // that component, OFF restores just that component (uninstall --only).
+    _setComponentEnabled(shortKey, label, on) {
+        if (on) {
+            if (this._wallpaperMode)
+                this._applyWallpaper([shortKey]);
+            else if (this._current.terminal)
+                this._apply(this._current.terminal, false, [shortKey]);
+            else
+                Main.notify('ThemeDeck', 'No theme applied yet — pick one first.');
+            return;
+        }
+        const uninstallArgv = [GLib.build_filenamev([repoPath(), 'uninstall.sh']),
+            '--only=' + shortKey, '--keep-state'];
+        if (shortKey === 'extension') {
+            // Detached on purpose: the uninstaller disables this extension,
+            // and disable() force-exits the tracked installer process. The
+            // uninstaller writes skip-restore-once before disabling us, so
+            // disable() will not schedule a full restore on top of this.
+            try {
+                Gio.Subprocess.new(uninstallArgv, Gio.SubprocessFlags.NONE);
+                Main.notify('ThemeDeck', label + ' restoring…');
+            } catch (e) {
+                logError(e);
+            }
+            return;
+        }
+        this._runInstall(uninstallArgv, label + ' restored',
+            { forceArgv: uninstallArgv });
+    }
+
+    // opts.only: run the installer for these components only (panel-menu
+    // component toggles), instead of the full UI selection.
+    // opts.forceArgv: run this argv verbatim (component restore via
+    // uninstall.sh --only=...), bypassing the empty-selection logic.
+    _runInstall(argv, label, opts = {}) {
         // Never run two installers at once: they share the stage dir and the
         // state files. Queue the request for the completion callback instead.
         if (this._busy) {
@@ -1214,9 +1263,14 @@ export default class ThemeDeckExtension extends Extension {
         const isNone = Array.isArray(selectedList) && selectedList.length === 0;
 
         // Empty selection means "restore default theme" (like uninstall.sh).
+        const isUninstallRun = !!opts.forceArgv;
         let runArgv = argv;
-        if (isNone) {
+        if (isUninstallRun) {
+            runArgv = opts.forceArgv;
+        } else if (isNone) {
             runArgv = [GLib.build_filenamev([repoPath(), 'uninstall.sh']), '--keep-state'];
+        } else if (opts.only) {
+            env.push('THEMEDECK_APPLY=' + opts.only.join(','));
         } else if (selectedList) {
             env.push('THEMEDECK_APPLY=' + selectedList.join(','));
         }
@@ -1269,7 +1323,7 @@ export default class ThemeDeckExtension extends Extension {
             this._lastColorScheme = this._accentSettings?.get_string('color-scheme')
                 ?? this._lastColorScheme;
 
-            if (!isNone && ok && this._current.theme && this._accentSettings) {
+            if (!isNone && !isUninstallRun && ok && this._current.theme && this._accentSettings) {
                 // Re-assert after the installer's toggle so a race with the
                 // Shell stylesheet reload cannot leave the default theme.
                 try {
@@ -1297,7 +1351,11 @@ export default class ThemeDeckExtension extends Extension {
             if (this._indicator) {
                 this._updateCurrent();
                 const parts = (selected || []).join(', ') || 'none';
-                if (isNone) {
+                if (isUninstallRun) {
+                    Main.notify('ThemeDeck', ok
+                        ? label + '.'
+                        : 'Restore failed: ' + output.slice(-200));
+                } else if (isNone) {
                     Main.notify('ThemeDeck', ok
                         ? 'Restored to default GNOME theme.'
                         : 'Restore failed: ' + output.slice(-200));
@@ -1340,9 +1398,12 @@ export default class ThemeDeckExtension extends Extension {
             this._pendingWallpaperApply = false;
             this._pendingTheme = null;
             this._pendingThemeFromPicker = false;
-            if (!isNone && this._indicator &&
-                (accentChanged || schemeChanged || tintChanged ||
-                 wallpaperChanged || pendingTheme)) {
+            // A component restore must not be undone by the queued-change
+            // reapply below; only an explicit theme pick queued during the
+            // restore still applies (with the then-current selection).
+            if (this._indicator && (pendingTheme ||
+                (!isNone && !isUninstallRun &&
+                 (accentChanged || schemeChanged || tintChanged || wallpaperChanged)))) {
                 this._expectedAccent = pendingAccent ?? this._expectedAccent;
                 this._lastColorScheme = pendingScheme ?? this._lastColorScheme;
                 if (pendingTheme)

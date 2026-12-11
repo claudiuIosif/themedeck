@@ -643,6 +643,12 @@ def recolor_tree(out_dir, mapping):
                     name.lower().endswith(binary):
                 continue
             path = os.path.join(folder, name)
+            # The generated icon theme manages its own colours (only folder
+            # icons are tinted, inside generate_icon_theme_from_system).
+            # Running the palette replacements over it used to recolour
+            # printers, mimetypes and other non-folder icons as a side effect.
+            if os.path.relpath(path, out_dir).startswith('icons' + os.sep):
+                continue
             if os.path.islink(path):
                 continue
             try:
@@ -1070,6 +1076,7 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
         "folder-documents.svg", "folder-download.svg", "folder-downloads.svg",
         "folder-music.svg", "folder-pictures.svg", "folder-videos.svg",
         "folder-templates.svg", "folder-publicshare.svg", "folder-favorites.svg",
+        "folder-drag-accept.svg",
         "user-home.svg", "user-home-open.svg", "user-desktop.svg",
         "user-documents.svg", "user-downloads.svg", "user-pictures.svg",
         "user-music.svg", "user-videos.svg",
@@ -1090,6 +1097,67 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
                 text = text.replace(token, value)
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(text)
+
+    # Raster folder icons (16x16/places/folder.png in Adwaita-style sets,
+    # per-size PNGs in Papirus-style sets) must match the recoloured SVGs:
+    # shift the hue of saturated pixels to the accent, keeping lightness -
+    # the same trade the SVG pairs make. Only folder icons, only in places/.
+    folder_png_stems = {name[:-4] for name in folder_icons} | {
+        "folder-bookmarks", "inode-directory"}
+    for folder, _dirs, files in os.walk(dst):
+        if os.path.basename(folder) != "places":
+            continue
+        for name in files:
+            if not name.endswith(".png") or name[:-4] not in folder_png_stems:
+                continue
+            path = os.path.join(folder, name)
+            if os.path.islink(path):
+                continue
+            _recolor_png(path, accent_hex)
+    return True
+
+
+def _recolor_png(path, accent_hex):
+    """Shift saturated pixels of a PNG toward the accent hue, keeping L."""
+    try:
+        import gi
+        gi.require_version('GdkPixbuf', '2.0')
+        from gi.repository import GdkPixbuf, GLib
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file(path)
+    except Exception:
+        return False
+    channels = pixbuf.get_n_channels()
+    stride = pixbuf.get_rowstride()
+    width, height = pixbuf.get_width(), pixbuf.get_height()
+    has_alpha = pixbuf.get_has_alpha()
+    data = bytearray(pixbuf.get_pixels())
+    ah, _al, ash = colorsys.rgb_to_hls(*(c / 255 for c in parse_hex(accent_hex)))
+    target_sat = min(max(ash, 0.35), 0.85)
+    changed = False
+    for y in range(height):
+        base = y * stride
+        for x in range(width):
+            off = base + x * channels
+            if channels >= 4 and data[off + 3] == 0:
+                continue
+            r, g, b = data[off], data[off + 1], data[off + 2]
+            _h, lightness, sat = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+            if sat < 0.10:
+                continue
+            nr, ng, nb = colorsys.hls_to_rgb(ah, lightness, target_sat)
+            data[off] = int(round(nr * 255))
+            data[off + 1] = int(round(ng * 255))
+            data[off + 2] = int(round(nb * 255))
+            changed = True
+    if not changed:
+        return False
+    try:
+        out = GdkPixbuf.Pixbuf.new_from_bytes(
+            GLib.Bytes(bytes(data)), GdkPixbuf.Colorspace.RGB,
+            has_alpha, 8, width, height, stride)
+        out.savev(path, 'png', [], [])
+    except Exception:
+        return False
     return True
 
 
