@@ -1266,8 +1266,8 @@ PY
       if ptyxis_has_palette "$TERMINAL" && [[ "$has_dual" != "yes" ]] && \
          { [[ "$BLUR" != 1 ]] || [[ ! -f "$STAGE/palettes/$TERMINAL.palette" ]]; }; then
         :  # built into Ptyxis and our version adds nothing: just select it
-        # (with blur on, the stage palette carries Background alpha and
-        # must be copied instead so the terminal surface blurs too)
+        # (terminal translucency comes from the profile opacity key
+        # below, not from the palette file)
       else
         PTYXIS_NAME="$TERMINAL (Themes)"
         mkdir -p "$PDIR"
@@ -1307,6 +1307,33 @@ PY
       gsettings set "$schema" palette "$PTYXIS_NAME" 2>/dev/null || \
         warn "could not set Ptyxis palette for profile $uuid"
     done
+    # Terminal translucency for blur via Ptyxis' own per-profile
+    # opacity key (palette stays opaque #RRGGBB: 8-digit alpha in
+    # the palette file broke palette loading). Save the pre-theme
+    # opacity once; set it from the blur intensity while blur is
+    # on, restore it when blur is off.
+    if [[ ! -f "$STATE/ptyxis-opacity-prev.txt" ]]; then
+      : > "$STATE/ptyxis-opacity-prev.txt"
+      for uuid in $UUIDS; do
+        schema="org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/"
+        oldop="$(gsettings get "$schema" opacity 2>/dev/null || true)"
+        printf '%s|%s\n' "$uuid" "$oldop" >> "$STATE/ptyxis-opacity-prev.txt"
+      done
+    fi
+    _bi="${BLUR_INTENSITY:-0.5}"
+    if [[ "$BLUR" == 1 ]] && awk -v i="$_bi" 'BEGIN { exit !(i >= 0.08) }' 2>/dev/null; then
+      _op="$(awk -v i="$_bi" 'BEGIN { v = 1 - 0.55 * i; if (v < 0.45) v = 0.45; printf "%.2f", v }')"
+      for uuid in $UUIDS; do
+        gsettings set "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
+          opacity "$_op" 2>/dev/null || true
+      done
+    elif [[ -f "$STATE/ptyxis-opacity-prev.txt" ]]; then
+      while IFS='|' read -r uuid oldop; do
+        [[ -n "$uuid" && -n "$oldop" ]] || continue
+        gsettings set "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
+          opacity "$oldop" 2>/dev/null || true
+      done < "$STATE/ptyxis-opacity-prev.txt"
+    fi
     save_gsetting org.gnome.Ptyxis interface-style
     gsettings set org.gnome.Ptyxis interface-style 'system' 2>/dev/null || \
       warn "could not set Ptyxis interface-style to system"
@@ -1320,8 +1347,10 @@ PY
     for uuid in $UUIDS; do
       gsettings reset "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
         palette 2>/dev/null || true
+      gsettings reset "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
+        opacity 2>/dev/null || true
     done
-    rm -f "$STATE/ptyxis-prev.txt"
+    rm -f "$STATE/ptyxis-prev.txt" "$STATE/ptyxis-opacity-prev.txt"
     PDIR="$HOME/.local/share/org.gnome.Ptyxis/palettes"
     if [[ -f "$STATE/ptyxis-copied.txt" ]]; then
       while IFS= read -r copied; do
