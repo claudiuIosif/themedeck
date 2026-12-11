@@ -1087,16 +1087,22 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
             if not name.endswith(".svg") or name not in folder_icons:
                 continue
             path = os.path.join(folder, name)
-            if os.path.islink(path):
-                continue
             try:
                 text = open(path, encoding="utf-8").read()
             except Exception:
                 continue
+            changed = text
             for token, value in recolor + pairs:
-                text = text.replace(token, value)
+                changed = changed.replace(token, value)
+            if changed == text:
+                continue
+            if os.path.islink(path):
+                # Papirus ships folder.svg as a symlink to folder-blue.svg
+                # in most sizes. Replace the link with a recoloured copy so
+                # the variant icon itself stays untouched.
+                os.unlink(path)
             with open(path, "w", encoding="utf-8") as handle:
-                handle.write(text)
+                handle.write(changed)
 
     # Raster folder icons (16x16/places/folder.png in Adwaita-style sets,
     # per-size PNGs in Papirus-style sets) must match the recoloured SVGs:
@@ -1112,12 +1118,22 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
                 continue
             path = os.path.join(folder, name)
             if os.path.islink(path):
+                # Dereference like the SVG loop: recolour via a temp copy,
+                # then replace the symlink, leaving the target untouched.
+                tmp = path + ".recolor-tmp"
+                try:
+                    if _recolor_png(path, accent_hex, tmp):
+                        os.unlink(path)
+                        os.rename(tmp, path)
+                except Exception:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
                 continue
             _recolor_png(path, accent_hex)
     return True
 
 
-def _recolor_png(path, accent_hex):
+def _recolor_png(path, accent_hex, out_path=None):
     """Shift saturated pixels of a PNG toward the accent hue, keeping L."""
     try:
         import gi
@@ -1155,7 +1171,7 @@ def _recolor_png(path, accent_hex):
         out = GdkPixbuf.Pixbuf.new_from_bytes(
             GLib.Bytes(bytes(data)), GdkPixbuf.Colorspace.RGB,
             has_alpha, 8, width, height, stride)
-        out.savev(path, 'png', [], [])
+        out.savev(out_path or path, 'png', [], [])
     except Exception:
         return False
     return True
