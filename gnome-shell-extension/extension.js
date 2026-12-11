@@ -1132,8 +1132,9 @@ export default class ThemeDeckExtension extends Extension {
             const effect = this._makeNativeBlurEffect(this._blurRadius());
             if (!effect)
                 return;
-            const actor = new Clutter.Actor({
+            const actor = new St.Widget({
                 name: 'themedeck-panel-blur', reactive: false, visible: false,
+                style: 'background-color: rgba(0,0,0,0.01);',
             });
             actor.add_effect(effect);
             if (!this._insertBlurBelow(actor, Main.panel))
@@ -1178,6 +1179,10 @@ export default class ThemeDeckExtension extends Extension {
                 blurActor.set_position(x, y);
             if (blurActor.width !== w || blurActor.height !== h)
                 blurActor.set_size(w, h);
+            if (!blurActor._tdGeomLogged) {
+                blurActor._tdGeomLogged = true;
+                log(`ThemeDeck: ${blurActor.name} ${w}x${h} at ${x},${y}`);
+            }
             // BACKGROUND mode blits the framebuffer beneath the actor at
             // paint time; if nothing damages this actor it keeps showing
             // a frozen backdrop. Geometry syncs happen on allocation
@@ -1365,9 +1370,10 @@ export default class ThemeDeckExtension extends Extension {
                 return;
             }
             if (!this._popupBlurActor) {
-                this._popupBlurActor = new Clutter.Actor({
-                    name: 'themedeck-popup-blur', reactive: false, visible: false,
-                });
+                this._popupBlurActor = new St.Widget({
+                name: 'themedeck-popup-blur', reactive: false, visible: false,
+                style: 'background-color: rgba(0,0,0,0.01);',
+            });
             }
             if (!this._popupBlurEffect || this._popupBlurRadiusUsed !== radius) {
                 const effect = this._makeNativeBlurEffect(radius);
@@ -1513,8 +1519,9 @@ export default class ThemeDeckExtension extends Extension {
             const effect = this._makeNativeBlurEffect(this._blurRadius());
             if (!effect)
                 return;
-            const actor = new Clutter.Actor({
+            const actor = new St.Widget({
                 name: 'themedeck-dock-blur', reactive: false, visible: false,
+                style: 'background-color: rgba(0,0,0,0.01);',
             });
             actor.add_effect(effect);
             const parent = dock.get_parent();
