@@ -2089,23 +2089,31 @@ def main():
         # windows/terminal keep the whiter values, these do not.
         _panel_a = max(0.20, 1.0 - 1.3 * _blur_i)
         _menu_a = min(0.96, _panel_a + 0.07)
+        # ONE RULE PER SELECTOR. A single comma list is all-or-nothing:
+        # St 17 (GNOME 49.5) rejects the whole rule if any selector in it
+        # is unsupported, and the QS/panel stayed fully opaque despite
+        # !important. Separate short rules make one bad selector cost
+        # only itself. No backdrop-filter here: St has no such property
+        # (verified in libshell), the native actors provide Shell blur.
+        _panel_rules = (
+            "#panel",
+        )
+        _menu_rules = (
+            ".popup-menu-content", ".quick-settings", ".quick-toggle:not(:checked)",
+            ".message", ".calendar", ".datemenu-today-button",
+            ".weather-button", ".world-clocks-button", ".events-button",
+            ".modal-dialog", ".app-folder-dialog", "#overviewGroup",
+        )
         with open(os.path.join(out, "theme", "gnome-shell",
                                "gnome-shell.css"), "a",
                   encoding="utf-8") as handle:
-            handle.write(
-                "\n/* ThemeDeck coloured blur (opt-in) */\n"
-                f"#panel {{ background-color: rgba({_r},{_g},{_b},{_panel_a:.2f}) !important; "
-                f"backdrop-filter: blur({_brad}px) saturate({_bsat}%); }}\n"
-                # !important: the light-mode shell overrides force solid
-                # card/toggle backgrounds with !important, which would
-                # otherwise bury the blur on notifications/QS outright.
-                f".popup-menu-content, .datemenu-menu, .quick-settings, .modal-dialog, "
-                f".app-folder-dialog, .quick-toggle:not(:checked), .message, "
-                f".calendar, .datemenu-today-button, .weather-button, "
-                f".world-clocks-button, .events-button, "
-                f"#dashtodockContainer .dash-background, #overviewGroup {{ background-color: "
-                f"rgba({_r},{_g},{_b},{_menu_a:.2f}) !important; "
-                f"backdrop-filter: blur({_brad}px) saturate({_bsat}%); }}\n")
+            handle.write("\n/* ThemeDeck coloured blur (opt-in) */\n")
+            for sel in _panel_rules:
+                handle.write(f"{sel} {{ background-color: "
+                             f"rgba({_r},{_g},{_b},{_panel_a:.2f}) !important; }}\n")
+            for sel in _menu_rules:
+                handle.write(f"{sel} {{ background-color: "
+                             f"rgba({_r},{_g},{_b},{_menu_a:.2f}) !important; }}\n")
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
