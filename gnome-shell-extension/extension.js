@@ -1126,11 +1126,19 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _blurRadius() {
-        // Capped at 48px: native panel/popup actors re-blur their area
-        // on every repaint (llvmpipe on VMs); past ~48px the extra
-        // radius is invisible cost. GTK window blur caps at 64px in CSS
-        // (32px on software renderers via --perf-cap).
-        return Math.round(2 + prefDouble(this._prefs, 'blur-intensity', 0.5) * 46);
+        // Same radius everywhere: round(intensity * 64), capped at 32px
+        // when the installer detected software rendering (it writes
+        // $STATE/blur-perf-cap). Matches the CSS radius exactly.
+        let r = Math.round(prefDouble(this._prefs, 'blur-intensity', 0.5) * 64);
+        try {
+            const capFile = Gio.File.new_for_path(GLib.build_filenamev([
+                HOME, '.local', 'share', 'themedeck', 'blur-perf-cap']));
+            if (capFile.query_exists(null))
+                r = Math.min(r, 32);
+        } catch (e) {
+            /* no cap file: uncapped */
+        }
+        return Math.max(2, r);
     }
 
     _syncBlurActorGeometry(blurActor, target) {

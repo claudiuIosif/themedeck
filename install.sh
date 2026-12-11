@@ -756,7 +756,11 @@ if [[ "$BLUR" == 1 ]] && command -v glxinfo >/dev/null 2>&1; then
   case "$_sw_renderer" in
     *llvmpipe*|*softpipe*|*SVGA*|*VirtualBox*|*Software*)
       RENDER_ARGS+=(--perf-cap)
-      log "Software rendering detected (${_sw_renderer##*: }); blur radius capped at 16px for performance"
+      : > "$STATE/blur-perf-cap"
+      log "Software rendering detected (${_sw_renderer##*: }); blur radius capped at 32px for performance"
+      ;;
+    *)
+      rm -f "$STATE/blur-perf-cap"
       ;;
   esac
   unset _sw_renderer

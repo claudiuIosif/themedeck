@@ -2060,7 +2060,7 @@ def main():
                 f"  background-color: color-mix(in srgb, @sidebar_bg_color {int(round(_alpha_side * 100))}%, transparent);\n}}\n"
                 "popover > contents,\ndialog,\nmessagedialog {\n"
                 f"  background-color: color-mix(in srgb, @popover_bg_color {int(round(_alpha_pop * 100))}%, transparent);\n"
-                f"  backdrop-filter: blur({_brad + 4}px) saturate({_bsat}%);\n}}\n"
+                f"  backdrop-filter: blur({_brad}px) saturate({_bsat}%);\n}}\n"
                 # Foreground surfaces inside windows: cards/boxed lists
                 # share the window's translucency (kept a bit more opaque
                 # so rows stay readable) but no filter of their own - the
@@ -2101,7 +2101,7 @@ def main():
                 f".app-folder-dialog, .quick-toggle:not(:checked), .message, "
                 f"#dashtodockContainer .dash-background, #overviewGroup {{ background-color: "
                 f"rgba({_r},{_g},{_b},{_menu_a:.2f}) !important; "
-                f"backdrop-filter: blur({_brad + 4}px) saturate({_bsat}%); }}\n")
+                f"backdrop-filter: blur({_brad}px) saturate({_bsat}%); }}\n")
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
