@@ -1748,7 +1748,7 @@ def main():
     parser.add_argument("--blur", action="store_true",
                         help="coloured blur: translucent palette surfaces + backdrop-filter on Shell/GTK4 surfaces")
     parser.add_argument("--blur-intensity", type=float, default=None,
-                        help="blur strength 0..1 (implies --blur; 0.5 = 20px radius / 82%% alpha, 1 = 40px / 64%%)")
+                        help="blur strength 0..1 (implies --blur; 0.5 = 40px radius / 64%% alpha, 1 = 80px / 28%%)")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2022,11 +2022,11 @@ def main():
         # with a saturated backdrop blur where the toolkit honours it
         # (GTK >= 4.22 backdrop-filter; St may ignore the property on
         # some Shell versions, leaving the translucent glass look).
-        # Intensity 0.5 reproduces the original fixed look (20px radius,
-        # 82% alpha, 160% saturation); 1.0 is 40px / 64% / 200%.
-        _brad = int(round(_blur_i * 40))
-        _bsat = int(round(min(200, 100 + 120 * _blur_i)))
-        _alpha = 1.0 - 0.36 * _blur_i
+        # Intensity 0.5 is the previous maximum (40px radius, 64% alpha,
+        # 200% saturation); 1.0 doubles it (80px, 28% alpha, 300%).
+        _brad = int(round(_blur_i * 80))
+        _bsat = int(round(100 + 200 * _blur_i))
+        _alpha = 1.0 - 0.72 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.02)
         _alpha_pop = min(0.96, _alpha + 0.04)
         with open(os.path.join(out, "gtk-4.0", "gtk.css"), "a",
@@ -2052,7 +2052,7 @@ def main():
         else:
             _blur_rgb = (30, 34, 41)
         _r, _g, _b = _blur_rgb
-        _panel_a = max(0.4, 1.0 - 0.44 * _blur_i)
+        _panel_a = max(0.35, 1.0 - 0.88 * _blur_i)
         _menu_a = min(0.96, _panel_a + 0.07)
         with open(os.path.join(out, "theme", "gnome-shell",
                                "gnome-shell.css"), "a",

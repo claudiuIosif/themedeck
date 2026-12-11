@@ -646,7 +646,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
 
         const blurIntensityRow = new Adw.ActionRow({
             title: 'Blur intensity',
-            subtitle: '0% = no blur, 50% = 20px radius, 100% = 40px strongest.',
+            subtitle: '0% = no blur, 50% = 40px radius, 100% = 80px (double).',
         });
         const blurScale = new Gtk.Scale({
             orientation: Gtk.Orientation.HORIZONTAL,
