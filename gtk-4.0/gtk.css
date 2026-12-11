@@ -119,9 +119,9 @@
 @define-color view_fg_color white;
 @define-color headerbar_bg_color #3A4049;
 @define-color headerbar_fg_color white;
-@define-color headerbar_border_color rgba(255, 255, 255, 0.08);
+@define-color headerbar_border_color transparent;
 @define-color headerbar_backdrop_color @window_bg_color;
-@define-color headerbar_shade_color RGB(0 0 0 / 36%);
+@define-color headerbar_shade_color transparent;
 @define-color headerbar_darker_shade_color RGB(0 0 0 / 85%);
 @define-color sidebar_bg_color #3A4049;
 @define-color sidebar_fg_color white;
@@ -233,6 +233,34 @@ window.ssd decoration {
   color: #FFFFFF;
 }
 
+/* No separator/shadow line under headerbars: libadwaita draws one with an
+   inset box-shadow and a bottom border, which shows as a stray line
+   above the content. */
+window headerbar,
+window.csd headerbar.titlebar,
+headerbar.titlebar {
+  box-shadow: none;
+  border-bottom: none;
+}
+
+/* The separator shadow colour comes from these variables; make them
+   transparent (overriding @define-color does not reach libadwaita's
+   :root custom-property definitions). */
+:root {
+  --headerbar-shade-color: transparent;
+  --headerbar-border-color: transparent;
+  --headerbar-darker-shade-color: transparent;
+}
+
+/* AdwToolbarView draws the separator as a shadow on the .top-bar wrapper
+   itself (not on the headerbar), so it survives the rule above. */
+window.csd toolbarview > .top-bar.raised,
+window.csd toolbarview > .bottom-bar.raised,
+toolbarview > .top-bar.raised,
+toolbarview > .bottom-bar.raised {
+  box-shadow: none;
+}
+
 /* Widget surfaces restated from the palette: Adwaita/libadwaita ship
    literal neutral gradients and a fixed selection blue in places. */
 label selection,
@@ -254,19 +282,22 @@ scale trough {
   background-image: none;
 }
 
-button {
+/* Accent swatches (.accent-button, e.g. Settings > Appearance) keep
+   libadwaita's own per-colour backgrounds - the generic fill would
+   flatten them all to the same shade. */
+button:not(.accent-button) {
   background-color: shade(#21252B, 1.35);
   background-image: none;
   border-color: shade(#21252B, 0.65);
 }
 
-button:hover {
+button:not(.accent-button):hover {
   background-color: shade(#21252B, 1.5);
   background-image: none;
 }
 
-button:active,
-button:checked {
+button:not(.accent-button):active,
+button:not(.accent-button):checked {
   background-color: shade(#21252B, 0.9);
   background-image: none;
 }

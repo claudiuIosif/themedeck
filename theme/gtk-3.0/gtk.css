@@ -94,6 +94,7 @@ window.ssd decoration {
   background-image: none;
   color: @headerbar_fg_color;
   border-color: @headerbar_border_color;
+  border-bottom: none;
   box-shadow: none;
 }
 
