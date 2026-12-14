@@ -1646,7 +1646,10 @@ export default class ThemeDeckExtension extends Extension {
                 accessible_name: 'ThemeDeck Preferences',
             });
             gear.set_child(new St.Icon({
-                icon_name: 'preferences-system-symbolic',
+                gicon: new Gio.FileIcon({
+                    file: Gio.File.new_for_path(
+                        GLib.build_filenamev([this.path, 'settings-gear-symbolic.svg'])),
+                }),
                 style_class: 'popup-menu-icon',
                 icon_size: 18,
             }));
