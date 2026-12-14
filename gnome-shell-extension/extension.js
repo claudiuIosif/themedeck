@@ -307,10 +307,12 @@ function isLightMode(settings = null) {
             return true;
         if (scheme === 'prefer-dark')
             return false;
-        // 'default' (GNOME 48+): resolve the portal-reported system style,
-        // mirroring resolved_dark() in render.py. St.Settings is tried
-        // first (tolerating both property spellings and enum/string
-        // forms); if it only reports DEFAULT, ask the Settings portal.
+        // 'default' (GNOME 48+): St.Settings resolves the portal-reported
+        // system style in-process. No synchronous D-Bus/portal call here:
+        // this runs on the Shell main loop at login and on every menu
+        // open, and a slow or unavailable portal (observed multi-second
+        // portal starts/timeouts) would freeze the Shell. render.py does
+        // the portal query off the UI thread instead.
         try {
             const ss = St.Settings.get();
             const cs = ss?.color_scheme ?? ss?.colorScheme;
@@ -319,36 +321,7 @@ function isLightMode(settings = null) {
                     return true;
                 if (cs === St.ColorScheme?.DARK || cs === 2 || cs === 'dark')
                     return false;
-                // DEFAULT: fall through to the portal.
-            }
-        } catch (e) { /* fall through */ }
-        try {
-            // Portal 1.22+: all interfaces live on the main desktop object.
-            const proxy = Gio.DBusProxy.new_for_bus_sync(
-                Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, null,
-                'org.freedesktop.portal.Desktop',
-                '/org/freedesktop/portal/desktop',
-                'org.freedesktop.portal.Settings', null);
-            const res = proxy.call_sync('Read',
-                GLib.Variant.new('(ss)',
-                    ['org.gnome.desktop.interface', 'color-scheme']),
-                Gio.DBusCallFlags.NONE, 2000, null);
-            let v = res.get_child_value(0);
-            if (v.get_type_string() === 'v')
-                v = v.get_variant();
-            if (v.get_type_string() === 'u') {
-                const n = v.get_uint32();
-                if (n === 1)
-                    return true;
-                if (n === 2)
-                    return false;
-            } else if (v.get_type_string() === 's') {
-                const str = v.get_string();
-                if (str === 'prefer-light' || str === 'light')
-                    return true;
-                if (str === 'prefer-dark' || str === 'dark')
-                    return false;
-                // 'default': fall through to gtk-theme/final fallback.
+                // DEFAULT: fall through to gtk-theme/final fallback.
             }
         } catch (e) { /* fall through */ }
         if (s.get_string('gtk-theme').toLowerCase().includes('dark'))
