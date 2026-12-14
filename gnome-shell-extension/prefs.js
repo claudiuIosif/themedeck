@@ -238,11 +238,17 @@ function isLightPrefs() {
     if (_lightCache !== null)
         return _lightCache;
     try {
-        _lightCache = new Gio.Settings({
-            schema_id: 'org.gnome.desktop.interface',
-        }).get_string('color-scheme') !== 'prefer-dark';
+        // AdwStyleManager resolves 'default' via the portal, unlike the
+        // raw gsettings string (which stays 'default' in both modes).
+        _lightCache = !Adw.StyleManager.get_default().get_dark();
     } catch (e) {
-        _lightCache = false;
+        try {
+            _lightCache = new Gio.Settings({
+                schema_id: 'org.gnome.desktop.interface',
+            }).get_string('color-scheme') !== 'prefer-dark';
+        } catch (e2) {
+            _lightCache = false;
+        }
     }
     return _lightCache;
 }

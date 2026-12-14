@@ -302,7 +302,48 @@ function isLightMode(settings = null) {
         const s = settings || new Gio.Settings({
             schema_id: 'org.gnome.desktop.interface',
         });
-        return s.get_string('color-scheme') !== 'prefer-dark';
+        const scheme = s.get_string('color-scheme');
+        if (scheme === 'prefer-light')
+            return true;
+        if (scheme === 'prefer-dark')
+            return false;
+        // 'default' (GNOME 48+): resolve the portal-reported system style,
+        // mirroring resolved_dark() in render.py. St.Settings is tried
+        // first (tolerating both property spellings and enum/string
+        // forms); if it only reports DEFAULT, ask the Settings portal.
+        try {
+            const ss = St.Settings.get();
+            const cs = ss?.color_scheme ?? ss?.colorScheme;
+            if (cs !== undefined) {
+                if (cs === St.ColorScheme?.LIGHT || cs === 1 || cs === 'light')
+                    return true;
+                if (cs === St.ColorScheme?.DARK || cs === 2 || cs === 'dark')
+                    return false;
+                // DEFAULT: fall through to the portal.
+            }
+        } catch (e) { /* fall through */ }
+        try {
+            const proxy = Gio.DBusProxy.new_for_bus_sync(
+                Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, null,
+                'org.freedesktop.portal.Desktop',
+                '/org/freedesktop/portal/settings',
+                'org.freedesktop.portal.Settings', null);
+            const res = proxy.call_sync('Read',
+                GLib.Variant.new('(ss)',
+                    ['org.gnome.desktop.interface', 'color-scheme']),
+                Gio.DBusCallFlags.NONE, 2000, null);
+            let v = res.get_child_value(0);
+            if (v.get_type_string() === 'v')
+                v = v.get_variant();
+            const n = v.get_uint32();
+            if (n === 1)
+                return true;
+            if (n === 2)
+                return false;
+        } catch (e) { /* fall through */ }
+        if (s.get_string('gtk-theme').toLowerCase().includes('dark'))
+            return false;
+        return false;
     } catch (e) {
         return false;
     }
@@ -884,7 +925,8 @@ export default class ThemeDeckExtension extends Extension {
                 const state = readJson(STATE);
                 const terminal = state?.terminal || this._current.terminal;
                 if (scheme !== this._lastColorScheme || terminal !== this._current.terminal ||
-                    this._themeColorsDirty) {
+                    this._themeColorsDirty ||
+                    isLightMode(this._accentSettings) !== this._lastLightMode) {
                     if (state)
                         this._current = state;
                     this._buildMenu();
@@ -1760,6 +1802,7 @@ export default class ThemeDeckExtension extends Extension {
         const extras = names.filter(p => !featured.includes(p));
         const light = isLightMode(this._accentSettings);
         this._lastColorScheme = this._accentSettings?.get_string('color-scheme');
+        this._lastLightMode = light;
         this._themeColorsDirty = false;
         if (!this._paletteColorCache)
             this._paletteColorCache = new Map();
