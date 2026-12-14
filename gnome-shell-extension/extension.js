@@ -323,10 +323,11 @@ function isLightMode(settings = null) {
             }
         } catch (e) { /* fall through */ }
         try {
+            // Portal 1.22+: all interfaces live on the main desktop object.
             const proxy = Gio.DBusProxy.new_for_bus_sync(
                 Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, null,
                 'org.freedesktop.portal.Desktop',
-                '/org/freedesktop/portal/settings',
+                '/org/freedesktop/portal/desktop',
                 'org.freedesktop.portal.Settings', null);
             const res = proxy.call_sync('Read',
                 GLib.Variant.new('(ss)',
@@ -335,11 +336,20 @@ function isLightMode(settings = null) {
             let v = res.get_child_value(0);
             if (v.get_type_string() === 'v')
                 v = v.get_variant();
-            const n = v.get_uint32();
-            if (n === 1)
-                return true;
-            if (n === 2)
-                return false;
+            if (v.get_type_string() === 'u') {
+                const n = v.get_uint32();
+                if (n === 1)
+                    return true;
+                if (n === 2)
+                    return false;
+            } else if (v.get_type_string() === 's') {
+                const str = v.get_string();
+                if (str === 'prefer-light' || str === 'light')
+                    return true;
+                if (str === 'prefer-dark' || str === 'dark')
+                    return false;
+                // 'default': fall through to gtk-theme/final fallback.
+            }
         } catch (e) { /* fall through */ }
         if (s.get_string('gtk-theme').toLowerCase().includes('dark'))
             return false;

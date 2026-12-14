@@ -69,15 +69,18 @@ resolve_scheme() {
     return
   fi
   if command -v gdbus >/dev/null 2>&1; then
+    # Portal 1.22+: Settings lives on the main desktop object; the GNOME
+    # backend answers with the raw gsettings string, GTK with uint32.
     portal="$(gdbus call --session --dest org.freedesktop.portal.Desktop \
-      --object-path /org/freedesktop/portal/settings \
+      --object-path /org/freedesktop/portal/desktop \
       --method org.freedesktop.portal.Settings.Read \
       org.gnome.desktop.interface color-scheme 2>/dev/null | \
-      sed -n 's/.*uint32 \([0-9]*\).*/\1/p' | head -1)"
+      sed -n -e 's/.*uint32 \([0-9]*\).*/\1/p' \
+             -e "s/.*'\(prefer-dark\|prefer-light\)'.*/\1/p" | head -1)"
   fi
   case "$portal" in
-    2) printf 'prefer-dark' ;;
-    1) printf 'prefer-light' ;;
+    2|prefer-dark) printf 'prefer-dark' ;;
+    1|prefer-light) printf 'prefer-light' ;;
     *) case "$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null | tr -d "'")" in
          *[Dd]ark*) printf 'prefer-dark' ;;
          *) printf '%s' "$s" ;;

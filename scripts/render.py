@@ -108,18 +108,26 @@ def resolved_dark():
     if scheme == 'prefer-light':
         return False
     try:
+        # Portal 1.22+: all interfaces live on /org/freedesktop/portal/desktop
+        # (the old .../settings path does not exist there). The GNOME backend
+        # answers with the raw gsettings string, the GTK backend with a
+        # uint32 -- accept both. stderr is discarded so an unavailable
+        # portal never spams the terminal with GDBus errors.
         out = subprocess.check_output(
             ['gdbus', 'call', '--session', '--dest',
              'org.freedesktop.portal.Desktop',
-             '--object-path', '/org/freedesktop/portal/settings',
+             '--object-path', '/org/freedesktop/portal/desktop',
              '--method', 'org.freedesktop.portal.Settings.Read',
              'org.gnome.desktop.interface', 'color-scheme'],
-            text=True, timeout=3)
+            text=True, timeout=3, stderr=subprocess.DEVNULL)
         m = re.search(r'uint32\s+(\d+)', out)
         if m and m.group(1) == '2':
             return True
         if m and m.group(1) == '1':
             return False
+        m = re.search(r"'(prefer-dark|prefer-light|dark|light)'", out)
+        if m:
+            return m.group(1).endswith('dark')
     except Exception:
         pass
     try:
