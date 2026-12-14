@@ -708,6 +708,12 @@ export default class ThemeDeckExtension extends Extension {
                                 accentFromWallpaper(this._prefs);
                         if (!this._indicator)
                             return;
+                        // Suppressed when the toggle comes from a manual
+                        // accent choice (see changed::accent-color): that
+                        // handler re-applies the current palette itself, so
+                        // an accent pick never regenerates from wallpaper.
+                        if (this._suppressAccentFwApply)
+                            return;
                         // _apply/_applyWallpaper queue themselves when busy.
                         // Re-apply so the accent source (derived vs the
                         // user's pinned GNOME accent) flips immediately.
@@ -820,28 +826,33 @@ export default class ThemeDeckExtension extends Extension {
                 // Manual change: refresh the panel swatch highlight on
                 // the next menu open (rebuild is otherwise scheme-driven).
                 this._themeColorsDirty = true;
+                // No queueing: if an apply is already running, notify and
+                // drop this accent change instead of re-applying afterwards.
+                if (this._busy || isApplying()) {
+                    Main.notify('ThemeDeck',
+                        'Deja este o aplicare în curs — schimbarea de accent a fost ignorată.');
+                    return;
+                }
                 // A manual accent choice (GNOME Settings, Preferences, or
                 // the top-bar swatches) wins over "Accent from wallpaper":
-                // uncheck it first -- its changed:: handler re-applies with
-                // the new accent pinned. Even while busy, so a queued
-                // apply cannot resurrect the derived accent afterwards.
+                // uncheck it with its re-apply suppressed -- the change
+                // below re-applies the *current* palette with the new
+                // accent pinned, so an accent pick only rewrites the
+                // current theme's folders, never switches theme/palette.
                 if (accentFromWallpaper(this._prefs)) {
+                    this._suppressAccentFwApply = true;
                     prefSetBool(this._prefs, 'accent-from-wallpaper', false);
-                    if (this._busy || isApplying())
-                        this._pendingAccentApply = true;
-                    return;
-                }
-                if (this._busy || isApplying()) {
-                    // Remember it: the install completion re-applies then.
-                    this._pendingAccentApply = true;
-                    return;
+                    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+                        this._suppressAccentFwApply = false;
+                        return GLib.SOURCE_REMOVE;
+                    });
                 }
                 this._current = readJson(STATE) || this._current;
-                if (this._wallpaperMode) {
+                if (this._current?.terminal && this._current.terminal !== 'Wallpaper') {
+                    this._apply(this._current.terminal);
+                } else if (this._wallpaperMode) {
                     this._applyWallpaper();
-                } else {
-                    if (!this._current.terminal)
-                        return;
+                } else if (this._current?.terminal) {
                     this._apply(this._current.terminal);
                 }
             });
@@ -1538,6 +1549,7 @@ export default class ThemeDeckExtension extends Extension {
         // never destroys them. Destroy the previous build's rows here or
         // every rebuild adds another visible copy of each.
         for (const stale of [this._wallpaperSwitch, this._accentFwSwitch,
+                             this._blurSwitch,
                              this._accentRowActor, this._settingsRowActor]) {
             try {
                 const actor = stale?.actor ?? stale;
@@ -1605,6 +1617,8 @@ export default class ThemeDeckExtension extends Extension {
             text: 'Accent', y_align: Clutter.ActorAlign.CENTER,
             style_class: 'themedeck-heading',
         }));
+        // Space between the label and the swatches (dots hug the right edge).
+        this._accentRowActor.add_child(new Clutter.Actor({ x_expand: true }));
         let currentAccent = 'blue';
         try {
             currentAccent = this._accentSettings?.get_string('accent-color') || 'blue';
@@ -1629,23 +1643,21 @@ export default class ThemeDeckExtension extends Extension {
         if (menu._themeWrapper)
             menu._themeWrapper.insert_child_at_index(this._accentRowActor, 2);
 
-        // First row of the menu: "Settings" title on the left, settings
-        // gear on the right, above the wallpaper switch.
+        // First row of the menu: "Settings" title with the flat gear icon
+        // right after it (no button background), above the wallpaper
+        // switch. The whole row is clickable and opens Preferences.
         this._settingsRowActor = new St.BoxLayout({
             x_expand: true, style_class: 'themedeck-settings-row',
             style: 'padding: 8px 18px 6px 18px;',
+            reactive: true,
+            accessible_name: 'ThemeDeck Preferences',
         });
         this._settingsRowActor.add_child(new St.Label({
             text: 'Settings', y_align: Clutter.ActorAlign.CENTER,
             style_class: 'themedeck-heading',
         }));
         try {
-            const gear = new St.Button({
-                style_class: 'icon-button',
-                can_focus: true,
-                accessible_name: 'ThemeDeck Preferences',
-            });
-            gear.set_child(new St.Icon({
+            this._settingsRowActor.add_child(new St.Icon({
                 gicon: new Gio.FileIcon({
                     file: Gio.File.new_for_path(
                         GLib.build_filenamev([this.path, 'settings-gear-symbolic.svg'])),
@@ -1653,16 +1665,16 @@ export default class ThemeDeckExtension extends Extension {
                 style_class: 'popup-menu-icon',
                 icon_size: 18,
             }));
-            gear.visible = Main.sessionMode.allowSettings;
-            gear.connect('clicked', () => {
+            this._settingsRowActor.visible = Main.sessionMode.allowSettings;
+            this._settingsRowActor.connect('button-press-event', () => {
                 this._indicator?.menu.close();
                 this.openPreferences();
+                return Clutter.EVENT_STOP;
             });
             // Plain Clutter.Actor spacer (non-reactive): a bare St.Widget
             // here throws "StWidget doesn't implement event" on every
             // pointer event over the row and wedges the menu.
             this._settingsRowActor.add_child(new Clutter.Actor({ x_expand: true }));
-            this._settingsRowActor.add_child(gear);
         } catch (e) {
             logError(e);
             this._settingsRowActor.visible = false;
@@ -1681,7 +1693,7 @@ export default class ThemeDeckExtension extends Extension {
                     style: 'padding: 0 18px;',
                 });
                 const label = new St.Label({
-                    text: 'Intensity', y_align: Clutter.ActorAlign.CENTER,
+                    text: 'Color intensity', y_align: Clutter.ActorAlign.CENTER,
                     style_class: 'themedeck-heading',
                 });
                 const pct = new St.Label({
@@ -1733,6 +1745,76 @@ export default class ThemeDeckExtension extends Extension {
             menu._themeWrapper.insert_child_at_index(this._tintRowActor, 1);
         }
 
+        // Blur toggle + intensity: same shared keys as Preferences
+        // ('theme-blur' / 'blur-intensity'); their changed:: handlers
+        // sync BMS (live radius) and re-apply the current theme.
+        this._blurSwitch = new PopupMenu.PopupSwitchMenuItem(
+            'Blur', prefBool(this._prefs, 'theme-blur', false),
+            { style_class: 'themedeck-blur-switch' });
+        this._blurSwitch.connect('toggled', (_item, on) => {
+            prefSetBool(this._prefs, 'theme-blur', on);
+        });
+        const blurSwitchActor = this._blurSwitch.actor;
+        blurSwitchActor.get_parent()?.remove_child(blurSwitchActor);
+        blurSwitchActor.style = 'margin: 0 6px;';
+        if (menu._themeWrapper)
+            menu._themeWrapper.insert_child_at_index(blurSwitchActor, 1);
+
+        if (menu._themeWrapper && !this._blurRowActor) {
+            try {
+                const row = new St.BoxLayout({
+                    style_class: 'themedeck-blur-row', x_expand: true,
+                    style: 'padding: 0 18px;',
+                });
+                const label = new St.Label({
+                    text: 'Blur intensity', y_align: Clutter.ActorAlign.CENTER,
+                    style_class: 'themedeck-heading',
+                });
+                const pct = new St.Label({
+                    text: Math.round(prefDouble(this._prefs, 'blur-intensity', 0.5) * 100) + '%',
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                let slider = null;
+                const onBlurValue = () => {
+                    if (this._blurSliderSyncing)
+                        return;
+                    const v = Math.max(0, Math.min(1, slider.value));
+                    pct.text = Math.round(v * 100) + '%';
+                    try {
+                        if (this._prefs?.settings_schema.has_key('blur-intensity'))
+                            this._prefs.set_double('blur-intensity', v);
+                    } catch (e) {
+                        /* older schema */
+                    }
+                };
+                if (typeof St.Slider === 'function') {
+                    slider = new St.Slider(prefDouble(this._prefs, 'blur-intensity', 0.5));
+                    slider.connect('value-changed', onBlurValue);
+                } else if (this._ShellSliderCtor) {
+                    slider = new this._ShellSliderCtor(prefDouble(this._prefs, 'blur-intensity', 0.5));
+                    slider.connect('notify::value', onBlurValue);
+                }
+                if (!slider)
+                    throw new Error('ThemeDeck: no slider widget available');
+                slider.x_expand = true;
+                row.add_child(label);
+                row.add_child(slider);
+                row.add_child(pct);
+                this._blurRowActor = row;
+                this._blurSlider = slider;
+                this._blurSliderPct = pct;
+            } catch (e) {
+                this._blurRowActor = null;
+                this._blurSlider = null;
+                this._blurSliderPct = null;
+            }
+        }
+        if (menu._themeWrapper && this._blurRowActor && this._blurSlider) {
+            this._blurRowActor.get_parent()?.remove_child(this._blurRowActor);
+            this._syncPanelBlurSlider();
+            menu._themeWrapper.insert_child_at_index(this._blurRowActor, 1);
+        }
+
         if (this._fixedSearchItem) {
             this._fixedSearchItem.get_parent()?.remove_child(this._fixedSearchItem);
             this._fixedSearchItem.destroy();
@@ -1773,8 +1855,9 @@ export default class ThemeDeckExtension extends Extension {
         // leave the switch below the search; reorder explicitly at the end.
         if (menu._themeWrapper && menu._themeScroll) {
             const reorder = [this._settingsRowActor, switchActor,
-                this._accentFwSwitch?.actor, this._accentRowActor,
-                this._tintRowActor, searchBox]
+                this._accentFwSwitch?.actor, this._blurSwitch?.actor,
+                this._accentRowActor,
+                this._tintRowActor, this._blurRowActor, searchBox]
                 .filter(Boolean);
             for (const actor of reorder)
                 actor.get_parent()?.remove_child(actor);
@@ -1924,6 +2007,23 @@ export default class ThemeDeckExtension extends Extension {
             this._tintSliderPct.text = Math.round(v * 100) + '%';
         if (this._tintRowActor)
             this._tintRowActor.reactive = this._wallpaperMode === true;
+    }
+
+    _syncPanelBlurSlider() {
+        if (!this._blurSlider)
+            return;
+        const v = prefDouble(this._prefs, 'blur-intensity', 0.5);
+        this._blurSliderSyncing = true;
+        try {
+            this._blurSlider.value = v;
+        } catch (e) {
+            /* slider gone */
+        }
+        this._blurSliderSyncing = false;
+        if (this._blurSliderPct)
+            this._blurSliderPct.text = Math.round(v * 100) + '%';
+        if (this._blurRowActor)
+            this._blurRowActor.reactive = prefBool(this._prefs, 'theme-blur', false);
     }
 
     _currentWallpaperUri() {
@@ -2304,10 +2404,9 @@ export default class ThemeDeckExtension extends Extension {
                     ? this._current.preset : null) ||
                 ((this._current.accent && ACCENT_HEX[this._current.accent])
                     ? this._current.accent : null);
-            const accentChanged = pendingNorm !== null && (intendedAccent
-                ? pendingNorm !== intendedAccent &&
-                    (this._pendingAccentApply || pendingNorm !== startNorm)
-                : this._pendingAccentApply && pendingNorm !== startNorm);
+            // Accent changes during an install are dropped, not drained
+            // (the handler notified and returned without queueing).
+            const accentChanged = false;
             const schemeChanged = this._pendingSchemeApply ||
                 (pendingScheme !== null && pendingScheme !== startScheme);
             const tintChanged = this._pendingTintApply;
