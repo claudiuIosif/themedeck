@@ -1646,7 +1646,7 @@ export default class ThemeDeckExtension extends Extension {
                 accessible_name: 'ThemeDeck Preferences',
             });
             gear.set_child(new St.Icon({
-                icon_name: 'emblem-system-symbolic',
+                icon_name: 'preferences-system-symbolic',
                 style_class: 'popup-menu-icon',
                 icon_size: 18,
             }));
