@@ -59,6 +59,32 @@ fi
 log()  { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
 
+# 'default' colour-scheme (the GNOME 48 default, incl. Debian) follows
+# the portal-reported system style, not light mode; a '-dark' GTK theme
+# name is the next signal. Mirrors resolved_dark() in render.py.
+resolve_scheme() {
+  local s="$1" portal=""
+  if [[ "$s" == prefer-dark || "$s" == prefer-light ]]; then
+    printf '%s' "$s"
+    return
+  fi
+  if command -v gdbus >/dev/null 2>&1; then
+    portal="$(gdbus call --session --dest org.freedesktop.portal.Desktop \
+      --object-path /org/freedesktop/portal/settings \
+      --method org.freedesktop.portal.Settings.Read \
+      org.gnome.desktop.interface color-scheme 2>/dev/null | \
+      sed -n 's/.*uint32 \([0-9]*\).*/\1/p' | head -1)"
+  fi
+  case "$portal" in
+    2) printf 'prefer-dark' ;;
+    1) printf 'prefer-light' ;;
+    *) case "$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null | tr -d "'")" in
+         *[Dd]ark*) printf 'prefer-dark' ;;
+         *) printf '%s' "$s" ;;
+       esac ;;
+  esac
+}
+
 list_palettes() {
   python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE"
 }
@@ -941,7 +967,7 @@ if [[ -t 0 && $ASK_ALL -eq 0 && $ASK_NONE -eq 0 && -z "$ACCENT$ACCENT_HEX$NAME$P
   printf 'Generate theme from current wallpaper? [Y/n]: '
   read -r choice || true
   if [[ -z "$choice" || "$choice" =~ ^[Yy]$ ]]; then
-    SCHEME="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)"
+    SCHEME="$(resolve_scheme "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)")"
     if [[ "$SCHEME" == "prefer-dark" ]]; then
       WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'" || true)"
     fi
@@ -981,7 +1007,7 @@ import json, sys
 sys.exit(0 if json.load(open(sys.argv[1])).get('enabled') else 1)
 PY
   then
-    _wp_scheme="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)"
+    _wp_scheme="$(resolve_scheme "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)")"
     WALLPAPER=""
     if [[ "$_wp_scheme" == "prefer-dark" ]]; then
       WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'" || true)"
@@ -1065,7 +1091,7 @@ fi
 
 # Read the GNOME colour scheme once and share it with the renderer and the
 # embedded Python blocks instead of spawning gsettings repeatedly.
-GS_SCHEME="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)"
+GS_SCHEME="$(resolve_scheme "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)")"
 export THEMEDECK_COLOR_SCHEME="$GS_SCHEME"
 
 log "1/16  Rendering accent"

@@ -95,10 +95,49 @@ def current_scheme():
         return ''
 
 
-def gnome_dark():
-    """GNOME's colour scheme decides which face of a dual-scheme palette to use."""
+@functools.lru_cache(maxsize=1)
+def resolved_dark():
+    """Effective lightness. Explicit prefer-dark/light win; 'default' or
+    empty follow the XDG portal's reported system style (GNOME 48 on
+    Debian/Fedora defaults color-scheme to 'default' even with
+    Appearance=Dark, which used to render every theme light), then a
+    '-dark' GTK theme name. None when nothing reports a preference."""
     scheme = current_scheme()
-    return scheme == 'prefer-dark' if scheme else True
+    if scheme == 'prefer-dark':
+        return True
+    if scheme == 'prefer-light':
+        return False
+    try:
+        out = subprocess.check_output(
+            ['gdbus', 'call', '--session', '--dest',
+             'org.freedesktop.portal.Desktop',
+             '--object-path', '/org/freedesktop/portal/settings',
+             '--method', 'org.freedesktop.portal.Settings.Read',
+             'org.gnome.desktop.interface', 'color-scheme'],
+            text=True, timeout=3)
+        m = re.search(r'uint32\s+(\d+)', out)
+        if m and m.group(1) == '2':
+            return True
+        if m and m.group(1) == '1':
+            return False
+    except Exception:
+        pass
+    try:
+        gtk_theme = subprocess.check_output(
+            ['gsettings', 'get', 'org.gnome.desktop.interface', 'gtk-theme'],
+            text=True).strip().strip("'").lower()
+        if 'dark' in gtk_theme:
+            return True
+    except Exception:
+        pass
+    return None
+
+
+def gnome_dark():
+    """GNOME's colour scheme decides which face of a dual-scheme palette
+    to use. Unresolved ('default' with no portal answer) defaults dark;
+    load_ptyxis_palette applies the palette-tone fallback itself."""
+    return resolved_dark() is not False
 
 
 def load_ptyxis_palette(name, dark=None):
@@ -135,7 +174,22 @@ def load_ptyxis_palette(name, dark=None):
                 current[key.strip()] = value.strip()
     if "Light" in sections and "Dark" in sections:
         if dark is None:
-            dark = gnome_dark()
+            dark = resolved_dark()
+            if dark is None:
+                # No system preference reported: follow the palette's own
+                # tone ([Palette] Background vs the two faces).
+                base = sections.get("Palette", {}).get("Background")
+                if base:
+                    try:
+                        bl = luminance(parse_hex(base))
+                        dark = abs(luminance(parse_hex(
+                            sections["Dark"].get("Background", "#000000"))) - bl) <= \
+                            abs(luminance(parse_hex(
+                                sections["Light"].get("Background", "#FFFFFF"))) - bl)
+                    except Exception:
+                        dark = True
+                else:
+                    dark = True
         return sections["Dark"] if dark else sections["Light"]
     return sections.get("Dark") or sections.get("Palette")
 
@@ -832,7 +886,21 @@ def render_opencode(src, dst, values):
         "removed": "$hue.neutral.100",
         "context": "$hue.neutral.100",
     }
-    light["diff"]["lineNumber"] = {"text": "$hue.neutral.500"}
+    light["diff"]["lineNumber"] = {
+        "text": "$hue.neutral.500",
+        "background": {
+            "added": "$hue.neutral.200",
+            "removed": "$hue.neutral.200",
+        },
+    }
+    # Feedback text at the .300 steps is washed out on light backgrounds;
+    # use the .600 steps (same step as destructive text above).
+    light["text"]["feedback"] = {
+        "error": {"base": "$hue.red.600"},
+        "warning": {"base": "$hue.orange.600"},
+        "success": {"base": "$hue.green.600"},
+        "info": {"base": "$hue.cyan.600"},
+    }
     light["syntax"] = {
         "comment": "$hue.neutral.500",
         "keyword": "$hue.accent.600",
@@ -872,6 +940,20 @@ def render_opencode(src, dst, values):
     light["scrollbar"] = {
         "base": "$hue.neutral.400",
     }
+    # Light neutrals: tinted ramp derived from the accent hue, matching the
+    # semantic light background used for Shell/GTK (see semantic_colors),
+    # instead of the template's static grey ramp whose 500 step is near-white
+    # (faint text invisible on light) and whose hue ignores the palette.
+    _ah, _al, _asat = colorsys.rgb_to_hls(
+        *(c / 255 for c in parse_hex(values["accent"])))
+    _lbg = tuple(int(c * 255) for c in colorsys.hls_to_rgb(
+        _ah, 0.955, min(max(_asat * 1.8, 0.18), 0.40)))
+    _lfg = tuple(int(c * 255) for c in colorsys.hls_to_rgb(
+        _ah, 0.14, min(max(_asat * 0.6, 0.05), 0.12)))
+    _lsteps = [0.0, 0.07, 0.14, 0.24, 0.38, 0.55, 0.70, 0.85, 1.0]
+    light_neutral = {str((i + 1) * 100): to_hex(mix(_lbg, _lfg, t))
+                     for i, t in enumerate(_lsteps)}
+    light_neutral["900"] = to_hex(mix(_lfg, (0, 0, 0), 0.15))
     for mode in ("dark", "light"):
         hue = copy.deepcopy(data.get("dark", {}).get("hue", {}))
         hue["accent"] = ramp
@@ -881,6 +963,8 @@ def render_opencode(src, dst, values):
         if isinstance(hue.get("cyan"), dict):
             hue["interactive"] = copy.deepcopy(hue["cyan"])
         if mode == "light":
+            hue["neutral"] = light_neutral
+            hue["gray"] = light_neutral
             data["light"] = {"hue": hue, **light}
         else:
             data.setdefault("dark", {})["hue"] = hue
@@ -1391,10 +1475,20 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
 
     text = re.sub(r'"dark": \{\s*"palette": \{[^}]*\}',
                   _fix_dark, text, count=1)
-    # Light palette: at least anchor neutral/ink to this palette's family.
+    # Light palette: anchor neutral/ink to this palette's family and derive
+    # the semantic roles from the ANSI slots, contrast-adjusted for the
+    # light neutral (the template's static light roles ship wrong hues:
+    # error is blue and diffDelete is orange).
+    light_neutral = to_hex(mix(fg, (255, 255, 255), 0.90))
     light_roles = {
-        "neutral": to_hex(mix(fg, (255, 255, 255), 0.90)),
+        "neutral": light_neutral,
         "ink": to_hex(bg),
+        "success": adjust(to_hex(ansi[2]), light_neutral, 4.5),
+        "warning": adjust(to_hex(ansi[3]), light_neutral, 3.0),
+        "error": adjust(to_hex(ansi[1]), light_neutral, 4.5),
+        "interactive": adjust(to_hex(ansi[4]), light_neutral, 4.5),
+        "diffAdd": adjust(to_hex(ansi[2]), light_neutral, 4.5),
+        "diffDelete": adjust(to_hex(ansi[1]), light_neutral, 4.5),
     }
 
     def _fix_light(match):
@@ -1783,8 +1877,7 @@ def main():
             args.accent_hex = wallpaper_colors['accent']
         args.name = 'Wallpaper'
         args.accent = None
-        scheme = current_scheme()
-        want_light = scheme != 'prefer-dark'
+        want_light = resolved_dark() is False
         # In dark mode the terminal face is the dark extract we already have;
         # only light mode needs the second (light) face.
         wallpaper_term = wallpaper_colors if not want_light else \
@@ -1889,8 +1982,8 @@ def main():
     elif scheme == 'prefer-dark':
         is_light = False
     elif args.wallpaper and wallpaper_colors:
-        # Default = light (white+tint), prefer-dark = dark, prefer-light = light.
-        is_light = scheme != 'prefer-dark'
+        # 'default' follows the resolved system style (portal), not light.
+        is_light = resolved_dark() is False
 
     if term:
         recolor_term = term
