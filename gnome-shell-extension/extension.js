@@ -1653,6 +1653,10 @@ export default class ThemeDeckExtension extends Extension {
             reactive: true,
             accessible_name: 'ThemeDeck Preferences',
         });
+        // Same class as every other menu row: identical hover/pressed
+        // background and the standard 6px icon-to-label spacing from
+        // the shell theme (our inline 18px padding still wins).
+        this._settingsRowActor.add_style_class_name('popup-menu-item');
         try {
             this._settingsRowActor.add_child(new St.Icon({
                 gicon: new Gio.FileIcon({
@@ -1675,7 +1679,6 @@ export default class ThemeDeckExtension extends Extension {
         this._settingsRowActor.add_child(new St.Label({
             text: 'Settings', y_align: Clutter.ActorAlign.CENTER,
             style_class: 'themedeck-heading',
-            style: 'margin-left: 8px;',
         }));
         if (menu._themeWrapper)
             menu._themeWrapper.insert_child_at_index(this._settingsRowActor, 0);
