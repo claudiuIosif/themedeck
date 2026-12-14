@@ -135,9 +135,10 @@ def resolved_dark():
 
 def gnome_dark():
     """GNOME's colour scheme decides which face of a dual-scheme palette
-    to use. Unresolved ('default' with no portal answer) defaults dark;
-    load_ptyxis_palette applies the palette-tone fallback itself."""
-    return resolved_dark() is not False
+    to use. Unresolved ('default' with no portal answer) defaults light
+    (default = prefer-light); load_ptyxis_palette applies the palette-tone
+    fallback itself."""
+    return resolved_dark() is True
 
 
 def load_ptyxis_palette(name, dark=None):
@@ -1982,8 +1983,12 @@ def main():
     elif scheme == 'prefer-dark':
         is_light = False
     elif args.wallpaper and wallpaper_colors:
-        # 'default' follows the resolved system style (portal), not light.
-        is_light = resolved_dark() is False
+        # 'default' follows the resolved system style (portal); unresolved
+        # defaults to light (default = prefer-light).
+        is_light = resolved_dark() is not True
+    elif resolved_dark() is None:
+        # Unresolved 'default' (no portal answer): prefer-light.
+        is_light = True
 
     if term:
         recolor_term = term

@@ -343,7 +343,8 @@ function isLightMode(settings = null) {
         } catch (e) { /* fall through */ }
         if (s.get_string('gtk-theme').toLowerCase().includes('dark'))
             return false;
-        return false;
+        // Unresolved 'default': prefer-light (matches render.py).
+        return true;
     } catch (e) {
         return false;
     }
