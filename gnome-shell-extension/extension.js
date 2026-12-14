@@ -1643,19 +1643,16 @@ export default class ThemeDeckExtension extends Extension {
         if (menu._themeWrapper)
             menu._themeWrapper.insert_child_at_index(this._accentRowActor, 2);
 
-        // First row of the menu: "Settings" title with the flat gear icon
-        // right after it (no button background), above the wallpaper
-        // switch. The whole row is clickable and opens Preferences.
+        // First row of the menu: flat gear icon on the left, a gap, then
+        // the "Settings" title (no button background), above the
+        // wallpaper switch. The whole row is clickable and opens
+        // Preferences.
         this._settingsRowActor = new St.BoxLayout({
             x_expand: true, style_class: 'themedeck-settings-row',
             style: 'padding: 8px 18px 6px 18px;',
             reactive: true,
             accessible_name: 'ThemeDeck Preferences',
         });
-        this._settingsRowActor.add_child(new St.Label({
-            text: 'Settings', y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'themedeck-heading',
-        }));
         try {
             this._settingsRowActor.add_child(new St.Icon({
                 gicon: new Gio.FileIcon({
@@ -1671,14 +1668,15 @@ export default class ThemeDeckExtension extends Extension {
                 this.openPreferences();
                 return Clutter.EVENT_STOP;
             });
-            // Plain Clutter.Actor spacer (non-reactive): a bare St.Widget
-            // here throws "StWidget doesn't implement event" on every
-            // pointer event over the row and wedges the menu.
-            this._settingsRowActor.add_child(new Clutter.Actor({ x_expand: true }));
         } catch (e) {
             logError(e);
             this._settingsRowActor.visible = false;
         }
+        this._settingsRowActor.add_child(new St.Label({
+            text: 'Settings', y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'themedeck-heading',
+            style: 'margin-left: 8px;',
+        }));
         if (menu._themeWrapper)
             menu._themeWrapper.insert_child_at_index(this._settingsRowActor, 0);
 
@@ -1690,8 +1688,17 @@ export default class ThemeDeckExtension extends Extension {
             try {
                 const row = new St.BoxLayout({
                     style_class: 'themedeck-tint-row', x_expand: true,
-                    style: 'padding: 0 18px;',
+                    style: 'padding: 2px 18px 6px 18px;',
                 });
+                // Vertical section: title row on top, slider full-width below.
+                try {
+                    row.orientation = Clutter.Orientation.VERTICAL;
+                } catch (e) {
+                    try {
+                        row.layout_manager.orientation =
+                            Clutter.Orientation.VERTICAL;
+                    } catch (e2) { /* horizontal fallback */ }
+                }
                 const label = new St.Label({
                     text: 'Color intensity', y_align: Clutter.ActorAlign.CENTER,
                     style_class: 'themedeck-heading',
@@ -1727,9 +1734,12 @@ export default class ThemeDeckExtension extends Extension {
                 if (!slider)
                     throw new Error('ThemeDeck: no slider widget available');
                 slider.x_expand = true;
-                row.add_child(label);
+                const titleRow = new St.BoxLayout({ x_expand: true });
+                titleRow.add_child(label);
+                titleRow.add_child(new Clutter.Actor({ x_expand: true }));
+                titleRow.add_child(pct);
+                row.add_child(titleRow);
                 row.add_child(slider);
-                row.add_child(pct);
                 this._tintRowActor = row;
                 this._tintSlider = slider;
                 this._tintSliderPct = pct;
@@ -1764,8 +1774,17 @@ export default class ThemeDeckExtension extends Extension {
             try {
                 const row = new St.BoxLayout({
                     style_class: 'themedeck-blur-row', x_expand: true,
-                    style: 'padding: 0 18px;',
+                    style: 'padding: 2px 18px 6px 18px;',
                 });
+                // Vertical section: title row on top, slider full-width below.
+                try {
+                    row.orientation = Clutter.Orientation.VERTICAL;
+                } catch (e) {
+                    try {
+                        row.layout_manager.orientation =
+                            Clutter.Orientation.VERTICAL;
+                    } catch (e2) { /* horizontal fallback */ }
+                }
                 const label = new St.Label({
                     text: 'Blur intensity', y_align: Clutter.ActorAlign.CENTER,
                     style_class: 'themedeck-heading',
@@ -1797,9 +1816,12 @@ export default class ThemeDeckExtension extends Extension {
                 if (!slider)
                     throw new Error('ThemeDeck: no slider widget available');
                 slider.x_expand = true;
-                row.add_child(label);
+                const titleRow = new St.BoxLayout({ x_expand: true });
+                titleRow.add_child(label);
+                titleRow.add_child(new Clutter.Actor({ x_expand: true }));
+                titleRow.add_child(pct);
+                row.add_child(titleRow);
                 row.add_child(slider);
-                row.add_child(pct);
                 this._blurRowActor = row;
                 this._blurSlider = slider;
                 this._blurSliderPct = pct;
@@ -1849,15 +1871,15 @@ export default class ThemeDeckExtension extends Extension {
         this._fixedSearchItem = searchBox;
 
         // Final order inside the wrapper: [settings gear row, wallpaper
-        // switch, accent switch, accent swatches, tint slider, search,
-        // scroll].
+        // switch, accent switch, Color intensity, accent swatches, Blur
+        // switch, Blur intensity, search, scroll].
         // Inserting each piece at index 0/1 as it was built used to
         // leave the switch below the search; reorder explicitly at the end.
         if (menu._themeWrapper && menu._themeScroll) {
             const reorder = [this._settingsRowActor, switchActor,
-                this._accentFwSwitch?.actor, this._blurSwitch?.actor,
+                this._accentFwSwitch?.actor, this._tintRowActor,
                 this._accentRowActor,
-                this._tintRowActor, this._blurRowActor, searchBox]
+                this._blurSwitch?.actor, this._blurRowActor, searchBox]
                 .filter(Boolean);
             for (const actor of reorder)
                 actor.get_parent()?.remove_child(actor);
