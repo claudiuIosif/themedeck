@@ -232,19 +232,6 @@ function ensureReadable(fg, bg) {
     return toWhite ? '#FFFFFF' : '#000000';
 }
 
-function mixHex(color, other, pct) {
-    const from = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
-    const to = [1, 3, 5].map(i => parseInt(other.slice(i, i + 2), 16));
-    return '#' + from.map((v, i) =>
-        Math.round(v * (1 - pct) + to[i] * pct).toString(16).padStart(2, '0')).join('');
-}
-
-function previewHex(color, fg, pct = 0.07) {
-    if (hexLum(color) > 0.55)
-        return mixHex(color, fg, pct);
-    return mixHex(color, '#ffffff', pct);
-}
-
 // Cached: styleRow used to construct a fresh Gio.Settings per palette row.
 let _lightCache = null;
 function isLightPrefs() {
@@ -464,10 +451,17 @@ function baseArgs(settings, fromPicker = false) {
         if (themeName && themeName !== 'Wallpaper')
             argv.push('--palette', themeName);
     }
-    // Picking a theme auto-maps to the closest GNOME named accent (render.py
-    // handles it), exactly like the top-bar picker. An explicit hex is only
-    // for a manual GNOME accent change.
-    if (!fromPicker) {
+    // Accent source, by the "Select accent from wallpaper" switch: on ->
+    // derived accent is used and written back to GNOME; off -> the
+    // theme follows the user's GNOME accent, pinned explicitly, and the
+    // installer never writes accent-color.
+    const fromWallpaperAccent =
+        settings.settings_schema.has_key('accent-from-wallpaper') &&
+        settings.get_boolean('accent-from-wallpaper');
+    if (fromWallpaperAccent) {
+        argv.push('--set-gnome-accent');
+    } else {
+        argv.push('--no-set-gnome-accent');
         const accent = iface.get_string('accent-color');
         const hex = accent !== 'default' ? ACCENT_HEX[accent] : null;
         if (hex)
@@ -1080,12 +1074,40 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         }
         accentRow.add_suffix(swatches);
         accentGroup.add(accentRow);
+        // "Select accent from wallpaper": while on, the derived accent is
+        // written to GNOME accent-color; while off, your accent above is
+        // never overwritten. Picking a swatch (here or in the top bar)
+        // turns this off automatically via the extension's watcher.
+        const accentFwRow = new Adw.SwitchRow({
+            title: 'Select accent from wallpaper',
+            subtitle: 'Derive the accent from the wallpaper/palette and set it in GNOME. Off keeps your chosen accent untouched.',
+        });
+        let accentFwChangedId = 0;
+        if (settings.settings_schema.has_key('accent-from-wallpaper')) {
+            accentFwRow.set_active(settings.get_boolean('accent-from-wallpaper'));
+            accentFwRow.connect('notify::active', () => {
+                const on = accentFwRow.get_active();
+                if (settings.get_boolean('accent-from-wallpaper') !== on)
+                    settings.set_boolean('accent-from-wallpaper', on);
+            });
+            accentFwChangedId = settings.connect(
+                'changed::accent-from-wallpaper', () => {
+                    const on = settings.get_boolean('accent-from-wallpaper');
+                    if (accentFwRow.get_active() !== on)
+                        accentFwRow.set_active(on);
+                });
+        } else {
+            accentFwRow.set_sensitive(false);
+        }
+        accentGroup.add(accentFwRow);
         page.add(accentGroup);
         syncAccent();
         const accentChangedId = iface.connect('changed::accent-color', syncAccent);
         window.connect('close-request', () => {
             iface.disconnect(accentChangedId);
             styleManager.disconnect(darkChangedId);
+            if (accentFwChangedId)
+                settings.disconnect(accentFwChangedId);
         });
 
         // --- Where to apply ------------------------------------------------

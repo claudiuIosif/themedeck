@@ -140,6 +140,8 @@ PY
   echo "  ./install.sh --palette 'Tokyo Night'  use a Ptyxis palette"
   echo "  ./install.sh --wallpaper PATH|URI    derive colors from a wallpaper image"
   echo "  ./install.sh --tint 0.0..1.0         wallpaper colour strength slider (default 0.5 = original, 1 = double)"
+  echo "  ./install.sh --set-gnome-accent      also write the derived accent to GNOME accent-color (default: only with --wallpaper)"
+  echo "  ./install.sh --no-set-gnome-accent   never write GNOME accent-color; keep the user's accent"
   echo "  ./install.sh --no-extension          skip the Shell picker extension (installed by default)"
   echo "  ./install.sh --no-install-user-theme skip auto-installing the User Themes extension"
   echo "  ./install.sh --restart-apps          opt in to restarting Firefox/OpenCode after applying"
@@ -181,11 +183,14 @@ done
 declare -A GS_KEYS_CACHE=()
 schema_has_key() {
   local schema="$1" key="$2" keys
-  if [[ -z "${GS_KEYS_CACHE[$schema]+x}" || -z "${GS_KEYS_CACHE[$schema]}" ]]; then
+  # :- guards are load-bearing: an absent schema leaves the cache unset
+  # and plain ${GS_KEYS_CACHE[$schema]} aborts under set -u (the exact
+  # "skip with warning" case this function exists for).
+  if [[ -z "${GS_KEYS_CACHE[$schema]:-}" ]]; then
     keys="$(gsettings list-keys "$schema" 2>/dev/null | tr '\n' ' ')"
     [[ -n "$keys" ]] && GS_KEYS_CACHE[$schema]=" $keys "
   fi
-  [[ -n "${GS_KEYS_CACHE[$schema]}" && "${GS_KEYS_CACHE[$schema]}" == *" $key "* ]]
+  [[ "${GS_KEYS_CACHE[$schema]:-}" == *" $key "* ]]
 }
 
 # Remember the original value of every GSettings key we touch, so uninstall
@@ -223,8 +228,10 @@ UT_SCHEMA="org.gnome.shell.extensions.user-theme"
 UT_UUID="user-theme@gnome-shell-extensions.gcampax.github.com"
 # User Themes may be installed natively (user or system) or shipped by a
 # Flatpak Shell. Find the copy that actually has a usable compiled schema.
-find_user_theme_dir() {
-  local root dir
+# First standard extension root holding <uuid>/schemas (user dir first,
+# then system, then Flatpak Shells). Shared by User Themes and BMS.
+find_ext_schemas_dir() {
+  local uuid="$1" root
   for root in \
     "$HOME/.local/share/gnome-shell/extensions" \
     "/usr/share/gnome-shell/extensions" \
@@ -234,13 +241,16 @@ find_user_theme_dir() {
     "$HOME/.var/app/org.gnome.Shell.Extensions/data/gnome-shell/extensions" \
     "/var/lib/flatpak/app/org.gnome.Shell.Extensions.UserTheme/current/active/files/share/gnome-shell/extensions" \
     "$HOME/.var/app/org.gnome.Shell.Extensions.UserTheme/data/gnome-shell/extensions"; do
-    dir="$root/user-theme@gnome-shell-extensions.gcampax.github.com"
-    if [[ -d "$dir/schemas" ]]; then
-      printf '%s\n' "$dir"
+    if [[ -d "$root/$uuid/schemas" ]]; then
+      printf '%s\n' "$root/$uuid"
       return 0
     fi
   done
   return 1
+}
+
+find_user_theme_dir() {
+  find_ext_schemas_dir "$UT_UUID"
 }
 UT_DIR="$(find_user_theme_dir || true)"
 UT_SCHEMA_GLOBAL=""
@@ -307,10 +317,11 @@ BMS_UUID="blur-my-shell@aunetx"
 # Shell provides the actual backdrop blur. Installed through the Shell
 # itself (org.gnome.Shell.Extensions) when possible so the running
 # Shell discovers it immediately; falls back to the EGO zip + queued
-# enable. All failures are non-fatal: native actors remain as fallback.
+# enable. All failures are non-fatal: the CSS translucency alone
+# remains as fallback (there is no native-actor blur path anymore).
 install_blur_my_shell() {
   local dir="$HOME/.local/share/gnome-shell/extensions/$BMS_UUID"
-  [[ -d "$dir" ]] && return 0
+  [[ -d "$dir/schemas" ]] && return 0
   if command -v gdbus >/dev/null 2>&1 && \
      [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
     if gdbus call --session --dest org.gnome.Shell \
@@ -325,56 +336,85 @@ install_blur_my_shell() {
 }
 
 configure_blur_my_shell() {
-  local dir="$HOME/.local/share/gnome-shell/extensions/$BMS_UUID"
-  [[ -d "$dir/schemas" ]] || return 0
-  local sigma
+  local dir
+  dir="$(find_ext_schemas_dir "$BMS_UUID" || true)"
+  [[ -n "$dir" ]] || return 0
+  # Intensity -> BMS radius. Current BMS ignores the legacy sigma keys
+  # at runtime ("only read for migration"); the radius lives in our
+  # pipeline's dual_kawase_blur params. Mapping preserves the old
+  # intent: legacy sigma was 10 + 40*i and BMS migrates sigma to
+  # unscaled_radius = sigma * 2, hence radius = 20 + 80*i (0 below 0.08,
+  # which the extension treats as blur off).
+  local radius sigma opacity
+  radius="$(python3 -c 'import sys; i=float(sys.argv[1]); print(0 if i < 0.08 else min(200, max(0, round(20 + 80 * i))))' \
+    "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 60)"
   sigma="$(python3 -c 'import sys; print(min(80, max(0, round(10 + 40 * float(sys.argv[1])))))' \
     "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 30)"
-  local opacity
   opacity="$(python3 -c 'import sys; i=float(sys.argv[1]); print(round(min(0.97, max(0.35, 1 - 0.35 * i)) * 255))' \
     "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 210)"
+  local S=org.gnome.shell.extensions.blur-my-shell
+  local has_pipes=0
+  GSETTINGS_SCHEMA_DIR="$dir/schemas" gsettings list-keys "$S" 2>/dev/null \
+    | grep -qx pipelines && has_pipes=1
+  if [[ $has_pipes -eq 1 ]]; then
+    # brightness 1.0 inside our pipeline: the default pipeline darkens
+    # the backdrop (0.6), which would read black under the theme tint.
+    python3 "$ROOT/scripts/bms_pipeline.py" "$dir/schemas" "$radius" \
+      2>/dev/null || warn "could not write the ThemeDeck BMS pipeline"
+  fi
+  # Record every key's pre-ThemeDeck value once (settings-prev.txt, the
+  # same mechanism uninstall.sh restores from), then set it.
+  # save_gsetting takes the schema dir from GSETTINGS_SCHEMA_DIR only,
+  # so export it for the duration of this function.
   local _prev_schema="${GSETTINGS_SCHEMA_DIR:-}"
   export GSETTINGS_SCHEMA_DIR="$dir/schemas"
-  local S=org.gnome.shell.extensions.blur-my-shell
-  # Panel: keep the ThemeDeck CSS tint (rgba palette colour) on top of
-  # the BMS blur actor, so the colour always matches the theme.
-  gsettings set "$S.panel" blur true 2>/dev/null || true
-  gsettings set "$S.panel" override-background false 2>/dev/null || true
-  gsettings set "$S.panel" customize true 2>/dev/null || true
-  gsettings set "$S.panel" sigma "$sigma" 2>/dev/null || true
-  gsettings set "$S.panel" brightness 1.0 2>/dev/null || true
+  _bms_set() {
+    save_gsetting "$1" "$2"
+    gsettings set "$1" "$2" "$3" 2>/dev/null || true
+  }
+  # Panel/dock: keep the ThemeDeck CSS tint on top of the BMS blur.
+  for _comp in panel dash-to-dock; do
+    _bms_set "$S.$_comp" blur true
+    _bms_set "$S.$_comp" override-background false
+    if [[ $has_pipes -eq 1 ]]; then
+      _bms_set "$S.$_comp" pipeline pipeline_themedeck
+      _bms_set "$S.$_comp" pipeline-auto-mode false
+    else
+      _bms_set "$S.$_comp" sigma "$sigma"
+    fi
+  done
   # Popups: override OFF. With it on, BMS puts a
   # bms-popup-background-transparent class on uiGroup whose
   # background:transparent !important outranks the theme tint
   # (higher specificity), leaving black popup surfaces; off
   # keeps the theme background over the BMS blur actor.
-  gsettings set "$S.popup" blur true 2>/dev/null || true
-  gsettings set "$S.popup" blur-quick-settings true 2>/dev/null || true
-  gsettings set "$S.popup" blur-calendar true 2>/dev/null || true
-  gsettings set "$S.popup" blur-menus true 2>/dev/null || true
-  gsettings set "$S.popup" blur-notifications true 2>/dev/null || true
-  gsettings set "$S.popup" sigma "$sigma" 2>/dev/null || true
-  gsettings set "$S.popup" override-background false 2>/dev/null || true
-  gsettings set "$S.dash-to-dock" blur true 2>/dev/null || true
-  gsettings set "$S.dash-to-dock" override-background false 2>/dev/null || true
+  _bms_set "$S.popup" blur true
+  _bms_set "$S.popup" blur-quick-settings true
+  _bms_set "$S.popup" blur-calendar true
+  _bms_set "$S.popup" blur-menus true
+  _bms_set "$S.popup" blur-notifications true
+  _bms_set "$S.popup" override-background false
+  if [[ $has_pipes -eq 1 ]]; then
+    _bms_set "$S.popup" pipeline pipeline_themedeck
+    _bms_set "$S.popup" pipeline-auto-mode false
+  else
+    _bms_set "$S.popup" sigma "$sigma"
+  fi
   # Application windows: static (wallpaper) blur behind every
   # window, ThemeDeck CSS tint on top; opacity tracks the window
   # alpha the renderer bakes into GTK (1 - 0.35*i).
-  gsettings set "$S.applications" enable-all true 2>/dev/null || true
-  gsettings set "$S.applications" blur true 2>/dev/null || true
-  gsettings set "$S.applications" static-blur true 2>/dev/null || true
-  gsettings set "$S.applications" blur-menus true 2>/dev/null || true
-  gsettings set "$S.applications" sigma "$sigma" 2>/dev/null || true
-  gsettings set "$S.applications" opacity "$opacity" 2>/dev/null || true
-  # Default pipeline darkens the backdrop (brightness 0.6); at
-  # 1.0 the blurred backdrop keeps its true colours under the
-  # theme tint instead of reading black.
-  local _pipes
-  _pipes="$(gsettings get "$S" pipelines 2>/dev/null || true)"
-  if [[ -n "$_pipes" ]]; then
-    _pipes="${_pipes/0.59999999999999998/1.0}"
-    gsettings set "$S" pipelines "$_pipes" 2>/dev/null || true
+  _bms_set "$S.applications" enable-all true
+  _bms_set "$S.applications" blur true
+  _bms_set "$S.applications" static-blur true
+  _bms_set "$S.applications" blur-menus true
+  _bms_set "$S.applications" opacity "$opacity"
+  if [[ $has_pipes -eq 1 ]]; then
+    _bms_set "$S.applications" pipeline pipeline_themedeck
+    _bms_set "$S.applications" pipeline-auto-mode false
+  else
+    _bms_set "$S.applications" sigma "$sigma"
   fi
+  unset -f _bms_set
   if [[ -n "$_prev_schema" ]]; then
     export GSETTINGS_SCHEMA_DIR="$_prev_schema"
   else
@@ -523,7 +563,7 @@ restart_apps() {
 }
 
 # Report the environment up front; unsupported parts degrade gracefully.
-SHELL_VER="$(gnome-shell --version 2>/dev/null | awk '{print $3}' || true)"
+SHELL_VER="$(gnome-shell --version 2>/dev/null | awk '{print $NF}' || true)"
 mapfile -t GTK4_INFO < <(python3 - <<'PY' 2>/dev/null || printf 'unknown\nnew\n'
 import gi
 gi.require_version('Gtk', '4.0')
@@ -683,13 +723,25 @@ BLUR_INTENSITY=""
 WITH_EXTENSION=1
 AUTO_INSTALL_USER_THEME=1
 RESTART_APPS=0
+SET_GNOME_ACCENT=""
 RESTORE_SKIPPED=1
 ASK_ALL=0
 ASK_NONE=0
+# 0..1 options: reject non-numbers (nan used to clamp to 1.0 silently),
+# clamp out-of-range with a warning instead of render doing it quietly.
+_clamp01() {
+  local opt="$1" val="$2" clamped
+  if [[ ! "$val" =~ ^-?[0-9]+([.][0-9]*)?$|^-?[.][0-9]+$ ]]; then
+    warn "option $opt requires a number in 0..1 (got: $val)"; exit 1
+  fi
+  clamped="$(awk -v v="$val" 'BEGIN { if (v < 0) print 0; else if (v > 1) print 1; else print v }')"
+  [[ "$clamped" != "$val" ]] && warn "option $opt value $val clamped to $clamped"
+  printf '%s\n' "$clamped"
+}
 while [[ $# -gt 0 ]]; do
   # Options taking a value must have one that is not another option.
   case "$1" in
-    --accent|--accent-hex|--name|--palette|--wallpaper|--tint)
+    --accent|--accent-hex|--name|--palette|--wallpaper|--tint|--blur-intensity)
       if [[ $# -lt 2 || "${2:-}" == --* ]]; then
         warn "option $1 requires a value"; exit 1
       fi ;;
@@ -700,10 +752,10 @@ while [[ $# -gt 0 ]]; do
     --name)         NAME="${2:-}"; shift 2 ;;
     --palette)      PALETTE="${2:-}"; shift 2 ;;
     --wallpaper)    WALLPAPER="${2:-}"; shift 2 ;;
-    --tint)         TINT="${2:-}"; shift 2 ;;
+    --tint)         TINT="$(_clamp01 --tint "${2:-}")"; shift 2 ;;
     --blur)         BLUR=1; shift ;;
     --no-blur)      BLUR=0; BLUR_INTENSITY=0; shift ;;
-    --blur-intensity) BLUR=1; BLUR_INTENSITY="${2:-}"; shift 2 ;;
+    --blur-intensity) BLUR=1; BLUR_INTENSITY="$(_clamp01 --blur-intensity "${2:-}")"; shift 2 ;;
     --with-extension) WITH_EXTENSION=1; shift ;;
     --no-extension)   WITH_EXTENSION=0; shift ;;
     --install-user-theme)    AUTO_INSTALL_USER_THEME=1; shift ;;
@@ -711,11 +763,15 @@ while [[ $# -gt 0 ]]; do
     --restart-apps)    RESTART_APPS=1; shift ;;
     --no-restart-apps) RESTART_APPS=0; shift ;;
     --no-restore-skipped) RESTORE_SKIPPED=0; shift ;;
+    --set-gnome-accent)    SET_GNOME_ACCENT=1; shift ;;
+    --no-set-gnome-accent) SET_GNOME_ACCENT=0; shift ;;
     --yes-all|-y|--yes|--skip-questions)  ASK_ALL=1; shift ;;
     --ask-none)        ASK_NONE=1; shift ;;
     --list-palettes) list_palettes; exit 0 ;;
     -h|--help) print_help; exit 0 ;;
-    *) warn "ignoring unknown option: $1"; shift ;;
+    --) shift; break ;;
+    -*) warn "unknown option: $1 (see ./install.sh --help)"; exit 1 ;;
+    *) warn "ignoring stray argument: $1"; shift ;;
   esac
 done
 
@@ -1250,8 +1306,18 @@ log "9/16  GNOME settings"
 unset GSETTINGS_SCHEMA_DIR || true
 # colour-scheme is owned by GNOME Settings; the theme follows it (light face
 # in white mode, dark face otherwise) instead of forcing dark mode here.
+# GNOME accent-color is the user's own choice, not the theme's: only
+# overwrite it when explicitly asked (--set-gnome-accent, which the
+# extension passes while "Accent from wallpaper" is on) or, by default,
+# on a --wallpaper run (selecting the accent from the wallpaper is the
+# whole point of that mode). Otherwise the user's accent stays put.
 if [[ -n "$GNOME_ACCENT" ]]; then
-  gsettings_set org.gnome.desktop.interface accent-color "$GNOME_ACCENT"
+  if [[ "$SET_GNOME_ACCENT" == 1 || \
+        (-z "$SET_GNOME_ACCENT" && -n "$WALLPAPER") ]]; then
+    gsettings_set org.gnome.desktop.interface accent-color "$GNOME_ACCENT"
+  else
+    log "keeping your GNOME accent-color (not overwritten by the theme)"
+  fi
 fi
 if component_enabled gtk; then
   gsettings_set org.gnome.desktop.interface gtk-theme "$THEME"

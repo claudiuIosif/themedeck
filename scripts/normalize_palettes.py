@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import render
+from color_utils import adjust as _adjust, contrast as _contrast, parse_hex
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PALETTES = os.path.join(ROOT, "palettes")
@@ -25,23 +26,13 @@ COLOR_KEYS = (["Foreground", "Background", "Cursor", "CursorBackground",
 
 
 def contrast(hex_a, hex_b):
-    return render.contrast(render.parse_hex(hex_a), render.parse_hex(hex_b))
+    return _contrast(parse_hex(hex_a), parse_hex(hex_b))
 
 
 def adjust(color, bg, target=4.6):
-    """Move a colour toward white or black until it clears `target` on `bg`."""
-    if not color:
-        return color
-    rgb = render.parse_hex(color)
-    # On mid-tone backgrounds neither white nor black is obviously right;
-    # move toward whichever end actually yields the higher contrast.
-    toward_white = contrast("#FFFFFF", bg) >= contrast("#000000", bg)
-    other = (255, 255, 255) if toward_white else (0, 0, 0)
-    for step in range(101):
-        candidate = render.to_hex(render.mix(rgb, other, step / 100))
-        if contrast(candidate, bg) >= target:
-            return candidate
-    return render.to_hex(other)
+    # Shared algorithm lives in color_utils.adjust (default target 7.0
+    # there); palettes only need the gentler WCAG-AA target.
+    return _adjust(color, bg, target)
 
 
 def parse(path):

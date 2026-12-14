@@ -107,6 +107,8 @@ def load_ptyxis_palette(name, dark=None):
     Dual-scheme palettes carry both [Light] and [Dark]; single-scheme ones
     keep their colours directly in [Palette].
     """
+    if "/" in name or "\\" in name:
+        raise ValueError("unknown palette %r (use --list-palettes)" % name)
     path = os.path.join(PALETTES_DIR, name + ".palette")
     if not os.path.exists(path):
         # Wallpaper mode generates Wallpaper.palette into the stage/state, not
@@ -724,47 +726,36 @@ def derive(preset, label, custom_hex=None):
 
 
 def replacement_map(v):
-    """Longest tokens first so shorter ones cannot partially match."""
-    pairs = [
-        ("Papirus-ThemeDeck", v["icon"]),
-        ("ThemeDeck", v["theme"]),
-        ("themedeck", v["opencode"]),
+    """Longest tokens first so shorter ones cannot partially match.
+
+    Only tokens that actually occur in the sources belong here: every
+    pair costs a full text pass per file. Theme/icon/opencode names are
+    constants (see derive), so they need no pairs at all.
+    """
+    return [
         ("#ED1515", v["accent"]),
         ("#ed1515", v["accent_lower"]),
         # Text drawn on top of the accent must stay readable for light accents.
         ("-st-accent-fg-color: #ffffff", "-st-accent-fg-color: " + v["accent_fg"]),
         ("@define-color accent_fg_color #ffffff", "@define-color accent_fg_color " + v["accent_fg"]),
-        ("@define-color accent_fg_color #FFFFFF", "@define-color accent_fg_color " + v["accent_fg"]),
-        ("--accent-fg-color: #ffffff", "--accent-fg-color: " + v["accent_fg"]),
         ("--tab-selected-textcolor: #FFFFFF", "--tab-selected-textcolor: " + v["accent_fg"]),
-        ("--tab-selected-textcolor: #ffffff", "--tab-selected-textcolor: " + v["accent_fg"]),
         ("--autocomplete-popup-highlight-color: #FFFFFF", "--autocomplete-popup-highlight-color: " + v["accent_fg"]),
-        ("--autocomplete-popup-highlight-color: #ffffff", "--autocomplete-popup-highlight-color: " + v["accent_fg"]),
         ("#C0392B", v["hover"]),
-        ("#c0392b", v["hover"].lower()),
         ("#8E2018", v["pressed"]),
-        ("#8e2018", v["pressed"].lower()),
         ("#FF6B6B", v["highlight"]),
-        ("#ff6b6b", v["highlight"].lower()),
-        ("#3D0000", v["icon_dark"]),
-        ("#3d0000", v["icon_dark"].lower()),
-        ("#B80000", v["icon_shadow"]),
-        ("#b80000", v["icon_shadow"].lower()),
-        ("237, 21, 21", v["rgb"]),
-        ("238, 0, 0", v["rgb"]),
-        ("237,21,21", v["rgb_compact"]),
-        ("238,0,0", v["rgb_compact"]),
     ]
-    return pairs
 
 
 def render_text(text, pairs):
-    for token, value in pairs:
-        # Identity pairs are no-ops for the default preset; skip the full
-        # string pass (the Shell CSS alone is 161 KB).
-        if token != value:
-            text = text.replace(token, value)
-    return text
+    # Single regex pass instead of one str.replace scan per pair (the
+    # Shell CSS alone is 161 KB): faster, and a substituted value is
+    # never re-scanned, so an accent equal to another token (e.g. custom
+    # #C0392B) cannot cascade into the hover shade.
+    if not pairs:
+        return text
+    lookup = dict(pairs)
+    pattern = re.compile("|".join(re.escape(t) for t, _ in pairs))
+    return pattern.sub(lambda m: lookup[m.group(0)], text)
 
 
 def render_file(src, dst, pairs):
@@ -1250,6 +1241,9 @@ def _recolor_png(path, accent_hex, out_path=None):
     ah, _al, ash = colorsys.rgb_to_hls(*(c / 255 for c in parse_hex(accent_hex)))
     target_sat = min(max(ash, 0.35), 0.85)
     changed = False
+    # Folder icons are flat colours: cache the HLS shift per distinct
+    # RGB triple instead of two colorsys calls per pixel.
+    cache = {}
     for y in range(height):
         base = y * stride
         for x in range(width):
@@ -1257,13 +1251,20 @@ def _recolor_png(path, accent_hex, out_path=None):
             if channels >= 4 and data[off + 3] == 0:
                 continue
             r, g, b = data[off], data[off + 1], data[off + 2]
-            _h, lightness, sat = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
-            if sat < 0.10:
+            key = (r << 16) | (g << 8) | b
+            mapped = cache.get(key, False)
+            if mapped is False:
+                _h, lightness, sat = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+                if sat < 0.10:
+                    cache[key] = None
+                    continue
+                nr, ng, nb = colorsys.hls_to_rgb(ah, lightness, target_sat)
+                mapped = (int(round(nr * 255)), int(round(ng * 255)),
+                          int(round(nb * 255)))
+                cache[key] = mapped
+            if mapped is None:
                 continue
-            nr, ng, nb = colorsys.hls_to_rgb(ah, lightness, target_sat)
-            data[off] = int(round(nr * 255))
-            data[off + 1] = int(round(ng * 255))
-            data[off + 2] = int(round(nb * 255))
+            data[off], data[off + 1], data[off + 2] = mapped
             changed = True
     if not changed:
         return False
@@ -1819,7 +1820,7 @@ def main():
         values["preset"] = "custom"
     elif args.accent or not term or args.palette == "Breath Silverfox":
         # An explicit accent (or the canonical palette) keeps the hand-tuned
-        # red preset, so the default install stays byte-identical.
+        # red preset shades for the default install.
         if not preset:
             parser.error("unknown accent %r; available: %s" %
                          (preset_name, ", ".join(palette["presets"])))

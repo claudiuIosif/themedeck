@@ -26,3 +26,28 @@
 .themedeck-scroll {
   background-color: transparent;
 }
+
+/* Hover on the panel button must be instant and cheap. The stock theme
+   animates `box-shadow: inset 0 0 0 100px ...` over 150ms, which
+   re-renders shadow frames on every pointer crossing (visible as lag,
+   worse with blur behind the panel). A flat background-color paints
+   once with no transition. Specificity beats `#panel .panel-button:*`
+   in the shell theme regardless of stylesheet order. */
+#panel .panel-button.themedeck-indicator {
+  transition-duration: 0ms;
+}
+#panel .panel-button.themedeck-indicator:hover,
+#panel .panel-button.themedeck-indicator:focus {
+  box-shadow: none;
+  background-color: rgba(255, 255, 255, 0.17);
+}
+#panel .panel-button.themedeck-indicator:active,
+#panel .panel-button.themedeck-indicator:checked {
+  box-shadow: none;
+  background-color: rgba(255, 255, 255, 0.28);
+}
+#panel .panel-button.themedeck-indicator:active:hover,
+#panel .panel-button.themedeck-indicator:checked:hover {
+  box-shadow: none;
+  background-color: rgba(255, 255, 255, 0.32);
+}

@@ -18,12 +18,28 @@ fi
 # re-enabling the extension can apply the theme again.
 KEEP_STATE=0
 ONLY=""
+_onlyBad=0
 for arg in "$@"; do
   case "$arg" in
     --keep-state) KEEP_STATE=1 ;;
-    --only=*) _onlyKey="${arg#--only=}"; _onlyKey="${_onlyKey#apply-}"; ONLY="${ONLY:+${ONLY},}${_onlyKey}" ;;
+    --only=*)
+      _onlyKey="${arg#--only=}"; _onlyKey="${_onlyKey#apply-}"; _onlyKey="${_onlyKey,,}"
+      if [[ -z "$_onlyKey" ]]; then
+        _onlyBad=1
+        continue
+      fi
+      case ",shell,gtk,icons,opencode,opencode-desktop,firefox,btop,vscode,qbittorrent,ptyxis,flatpak,dhruva,extension," in
+        *",${_onlyKey},"*) ONLY="${ONLY:+${ONLY},}${_onlyKey}" ;;
+        *) printf '[!] ignoring unknown component in --only: %s\n' "$_onlyKey" >&2; _onlyBad=1 ;;
+      esac ;;
   esac
 done
+# Tokens were given but none named a real component: force an explicit
+# no-op. Never let that degenerate into a full uninstall (ONLY="").
+if [[ -z "$ONLY" && $_onlyBad -eq 1 ]]; then
+  ONLY="__none__"
+fi
+unset _onlyKey _onlyBad
 
 # Legacy defaults; installed.json overrides them for non-red accents.
 THEME="ThemeDeck"
@@ -49,6 +65,10 @@ PY
   }
   [[ ${#CURRENT[@]} -ge 5 ]] && APPLY="${CURRENT[4]}"
 fi
+# THEME/ICON end up inside rm -rf paths below; a tampered installed.json
+# must not be able to aim them outside their parent dirs.
+[[ "$THEME" =~ ^[A-Za-z0-9._-]+$ ]] || THEME="ThemeDeck"
+[[ "$ICON" =~ ^[A-Za-z0-9._-]+$ ]] || ICON="Papirus-ThemeDeck"
 APPLY="${APPLY:-all}"
 # Older installers stored GSettings-style keys (apply-shell); normalize them.
 _applyNorm=""
@@ -70,10 +90,10 @@ applied() {
 path_matches_only() {
   local p="$1"
   case ",$ONLY," in
-    *,shell,*)   [[ "$p" == *"/themes/"*"/gnome-shell/"* || "$p" == *"/themes/"*"/index.theme" ]] && return 0 ;;
+    *,shell,*)   [[ "$p" == "$THEME_DIR" || "$p" == *"/themes/"*"/gnome-shell/"* || "$p" == *"/themes/"*"/index.theme" ]] && return 0 ;;
   esac
   case ",$ONLY," in
-    *,gtk,*)     [[ "$p" == *"/gtk-4.0/"* || "$p" == *"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-4.0/"* ]] && return 0 ;;
+    *,gtk,*)     [[ "$p" == "$THEME_DIR" || "$p" == *"/gtk-4.0/"* || "$p" == *"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-4.0/"* ]] && return 0 ;;
   esac
   case ",$ONLY," in
     *,icons,*)   [[ "$p" == *"/icons/"* ]] && return 0 ;;
@@ -97,7 +117,7 @@ path_matches_only() {
     *,ptyxis,*)  [[ "$p" == *"/org.gnome.Ptyxis/palettes/"* ]] && return 0 ;;
   esac
   case ",$ONLY," in
-    *,flatpak,*) [[ "$p" == *"/flatpak/overrides/"* ]] && return 0 ;;
+    *,flatpak,*) [[ "$p" == *"/flatpak/overrides/"* || "$p" == *"/.var/app/"*"/config/gtk-"* ]] && return 0 ;;
   esac
   case ",$ONLY," in
     *,extension,*) [[ "$p" == *"/gnome-shell/extensions/themedeck@local"* ]] && return 0 ;;
@@ -132,6 +152,7 @@ _manifest_write() {
   done
   mv "$tmp" "$MANIFEST"
 }
+_RESTORED_PATHS=()
 if [[ -f "$MANIFEST" ]]; then
   mapfile -t _MREMAIN < "$MANIFEST"
   for _mline in "${_MREMAIN[@]}"; do
@@ -139,14 +160,47 @@ if [[ -f "$MANIFEST" ]]; then
     [[ -z "$orig" ]] && { _manifest_drop "$_mline"; _manifest_write; continue; }
     # Never restore an older ThemeDeck extension build over the installed one:
     # that reverts extension.js/prefs.js to the version from an earlier apply
-    # and makes every fix disappear after a disable/enable cycle.
+    # and makes every fix disappear after a disable/enable cycle. Consume
+    # the entry only when the extension component is actually selected;
+    # an unrelated --only must not destroy its backup record.
     if [[ "$orig" == "$HOME/.local/share/gnome-shell/extensions/themedeck@local" ]]; then
-      [[ -n "$bak" ]] && rm -rf "$bak"
-      _manifest_drop "$_mline"; _manifest_write
+      if [[ -z "$ONLY" || ",$ONLY," == *,extension,* ]]; then
+        [[ -n "$bak" ]] && rm -rf "$bak"
+        _manifest_drop "$_mline"; _manifest_write
+      fi
       continue
     fi
     if [[ -n "$ONLY" ]] && ! path_matches_only "$orig"; then
       continue
+    fi
+    # The metatheme dir is ONE manifest entry shared by the shell and
+    # gtk faces. Restoring/removing it whole for a single-face --only
+    # would wipe the other face (still active). Restore or remove only
+    # the selected face's subdirs and keep the entry + backup for the
+    # remaining face (idempotent on re-run).
+    if [[ "$orig" == "$THEME_DIR" && -n "$ONLY" ]]; then
+      _shellSel=0; _gtkSel=0
+      [[ ",$ONLY," == *,shell,* ]] && _shellSel=1
+      [[ ",$ONLY," == *,gtk,* ]] && _gtkSel=1
+      if [[ $_shellSel -ne $_gtkSel ]]; then
+        _faces=()
+        [[ $_shellSel -eq 1 ]] && _faces+=(gnome-shell)
+        [[ $_gtkSel -eq 1 ]] && _faces+=(gtk-3.0 gtk-4.0)
+        if [[ -n "$bak" && ! -e "$bak" && ! -L "$bak" ]]; then
+          printf '[!] Backup missing for %s; keeping current files\n' "$orig" >&2
+        else
+          for _face in "${_faces[@]}"; do
+            if [[ -n "$bak" && -e "$bak/$_face" ]]; then
+              rm -rf "$orig/$_face"
+              mkdir -p "$(dirname "$orig/$_face")"
+              cp -a "$bak/$_face" "$orig/$_face"
+            else
+              rm -rf "$orig/$_face"
+            fi
+          done
+        fi
+        continue
+      fi
     fi
     if [[ -n "$bak" ]]; then
       if [[ -e "$bak" || -L "$bak" ]]; then
@@ -154,6 +208,7 @@ if [[ -f "$MANIFEST" ]]; then
         rm -rf "$orig"
         cp -a "$bak" "$orig"
         rm -rf "$bak"
+        _RESTORED_PATHS+=("$orig")
         _manifest_drop "$_mline"; _manifest_write
       else
         printf '[!] Backup missing for %s; keeping current file\n' "$orig" >&2
@@ -164,19 +219,37 @@ if [[ -f "$MANIFEST" ]]; then
       _manifest_drop "$_mline"; _manifest_write
     fi
   done
-  unset _mline orig bak
+  unset _mline orig bak _faces _face _shellSel _gtkSel
 fi
 
 # Older installers did not record whole directories, so clean up any of our
 # artifacts that are still present and were not restored from a backup.
+# A just-restored dir is the user's original again: never delete it here
+# (its manifest entry is already gone, which is exactly what this loop
+# keys on -- without the _RESTORED_PATHS guard it would rm the restore).
 for f in "$THEME_DIR" "$ICON_DIR" \
          "$HOME/.local/share/icons/Papirus-ThemeDeck"; do
   [[ -e "$f" || -L "$f" ]] || continue
   [[ -n "$ONLY" ]] && ! path_matches_only "$f" && continue
+  _was_restored=0
+  for _r in "${_RESTORED_PATHS[@]}"; do
+    [[ "$_r" == "$f" ]] && _was_restored=1
+  done
+  [[ $_was_restored -eq 1 ]] && continue
   if ! grep -qF -- "$f|" "$MANIFEST" 2>/dev/null; then
-    rm -rf "$f"
+    # Single-face legacy metatheme: remove only that face, keep the other.
+    if [[ "$f" == "$THEME_DIR" && -n "$ONLY" && \
+          ",$ONLY," == *,shell,* && ",$ONLY," != *,gtk,* ]]; then
+      rm -rf "$f/gnome-shell"
+    elif [[ "$f" == "$THEME_DIR" && -n "$ONLY" && \
+          ",$ONLY," == *,gtk,* && ",$ONLY," != *,shell,* ]]; then
+      rm -rf "$f/gtk-3.0" "$f/gtk-4.0"
+    else
+      rm -rf "$f"
+    fi
   fi
 done
+unset _was_restored _r
 if [[ -z "$ONLY" || ",$ONLY," == *,opencode,* || ",$ONLY," == *,opencode-desktop,* ]]; then
   if [[ -e "$OC" ]] && ! grep -qF -- "$OC|" "$MANIFEST" 2>/dev/null; then
     python3 - "$OC" <<'PY' 2>/dev/null || true

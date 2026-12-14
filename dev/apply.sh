@@ -61,7 +61,8 @@ if [[ -f "$SCHEMA_DIR/gschemas.compiled" ]]; then
   if [[ -n "$_dump" ]]; then
     SCHEMA_READ=1
     _tint_val=""
-    while read -r _key _value _rest; do
+    # list-recursively emits: <schema> <key> <value...>
+    while read -r _schema _key _value; do
       case "$_key" in
         apply-*)
           [[ "$_value" == "true" ]] && \
@@ -78,7 +79,7 @@ if [[ -f "$SCHEMA_DIR/gschemas.compiled" ]]; then
     fi
     unset _tint_val _a
   fi
-  unset _dump _key _value _rest
+  unset _dump _schema _key _value
 fi
 if [[ $SCHEMA_READ -eq 1 ]]; then
   if [[ -n "$APPLY_LIST" ]]; then
@@ -97,7 +98,7 @@ else
   rm -f "$STATE/apply.json"
 fi
 
-log "Applying ThemeDeck (installer pulls the repo first)..."
+log "Applying ThemeDeck (pulling first, then the installer)..."
 if command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   log "Pulling ThemeDeck repo..."
   timeout 20 git -C "$ROOT" pull --ff-only --quiet || \
@@ -111,13 +112,30 @@ bash "$ROOT/install.sh" -y "${EXTRA[@]}" "$@"
 mkdir -p "$STATE"
 : > "$FLAG"
 
-log "Restarting GDM to reload GNOME Shell..."
+log "Restarting the display manager to reload GNOME Shell..."
 _RESTARTED=0
-if command -v systemctl >/dev/null 2>&1; then
-  if sudo -n systemctl restart gdm 2>/dev/null || sudo systemctl restart gdm 2>/dev/null; then
-    _RESTARTED=1
-  fi
+# Not every distro runs GDM (Debian installs may use LightDM/SDDM):
+# restart the configured display manager, falling back to the usual
+# unit names.
+_DM=""
+if [[ -r /etc/X11/default-display-manager ]]; then
+  _dm_path="$(cat /etc/X11/default-display-manager 2>/dev/null || true)"
+  [[ -n "$_dm_path" ]] && _DM="$(basename -- "$_dm_path")"
+  unset _dm_path
 fi
+if command -v systemctl >/dev/null 2>&1; then
+  for _unit in "$_DM" gdm gdm3 lightdm sddm; do
+    [[ -n "$_unit" ]] || continue
+    systemctl cat "${_unit}.service" >/dev/null 2>&1 || continue
+    log "Restarting $_unit ..."
+    if sudo -n systemctl restart "$_unit" 2>/dev/null || \
+       sudo systemctl restart "$_unit" 2>/dev/null; then
+      _RESTARTED=1
+      break
+    fi
+  done
+fi
+unset _DM _unit
 # Fallbacks if the GDM restart was not permitted; try each independently.
 if [[ $_RESTARTED -eq 0 ]] && command -v gnome-session-quit >/dev/null 2>&1; then
   gnome-session-quit --logout --no-prompt 2>/dev/null || true

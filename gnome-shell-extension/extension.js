@@ -4,7 +4,6 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import GdkPixbuf from 'gi://GdkPixbuf';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -20,8 +19,36 @@ const APPLYING_FLAG = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck'
 // Written by disable() when it had to run uninstall.sh; lets a later enable()
 // restore the stored theme instead of leaving the session on the default one.
 const RESTORE_MARKER = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'restore-pending']);
+// First-takeover snapshot of the user's own Blur my Shell keys, so turning
+// theme-blur off restores them instead of leaving ThemeDeck's values.
+const BMS_PREV_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'bms-prev.json']);
+const BMS_PIPELINE_ID = 'pipeline_themedeck';
+const BMS_OWNED_KEYS = {
+    panel: ['blur', 'pipeline', 'pipeline-auto-mode', 'override-background'],
+    popup: ['blur', 'pipeline', 'pipeline-auto-mode', 'override-background',
+        'blur-quick-settings', 'blur-calendar', 'blur-menus',
+        'blur-notifications'],
+    'dash-to-dock': ['blur', 'pipeline', 'pipeline-auto-mode',
+        'override-background'],
+    applications: ['blur', 'pipeline', 'pipeline-auto-mode', 'enable-all',
+        'static-blur', 'blur-menus', 'opacity'],
+};
+// Where a Blur my Shell install may live, in preference order. Mirrors the
+// search install.sh uses for User Themes.
+const BMS_SCHEMA_DIRS = [
+    ['.local', 'share', 'gnome-shell', 'extensions'],
+    ['.var', 'app', 'org.gnome.Shell.Extensions', 'data', 'gnome-shell', 'extensions'],
+    ['.local', 'share', 'flatpak', 'app', 'org.gnome.Shell.Extensions', 'current', 'active', 'files', 'share', 'gnome-shell', 'extensions'],
+    ['.var', 'app', 'org.gnome.Shell.Extensions.UserTheme', 'data', 'gnome-shell', 'extensions'],
+].map(parts => GLib.build_filenamev([HOME, ...parts,
+    'blur-my-shell@aunetx', 'schemas'])).concat([
+    ['usr', 'share', 'gnome-shell', 'extensions'],
+    ['usr', 'local', 'share', 'gnome-shell', 'extensions'],
+    ['var', 'lib', 'flatpak', 'app', 'org.gnome.Shell.Extensions', 'current', 'active', 'files', 'share', 'gnome-shell', 'extensions'],
+    ['var', 'lib', 'flatpak', 'app', 'org.gnome.Shell.Extensions.UserTheme', 'current', 'active', 'files', 'share', 'gnome-shell', 'extensions'],
+].map(parts => GLib.build_filenamev(['/', ...parts,
+    'blur-my-shell@aunetx', 'schemas'])));
 const DEFAULT_REPO = GLib.build_filenamev([HOME, 'Projects', 'themedeck']);
-const SETTINGS_SCHEMA = 'org.gnome.shell.extensions.themedeck';
 const COMPONENTS = [
     ['apply-shell', 'GNOME Shell'],
     ['apply-gtk', 'GTK applications'],
@@ -47,9 +74,11 @@ let _restoreTimer = 0;
 // are called once per palette, so re-reading the JSON 245 times per rebuild is
 // pure overhead. Invalidated after an install (installed.json may change).
 let _cachedRepo = null;
+let _cachedPalettes = null;
 
 function invalidateRepoCache() {
     _cachedRepo = null;
+    _cachedPalettes = null;
 }
 
 function repoPath() {
@@ -219,6 +248,14 @@ function prefSetString(settings, key, value) {
     }
 }
 
+// "Select accent from wallpaper": while on, the derived accent (from the
+// wallpaper or palette) is written back to GNOME accent-color. While
+// off, the theme follows the user's own GNOME accent and ThemeDeck
+// never writes accent-color. Selecting an accent manually turns it off.
+function accentFromWallpaper(settings) {
+    return prefBool(settings, 'accent-from-wallpaper', false);
+}
+
 function lightenHex(hex, pct) {
     // Approximate GNOME Shell st-lighten: increase lightness in HSL.
     const r = parseInt(hex.slice(1, 3), 16) / 255;
@@ -315,6 +352,61 @@ function previewHex(color, fg, pct = 0.07) {
     return lightenHex(color, pct * 100);
 }
 
+function rgbaOf(hex, a) {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m)
+        return null;
+    const n = parseInt(m[1], 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+// Blur my Shell `pipelines` dict (a{sa{sv}}) <-> plain JS. Mirrors BMS's
+// own settings/pipeline_settings.js pack/unpack so other user pipelines
+// survive our upsert byte-for-byte in meaning (int/double tag of a whole
+// number may flip, exactly as BMS's own writer does).
+function bmsUnpackDeep(variant) {
+    const u = variant.deep_unpack();
+    const convert = v => {
+        if (v instanceof GLib.Variant)
+            return bmsUnpackDeep(v);
+        if (Array.isArray(v))
+            return v.map(convert);
+        if (v !== null && typeof v === 'object')
+            return Object.fromEntries(
+                Object.entries(v).map(([k, val]) => [k, convert(val)]));
+        return v;
+    };
+    return convert(u);
+}
+
+function bmsPackParam(value) {
+    if (typeof value === 'boolean')
+        return GLib.Variant.new_boolean(value);
+    if (typeof value === 'string')
+        return GLib.Variant.new_string(value);
+    if (Array.isArray(value))
+        return new GLib.Variant('(dddd)', value);
+    return Number.isInteger(value)
+        ? GLib.Variant.new_int32(value)
+        : GLib.Variant.new_double(value);
+}
+
+function bmsPackPipelines(pipelines) {
+    const packed = Object.entries(pipelines).map(([id, p]) => [id, {
+        name: GLib.Variant.new_string(p.name),
+        effects: new GLib.Variant('av', p.effects.map(eff => {
+            const params = Object.entries(eff.params ?? {}).map(
+                ([k, v]) => [k, bmsPackParam(v)]);
+            return new GLib.Variant('a{sv}', {
+                type: GLib.Variant.new_string(eff.type),
+                id: GLib.Variant.new_string(eff.id),
+                params: new GLib.Variant('a{sv}', Object.fromEntries(params)),
+            });
+        })),
+    }]);
+    return new GLib.Variant('a{sa{sv}}', Object.fromEntries(packed));
+}
+
 function themeColors(name, light, cache) {
     const key = name + (light ? ':light' : ':dark');
     if (cache?.has(key))
@@ -402,6 +494,8 @@ function themeColors(name, light, cache) {
 }
 
 function allPalettes() {
+    if (_cachedPalettes)
+        return _cachedPalettes;
     const names = [];
     try {
         const dir = Gio.File.new_for_path(GLib.build_filenamev([repoPath(), 'palettes']));
@@ -417,6 +511,10 @@ function allPalettes() {
         /* repo missing - the menu will simply be empty */
     }
     names.sort((a, b) => a.localeCompare(b));
+    // Only cache a successful read: an empty result here usually means
+    // the repo was not there yet, and the next build should retry.
+    if (names.length)
+        _cachedPalettes = names;
     return names;
 }
 
@@ -577,18 +675,45 @@ export default class ThemeDeckExtension extends Extension {
             this._wallpaperTintId = 0;
         }
         try {
+            this._accentFwId =
+                this._prefs?.settings_schema.has_key('accent-from-wallpaper')
+                    ? this._prefs.connect('changed::accent-from-wallpaper', () => {
+                        if (this._accentFwSwitch)
+                            this._accentFwSwitch.state =
+                                accentFromWallpaper(this._prefs);
+                        if (!this._indicator)
+                            return;
+                        // _apply/_applyWallpaper queue themselves when busy.
+                        // Re-apply so the accent source (derived vs the
+                        // user's pinned GNOME accent) flips immediately.
+                        this._current = readJson(STATE) || this._current;
+                        if (this._wallpaperMode)
+                            this._applyWallpaper();
+                        else if (this._current?.terminal)
+                            this._apply(this._current.terminal);
+                    })
+                    : 0;
+        } catch (e) {
+            this._accentFwId = 0;
+        }
+        try {
             this._themeBlurId =
                 this._prefs?.settings_schema.has_key('theme-blur')
                     ? this._prefs.connect('changed::theme-blur', () => {
                         // Blur CSS is baked in at render time; reapply.
+                        // BMS settings follow immediately (and are
+                        // restored to the user's own values when off).
                         if (!this._indicator)
                             return;
-                        this._syncPanelBlur();
-                        this._syncDockBlur();
-                        if (prefBool(this._prefs, 'theme-blur', false))
-                            this._trackPopupMenusBlur();
-                        else
-                            this._teardownPopupBlurs();
+                        this._syncBlur();
+                        // Rows carry precomputed solid+translucent styles;
+                        // force one restyle pass so the blur variant flips
+                        // without waiting for the next hover or rebuild.
+                        for (const e of this._themeItems || []) {
+                            e._styleKey = null;
+                            this._styleItem(e, e.item.hover ? 'hover'
+                                : e.item.active ? 'active' : 'normal');
+                        }
                         if (this._wallpaperMode)
                             this._applyWallpaper();
                         else if (this._current?.terminal)
@@ -605,20 +730,18 @@ export default class ThemeDeckExtension extends Extension {
                         if (!this._indicator)
                             return;
                         const gen = this._enableGen;
-                        // Live native preview while dragging: update the
-                        // panel/popup/dock blur radii immediately
-                        // (throttled), independent of the full reapply
+                        // Live preview while dragging: rewrite the BMS
+                        // pipeline radius immediately (throttled),
+                        // independent of the full reapply (CSS bake)
                         // debounced below.
-                        if (this._blurNativeTimer)
-                            GLib.source_remove(this._blurNativeTimer);
-                        this._blurNativeTimer = GLib.timeout_add(
+                        if (this._blurLiveTimer)
+                            GLib.source_remove(this._blurLiveTimer);
+                        this._blurLiveTimer = GLib.timeout_add(
                             GLib.PRIORITY_DEFAULT, 100, () => {
-                                this._blurNativeTimer = 0;
+                                this._blurLiveTimer = 0;
                                 if (gen !== this._enableGen || !this._indicator)
                                     return GLib.SOURCE_REMOVE;
-                                this._syncPanelBlur();
-                                this._syncDockBlur();
-                                this._refreshPopupBlurs();
+                                this._syncBlur();
                                 return GLib.SOURCE_REMOVE;
                             });
                         if (this._blurTimer)
@@ -628,9 +751,7 @@ export default class ThemeDeckExtension extends Extension {
                                 this._blurTimer = 0;
                                 if (gen !== this._enableGen || !this._indicator)
                                     return GLib.SOURCE_REMOVE;
-                                this._syncPanelBlur();
-                                this._syncDockBlur();
-                                this._refreshPopupBlurs();
+                                this._syncBlur();
                                 if (this._wallpaperMode)
                                     this._applyWallpaper();
                                 else if (this._current?.terminal)
@@ -671,6 +792,20 @@ export default class ThemeDeckExtension extends Extension {
                 const accent = this._accentSettings.get_string('accent-color');
                 if (accent === this._expectedAccent)
                     return;
+                // Manual change: refresh the panel swatch highlight on
+                // the next menu open (rebuild is otherwise scheme-driven).
+                this._themeColorsDirty = true;
+                // A manual accent choice (GNOME Settings, Preferences, or
+                // the top-bar swatches) wins over "Accent from wallpaper":
+                // uncheck it first -- its changed:: handler re-applies with
+                // the new accent pinned. Even while busy, so a queued
+                // apply cannot resurrect the derived accent afterwards.
+                if (accentFromWallpaper(this._prefs)) {
+                    prefSetBool(this._prefs, 'accent-from-wallpaper', false);
+                    if (this._busy || isApplying())
+                        this._pendingAccentApply = true;
+                    return;
+                }
                 if (this._busy || isApplying()) {
                     // Remember it: the install completion re-applies then.
                     this._pendingAccentApply = true;
@@ -739,6 +874,7 @@ export default class ThemeDeckExtension extends Extension {
                     () => this._onWallpaperChanged())
                 : 0;
 
+        this._loadShellSlider();
         this._buildMenu();
         this._menuOpenId = this._indicator.menu.connect(
             'open-state-changed', (_, open) => {
@@ -756,10 +892,7 @@ export default class ThemeDeckExtension extends Extension {
             });
 
 
-        this._syncPanelBlur();
-        this._syncDockBlur();
-
-        this._trackPopupMenusBlur();
+        this._syncBlur();
 
         // A real disable ran uninstall.sh --keep-state and restored the default
         // GNOME theme; re-enabling the extension should bring the stored theme
@@ -889,9 +1022,16 @@ export default class ThemeDeckExtension extends Extension {
                 this[field] = 0;
             }
         }
-        this._teardownPanelBlur();
-        this._teardownDockBlur();
-        this._teardownPopupBlurs();
+        if (this._blurLiveTimer) {
+            GLib.source_remove(this._blurLiveTimer);
+            this._blurLiveTimer = 0;
+        }
+        // BMS settings/cache are session-scoped: drop them so the next
+        // enable re-probes (BMS may have been installed meanwhile) and
+        // re-captures from the persisted snapshot file.
+        this._bmsSchemasCache = undefined;
+        this._bmsSchemasCacheAt = 0;
+        this._bmsPrev = undefined;
         if (this._endSessionId) {
             try {
                 Gio.DBus.session.signal_unsubscribe(this._endSessionId);
@@ -980,6 +1120,10 @@ export default class ThemeDeckExtension extends Extension {
             this._prefs?.disconnect(this._wallpaperTintId);
             this._wallpaperTintId = 0;
         }
+        if (this._accentFwId) {
+            this._prefs?.disconnect(this._accentFwId);
+            this._accentFwId = 0;
+        }
         if (this._themeBlurId) {
             this._prefs?.disconnect(this._themeBlurId);
             this._themeBlurId = 0;
@@ -1030,6 +1174,9 @@ export default class ThemeDeckExtension extends Extension {
         // above. Calling destroy() here on the already-disposed GObject throws
         // during lock/suspend and leaves the extension in ERROR state.
         this._wallpaperSwitch = null;
+        this._accentFwSwitch = null;
+        this._accentRowActor = null;
+        this._settingsRowActor = null;
         this._tintSlider = null;
         this._tintSliderPct = null;
         this._tintRowActor = null;
@@ -1074,729 +1221,245 @@ export default class ThemeDeckExtension extends Extension {
         this._prefs = null;
     }
 
-    // Native panel blur (no external extension): a Shell.BlurEffect in
-    // BACKGROUND mode on a transparent actor inserted directly below
-    // Main.panel, so it blurs whatever is behind the top bar. St CSS
-    // backdrop-filter is ignored by some Shell versions for actors, so
-    // this is what actually produces the panel blur; the CSS alpha
-    // tint from the shell theme sits on top of it. Every failure path
-    // degrades to no actor (translucent CSS look only).
-    _blurSmallWidth() {
+    // Backdrop blur is owned entirely by Blur my Shell (BMS): ThemeDeck
+    // CSS supplies the palette tint/translucency on top, BMS supplies the
+    // real blur behind the panel, popups, dock and app windows. The old
+    // native static actors (pre-blurred wallpaper texture) are gone for
+    // good: they only ever blurred the wallpaper (never windows behind a
+    // popup), one iteration segfaulted Mutter via Meta.Background, and
+    // the texture path relied on Clutter.Image, which no longer exists
+    // on GNOME 51. When BMS is absent the CSS translucency alone remains
+    // -- no actors, no logError spam, no second blur layer fighting BMS.
+    //
+    // Current BMS writes blur radius through its `pipelines` dict
+    // (dual_kawase_blur effect); the legacy sigma keys are deprecated
+    // ("only read for migration") and ignored at runtime, so they are
+    // written only when no `pipelines` key exists (old BMS versions).
+    // Radius mapping preserves the pre-pipeline intent: the old code
+    // wrote sigma = 10 + 40*i and BMS's own migration maps a legacy
+    // sigma to unscaled_radius = sigma * 2, hence radius = 20 + 80*i.
+    // Below i = 0.08 blur counts as off (same cutoff as the CSS bake).
+
+    _bmsRadius() {
         const i = prefDouble(this._prefs, 'blur-intensity', 0.5);
-        return Math.max(24, Math.min(320, Math.round(320 - 288 * i)));
+        if (i < 0.08)
+            return 0;
+        return Math.max(0, Math.min(200, Math.round(20 + 80 * i)));
     }
 
-    // Pre-blurred wallpaper texture (downscale/upscale via GdkPixbuf),
-    // cached by source stat + downscale width + monitor size. Plain
-    // JS/GdkPixbuf only - no native background objects to crash on,
-    // and the texture is drawn once (potato-cheap per frame).
-    _blurredWallpaperFile() {
-        try {
-            const uri = this._currentWallpaperUri();
-            if (!uri)
-                return null;
-            const path = uri.startsWith('file://')
-                ? GLib.filename_from_uri(uri)[0] : uri;
-            const file = Gio.File.new_for_path(path);
-            const info = file.query_info('standard::size,time::modified',
-                Gio.FileQueryInfoFlags.NONE, null);
-            const mon = Main.layoutManager?.primaryMonitor;
-            const mw = mon?.width ?? global.stage.width;
-            const mh = mon?.height ?? global.stage.height;
-            const smallW = this._blurSmallWidth();
-            const stamp = info.get_modification_date_time();
-            const key = `${smallW}-${mw}x${mh}-${info.get_size()}-${stamp ? stamp.to_unix() : 0}`;
-            const dir = GLib.build_filenamev([
-                HOME, '.local', 'share', 'themedeck', 'blurred-gen']);
-            GLib.mkdir_with_parents(dir, 0o755);
-            const out = GLib.build_filenamev([dir, `blur-${key}.jpg`]);
-            if (Gio.File.new_for_path(out).query_exists(null))
-                return GLib.filename_to_uri(out, null);
-            const probe = GdkPixbuf.Pixbuf.new_from_file_at_scale(
-                path, 64, 64, true);
-            const smallH = Math.max(1, Math.round(
-                smallW * probe.get_height() / Math.max(1, probe.get_width())));
-            const small = GdkPixbuf.Pixbuf.new_from_file_at_scale(
-                path, smallW, smallH, true);
-            const big = small.scale_simple(mw, mh,
-                GdkPixbuf.InterpType.BILINEAR);
-            big.savev(out, 'jpeg', ['quality'], ['88']);
-            return GLib.filename_to_uri(out, null);
-        } catch (e) {
-            logError(e);
-            return null;
-        }
-    }
-
-    _blurredWallpaperTexture() {
-        try {
-            const uri = this._blurredWallpaperFile();
-            if (!uri)
-                return null;
-            const path = GLib.filename_from_uri(uri)[0];
-            if (this._blurTexCachePath === path && this._blurTexCache)
-                return this._blurTexCache;
-            let texture = null;
-            const pixbuf = GdkPixbuf.Pixbuf.new_from_file(path);
-            const image = new Clutter.Image();
-            image.set_data(pixbuf.get_pixels(),
-                pixbuf.get_has_alpha(),
-                pixbuf.get_width(), pixbuf.get_height(),
-                pixbuf.get_rowstride());
-            texture = image;
-            if (texture) {
-                this._blurTexCache = texture;
-                this._blurTexCachePath = path;
-                log(`ThemeDeck: static blur texture ${path}`);
-            }
-            return texture;
-        } catch (e) {
-            logError(e);
-            return null;
-        }
-    }
-
-    _applyStaticBlurImage(container) {
-        try {
-            if (!container?._tdBg)
-                return;
-            const tex = this._blurredWallpaperTexture();
-            if (tex) {
-                container._tdBg.content = tex;
-                return;
-            }
-            const uri = this._blurredWallpaperFile();
-            if (uri && typeof container._tdBg.set_style === 'function')
-                container._tdBg.set_style(
-                    `background-image: url("${uri}");`);
-        } catch (e) {
-            /* actor gone */
-        }
-    }
-
-    _refreshStaticBackgrounds() {
-        for (const c of [this._panelBlurActor, this._dockBlurActor,
-                         this._popupBlurActor]) {
-            if (c)
-                this._applyStaticBlurImage(c);
-        }
-    }
-
-    _makeStaticBlurContainer(name, radius, target = null) {
-        let monitorIndex = 0;
-        try {
-            monitorIndex = Main.layoutManager?.findMonitorForActor?.(target)?.index ?? 0;
-        } catch (e) {
-            monitorIndex = 0;
-        }
-        try {
-            const container = new Clutter.Actor({
-                name, reactive: false, visible: false,
-                'clip-to-allocation': true,
-            });
-            const tex = this._blurredWallpaperTexture();
-            let bg;
-            if (tex) {
-                bg = new Clutter.Actor({
-                    name: name + '-bg', reactive: false, content: tex,
-                });
-            } else {
-                const uri = this._blurredWallpaperFile();
-                bg = new St.Widget({
-                    style: uri
-                        ? `background-image: url("${uri}");`
-                        : 'background-color: rgba(0,0,0,0.01);',
-                });
-                bg._tdUnblurred = !uri;
-            }
-            container.add_child(bg);
-            container._tdBg = bg;
-            container._tdMonitor = monitorIndex;
-            return container;
-        } catch (e) {
-            logError(e);
-            return null;
-        }
-    }
-
-    // Blur my Shell, when installed and enabled, owns the backdrop
-    // blur: ThemeDeck feeds it the intensity (sigma) and keeps the
-    // palette tint in CSS on top. Native static actors stand down
-    // while BMS is active (two blur layers = wasted GPU); they
-    // remain the fallback when BMS is absent.
     _bmsSchemas() {
-        if (this._bmsSchemasCache !== undefined)
+        const now = Date.now();
+        // Cache hits forever; a miss (BMS installed mid-session) is only
+        // re-probed every 10s. enable()/disable() reset the cache so a
+        // freshly installed BMS is picked up on the next enable.
+        if (this._bmsSchemasCache !== undefined &&
+            (this._bmsSchemasCache !== null ||
+             now - (this._bmsSchemasCacheAt || 0) >= 10000))
             return this._bmsSchemasCache;
         let result = null;
         try {
-            const src = Gio.SettingsSchemaSource.get_default();
-            const lookupAll = source => [
-                source.lookup('org.gnome.shell.extensions.blur-my-shell.panel', true),
-                source.lookup('org.gnome.shell.extensions.blur-my-shell.popup', true),
-                source.lookup('org.gnome.shell.extensions.blur-my-shell.applications', true),
+            // Default schema source first, then the on-disk installs
+            // (the default source does not always carry other
+            // extensions' schemas). Same roots install.sh searches.
+            const names = [
+                'org.gnome.shell.extensions.blur-my-shell',
+                'org.gnome.shell.extensions.blur-my-shell.panel',
+                'org.gnome.shell.extensions.blur-my-shell.popup',
+                'org.gnome.shell.extensions.blur-my-shell.dash-to-dock',
+                'org.gnome.shell.extensions.blur-my-shell.applications',
             ];
-            let [panel, popup, apps] = lookupAll(src);
-            if (!panel && !popup && !apps) {
-                // The default schema source does not always carry other
-                // extensions' schemas; load BMS's directory directly.
-                const dir = GLib.build_filenamev([HOME, '.local', 'share',
-                    'gnome-shell', 'extensions', 'blur-my-shell@aunetx',
-                    'schemas']);
-                const local = Gio.SettingsSchemaSource.new_from_directory(
-                    dir, src, true);
-                [panel, popup, apps] = lookupAll(local);
-            }
-            if (panel || popup || apps) {
-                result = {
-                    panel: panel
-                        ? new Gio.Settings({settings_schema: panel}) : null,
-                    popup: popup
-                        ? new Gio.Settings({settings_schema: popup}) : null,
-                    applications: apps
-                        ? new Gio.Settings({settings_schema: apps}) : null,
+            const wrap = schema => schema
+                ? new Gio.Settings({ settings_schema: schema }) : null;
+            const build = source => {
+                const found = names.map(n => source.lookup(n, true));
+                if (!found.some(Boolean))
+                    return null;
+                const [root, panel, popup, dock, apps] = found;
+                return {
+                    root: wrap(root), panel: wrap(panel), popup: wrap(popup),
+                    'dash-to-dock': wrap(dock), applications: wrap(apps),
                 };
+            };
+            result = build(Gio.SettingsSchemaSource.get_default());
+            if (!result) {
+                for (const dir of BMS_SCHEMA_DIRS) {
+                    if (!Gio.File.new_for_path(dir).query_exists(null))
+                        continue;
+                    const local = Gio.SettingsSchemaSource.new_from_directory(
+                        dir, Gio.SettingsSchemaSource.get_default(), true);
+                    result = build(local);
+                    if (result)
+                        break;
+                }
             }
         } catch (e) {
             result = null;
         }
         this._bmsSchemasCache = result;
+        this._bmsSchemasCacheAt = now;
         return result;
     }
 
-    _bmsActive() {
-        try {
-            if (!this._bmsSchemas())
-                return false;
-            const shell = new Gio.Settings({schema_id: 'org.gnome.shell'});
-            return shell.get_strv('enabled-extensions')
-                .includes('blur-my-shell@aunetx');
-        } catch (e) {
-            return false;
+    // First takeover snapshot of every BMS key ThemeDeck writes, persisted
+    // so toggling theme-blur off (or dropping the slider to the floor)
+    // restores the user's own BMS configuration instead of leaving our
+    // values behind. install.sh additionally records the same keys in
+    // settings-prev.txt, which is authoritative for a full uninstall.
+    _captureBmsPrev(bms) {
+        if (this._bmsPrev !== undefined)
+            return this._bmsPrev;
+        let prev = readJson(BMS_PREV_STATE);
+        if (!prev || typeof prev !== 'object') {
+            prev = {};
+            try {
+                for (const [comp, keys] of Object.entries(BMS_OWNED_KEYS)) {
+                    const st = bms[comp];
+                    if (!st)
+                        continue;
+                    prev[comp] = {};
+                    for (const key of keys) {
+                        if (st.settings_schema.has_key(key))
+                            prev[comp][key] = st.get_value(key).deep_unpack();
+                    }
+                }
+                writeJsonAtomic(BMS_PREV_STATE, prev);
+            } catch (e) {
+                prev = {};
+            }
+        }
+        this._bmsPrev = prev;
+        return prev;
+    }
+
+    _setBmsKey(st, key, value) {
+        if (!st?.settings_schema.has_key(key))
+            return;
+        const type = st.settings_schema.get_key(key).get_value_type().get_string();
+        if (type === 'b')
+            st.set_boolean(key, !!value);
+        else if (type === 's')
+            st.set_string(key, String(value));
+        else if (type === 'i')
+            st.set_int(key, Math.round(value));
+        else if (type === 'u')
+            st.set_uint(key, Math.round(value));
+        else if (type === 'd')
+            st.set_double(key, Number(value));
+    }
+
+    _restoreBmsPrev(bms) {
+        const prev = this._captureBmsPrev(bms);
+        for (const [comp, keys] of Object.entries(prev || {})) {
+            const st = bms[comp];
+            if (!st)
+                continue;
+            for (const [key, value] of Object.entries(keys))
+                this._setBmsKey(st, key, value);
         }
     }
 
-    _syncBmsBlur() {
+    _syncBlur() {
         const bms = this._bmsSchemas();
         if (!bms)
             return;
         try {
             const i = prefDouble(this._prefs, 'blur-intensity', 0.5);
-            const sigma = Math.min(80, Math.max(0, Math.round(10 + 40 * i)));
-            for (const st of [bms.panel, bms.popup, bms.applications]) {
-                if (st && st.settings_schema.has_key('sigma'))
-                    st.set_int('sigma', sigma);
+            const on = prefBool(this._prefs, 'theme-blur', false) && i >= 0.08;
+            if (!on) {
+                this._restoreBmsPrev(bms);
+                return;
             }
-            if (bms.applications) {
-                const apps = bms.applications;
-                if (apps.settings_schema.has_key('enable-all'))
-                    apps.set_boolean('enable-all', true);
-                if (apps.settings_schema.has_key('static-blur'))
-                    apps.set_boolean('static-blur', true);
-                if (apps.settings_schema.has_key('opacity')) {
-                    const a = Math.min(0.97, Math.max(0.35, 1 - 0.35 * i));
-                    apps.set_int('opacity', Math.round(a * 255));
+            this._captureBmsPrev(bms);
+            const radius = this._bmsRadius();
+            // Pipeline dict upsert, only when the dict unpacks sanely
+            // (pipeline_default present): never rewrite a dict we could
+            // not fully read, or every other user pipeline would be lost.
+            let usePipelines = false;
+            if (bms.root?.settings_schema.has_key('pipelines')) {
+                let pipelines = null;
+                try {
+                    pipelines = bmsUnpackDeep(bms.root.get_value('pipelines'));
+                } catch (e) {
+                    pipelines = null;
+                }
+                if (pipelines && typeof pipelines === 'object' &&
+                    pipelines['pipeline_default']) {
+                    usePipelines = true;
+                    const want = {
+                        name: 'ThemeDeck',
+                        effects: [{
+                            type: 'dual_kawase_blur',
+                            id: 'effect_themedeck',
+                            params: { unscaled_radius: radius, brightness: 1.0 },
+                        }],
+                    };
+                    if (JSON.stringify(pipelines[BMS_PIPELINE_ID]) !==
+                        JSON.stringify(want)) {
+                        pipelines[BMS_PIPELINE_ID] = want;
+                        bms.root.set_value('pipelines',
+                            bmsPackPipelines(pipelines));
+                    }
                 }
             }
-            if (bms.panel?.settings_schema.has_key('customize'))
-                bms.panel.set_boolean('customize', true);
+            const set = (st, key, value) => this._setBmsKey(st, key, value);
+            for (const comp of ['panel', 'popup', 'dash-to-dock',
+                                'applications']) {
+                const st = bms[comp];
+                if (!st)
+                    continue;
+                set(st, 'blur', true);
+                if (usePipelines) {
+                    set(st, 'pipeline', BMS_PIPELINE_ID);
+                    set(st, 'pipeline-auto-mode', false);
+                } else {
+                    // Legacy BMS without pipelines: sigma is radius / 2
+                    // (BMS's own migration mapping, see header comment).
+                    set(st, 'sigma', Math.round(radius / 2));
+                }
+                if (comp !== 'applications')
+                    set(st, 'override-background', false);
+            }
+            // Popup sub-toggles. override-background stays OFF: with it on,
+            // BMS marks uiGroup bms-popup-background-transparent, whose
+            // background:transparent !important outranks the theme tint
+            // and leaves black popup surfaces.
+            for (const key of ['blur-quick-settings', 'blur-calendar',
+                               'blur-menus', 'blur-notifications'])
+                set(bms.popup, key, true);
+            const apps = bms.applications;
+            if (apps) {
+                set(apps, 'enable-all', true);
+                set(apps, 'static-blur', true);
+                set(apps, 'blur-menus', true);
+                // Opacity tracks the window alpha the renderer bakes
+                // into GTK (1 - 0.35*i).
+                const a = Math.min(0.97, Math.max(0.35, 1 - 0.35 * i));
+                set(apps, 'opacity', Math.round(a * 255));
+            }
         } catch (e) {
             /* BMS settings gone mid-flight */
         }
     }
 
-    _syncPanelBlur() {
-        this._teardownPanelBlur();
-        if (this._bmsActive()) {
-            this._syncBmsBlur();
+    // GNOME 51 removed St.Slider; the Shell's JS Slider (a BarLevel with
+    // notify::value instead of value-changed) is its replacement. Loaded
+    // lazily with a dynamic import so a missing resource on some version
+    // degrades to "no slider row" instead of failing the module load.
+    _loadShellSlider() {
+        if (this._ShellSliderCtor !== undefined)
             return;
-        }
-        if (!prefBool(this._prefs, 'theme-blur', false) || !Main.panel)
-            return;
-        if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
-            return; // bottom of the slider: no native blur cost at all
-        try {
-            const actor = this._makeStaticBlurContainer(
-                'themedeck-panel-blur', this._blurRadius(), Main.panel);
-            if (!actor)
-                return;
-            if (!this._insertBlurBelow(actor, Main.panel))
-                return;
-            this._panelBlurActor = actor;
-            this._ensureBlurShown(actor, Main.panel);
-            this._retryShowBlur(this._panelBlurActor, Main.panel);
-            this._panelBlurMonitorsId =
-                Main.layoutManager?.connect('monitors-changed',
-                    () => this._syncPanelBlurGeometry()) || 0;
-        } catch (e) {
-            logError(e);
-            this._panelBlurActor = null;
-        }
-    }
-
-    _blurRadius() {
-        // One formula everywhere, potato-cheap: intensity * 16px
-        // (min 2). Detail is hidden by opacity+saturation, not by a
-        // huge kernel - these actors re-blur on every repaint.
-        return Math.max(2, Math.round(
-            prefDouble(this._prefs, 'blur-intensity', 0.5) * 16));
-    }
-
-    _syncBlurActorGeometry(blurActor, target) {
-        if (!blurActor || !target)
-            return false;
-        try {
-            const [x, y] = target.get_transformed_position();
-            const box = target.get_allocation_box();
-            const w = box.x2 - box.x1, h = box.y2 - box.y1;
-            // Not allocated yet (enable runs before the first allocation):
-            // mapping the actor now gives a NaN/0-size allocation and the
-            // blur effect aborts with cogl 'width >= 1' assertions. Report
-            // failure; the allocation-changed handler retries.
-            if (!Number.isFinite(x) || !Number.isFinite(y) || !(w >= 1) || !(h >= 1))
-                return false;
-            // Only touch the actor when geometry actually changed:
-            // unconditional set_size in an allocation-changed handler
-            // can fight the parent layout and spin repaints at 60fps.
-            if (blurActor.x !== x || blurActor.y !== y)
-                blurActor.set_position(x, y);
-            if (blurActor.width !== w || blurActor.height !== h)
-                blurActor.set_size(w, h);
-            if (!blurActor._tdGeomLogged) {
-                blurActor._tdGeomLogged = true;
-                log(`ThemeDeck: ${blurActor.name} ${w}x${h} at ${x},${y}`);
-            }
-            // BACKGROUND mode blits the framebuffer beneath the actor at
-            // paint time; if nothing damages this actor it keeps showing
-            // a frozen backdrop. Geometry syncs happen on allocation
-            // changes, so queue a repaint there (damage only this actor,
-            // no layout impact - cannot retrigger the target's signal).
-            const bg = blurActor._tdBg;
-            if (bg) {
-                try {
-                    const mon = Main.layoutManager?.findMonitorForActor?.(target) ??
-                        Main.layoutManager?.primaryMonitor;
-                    const mw = mon?.width ?? global.stage.width;
-                    const mh = mon?.height ?? global.stage.height;
-                    const mx = mon?.x ?? 0, my = mon?.y ?? 0;
-                    if (bg.width !== mw || bg.height !== mh)
-                        bg.set_size(mw, mh);
-                    const bx = mx - x, by = my - y;
-                    if (bg.x !== bx || bg.y !== by)
-                        bg.set_position(bx, by);
-                } catch (e) {
-                    /* monitor lookup failed */
-                }
-            }
-            blurActor.queue_repaint();
-            return true;
-        } catch (e) {
-            return false; // target gone
-        }
-    }
-
-    // Show a blur actor only once its target has a real allocation;
-    // callers re-invoke this from allocation-changed.
-    _ensureBlurShown(blurActor, target) {
-        const ok = this._syncBlurActorGeometry(blurActor, target);
-        if (ok && !blurActor.visible)
-            blurActor.show();
-        return ok;
-    }
-
-    // No allocation signal is used: Clutter 17 (GNOME 49.5) has neither
-    // 'allocation-changed' nor 'paint' on Clutter.Actor. Retry on a short
-    // bounded timer instead until the target has a valid allocation.
-    _retryShowBlur(blurActor, target, tries = 40) {
-        if (!blurActor || !target || tries <= 0)
-            return;
-        if (this._ensureBlurShown(blurActor, target))
-            return;
-        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
-            try {
-                if (!blurActor.get_parent())
-                    return GLib.SOURCE_REMOVE; // torn down meanwhile
-            } catch (e) {
-                return GLib.SOURCE_REMOVE; // actor disposed: stop retrying
-            }
-            if (!this._ensureBlurShown(blurActor, target))
-                this._retryShowBlur(blurActor, target, tries - 1);
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
-    // Insert a blur actor into uiGroup (no layout manager: our explicit
-    // geometry sticks) directly below the top-level uiGroup child that
-    // contains `target`. Inserting into a layout-managed parent instead
-    // let the layout re-allocate the actor to 0x0, which aborted the blur
-    // effect with cogl 'width >= 1' assertions.
-    _insertBlurBelow(blurActor, target) {
-        try {
-            const ui = Main.layoutManager?.uiGroup;
-            let top = target;
-            while (ui && top.get_parent() && top.get_parent() !== ui)
-                top = top.get_parent();
-            const parent = top.get_parent() || target.getParent?.() || target.get_parent();
-            if (!parent)
-                return false;
-            parent.insert_child_below(blurActor, top);
-            return true;
-        } catch (e) {
-            logError(e);
-            return false;
-        }
-    }
-
-    _queueBlurRepaints() {
-        for (const actor of [this._panelBlurActor, this._dockBlurActor]) {
-            try {
-                actor?.queue_repaint();
-            } catch (e) {
-                /* already gone */
-            }
-        }
-        try {
-            this._popupBlurActor?.queue_repaint();
-        } catch (e) {
-            /* already gone */
-        }
-    }
-
-    _syncPanelBlurGeometry() {
-        this._ensureBlurShown(this._panelBlurActor, Main.panel);
-    }
-
-    // Same BACKGROUND-mode blur actor behind every panel popup menu
-    // (calendar/notifications, quick settings, ThemeDeck's own menu,
-    // system indicators): created on open, destroyed on close,
-    // geometry-synced while open. Menus present at enable time are
-    // tracked; anything failing here just leaves the CSS translucency.
-    _trackOnePopupBlur(menu) {
-        const entry = { menu, actor: null, openId: 0, retried: false };
-        try {
-            entry.openId = menu.connect('open-state-changed', (_m, open) => {
-                if (open) {
-                    // Panel/dock geometry may have been read too early at
-                    // enable (transient position during startup) and then
-                    // frozen; every menu open is a cheap chance to resync.
-                    this._syncPanelBlurGeometry();
-                    try {
-                        if (this._dockBlurActor)
-                            this._syncBlurActorGeometry(
-                                this._dockBlurActor, this._dockBlurTarget);
-                    } catch (e) {
-                        /* dock gone */
-                    }
-                    this._showPopupBlur(entry);
-                } else {
-                    this._hidePopupBlur(entry);
-                }
+        this._ShellSliderCtor = null;
+        const gen = this._enableGen;
+        import('resource:///org/gnome/shell/ui/slider.js')
+            .then(m => {
+                this._ShellSliderCtor = m?.Slider ?? null;
+                if (this._ShellSliderCtor && gen === this._enableGen &&
+                    this._indicator && !this._indicator.menu.isOpen)
+                    this._buildMenu();
+            })
+            .catch(() => {
+                this._ShellSliderCtor = null;
             });
-            this._popupBlurMenus.set(menu, entry);
-        } catch (e) {
-            logError(e);
-        }
-    }
-
-    _trackPopupMenusBlur() {
-        // Two complementary sources, deduped through one Map: the panel
-        // PopupMenuManager where it is a GObject (reports every popup),
-        // and per-menu open-state tracking from the statusArea entries
-        // where it is not (GNOME 49.5: menuManager is a plain JS object,
-        // so manager-only tracking meant NO popup was ever tracked).
-        try {
-            if (!this._popupBlurMenus)
-                this._popupBlurMenus = new Map();
-            const area = Main.panel?.statusArea;
-            if (area) {
-                // statusArea is a Map on newer Shells, a plain object on
-                // older ones; Object.values() on a Map yields nothing.
-                const entries = area instanceof Map
-                    ? [...area.values()] : Object.values(area);
-                for (const entry of entries) {
-                    for (const menu of [entry?.menu, entry?._menu,
-                                        entry?._quickSettingsMenu,
-                                        entry?.menu?._quickSettingsMenu]) {
-                        if (menu?.actor && typeof menu.connect === 'function' &&
-                            !this._popupBlurMenus.has(menu))
-                            this._trackOnePopupBlur(menu);
-                    }
-                }
-            }
-            const mgr = Main.panel?.menuManager;
-            // PopupMenuManager is a plain JS class on some Shell versions
-            // (GNOME 49.5: no connect method) - only hook it when it really
-            // is a GObject; per-menu tracking below covers the rest.
-            if (mgr && typeof mgr.connect === 'function' && !this._popupMgrId) {
-                this._popupMgrId = mgr.connect('open-state-changed',
-                    (_m, menu, open) => {
-                        try {
-                            this._sweepPopupBlurs();
-                            if (!menu?.actor)
-                                return;
-                            let entry = this._popupBlurMenus.get(menu);
-                            if (open) {
-                                if (!entry) {
-                                    entry = { menu, actor: null, allocId: 0, paintId: 0, openId: 0, retried: false };
-                                    this._popupBlurMenus.set(menu, entry);
-                                }
-                                this._showPopupBlur(entry);
-                            } else if (entry) {
-                                this._hidePopupBlur(entry);
-                            }
-                        } catch (e) {
-                            logError(e);
-                        }
-                    });
-            }
-        } catch (e) {
-            logError(e);
-        }
-    }
-
-    // Destroy blur actors whose menu is no longer open (missed close
-    // events, raced double-shows) - called on every manager event.
-    _sweepPopupBlurs() {
-        if (this._popupBlurFor) {
-            try {
-                if (!this._popupBlurFor.menu.isOpen)
-                    this._hidePopupBlur(this._popupBlurFor);
-            } catch (e) {
-                /* menu gone */
-            }
-        }
-    }
-
-    // One shared blur actor for whichever popup is currently open
-    // (only one panel popup can be open at a time): created once,
-    // detached/moved on switch, hidden on close, destroyed only at
-    // teardown. Panel and dock keep their own permanent actors
-    // because they are visible at the same time as popups.
-    _detachPopupBlurActor() {
-        if (this._popupBlurActor) {
-            try {
-                this._popupBlurActor.get_parent()?.remove_child(this._popupBlurActor);
-            } catch (e) {
-                /* already detached */
-            }
-            try {
-                this._popupBlurActor.hide();
-            } catch (e) {
-                /* already gone */
-            }
-        }
-        this._popupBlurFor = null;
-    }
-
-    _showPopupBlur(entry) {
-        if (this._bmsActive()) {
-            this._detachPopupBlurActor();
-            return; // BMS popup blur owns it (tint stays in CSS)
-        }
-        const radius = this._blurRadius();
-        if (this._popupBlurFor === entry && this._popupBlurActor &&
-            this._popupBlurRadiusUsed === radius) {
-            this._syncBlurActorGeometry(this._popupBlurActor, entry.menu.actor);
-            return;
-        }
-        this._detachPopupBlurActor();
-        if (!prefBool(this._prefs, 'theme-blur', false))
-            return;
-        if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
-            return; // bottom of the slider: no native blur cost at all
-        const menu = entry.menu;
-        try {
-            const parent = menu.actor.get_parent();
-            if (!parent) {
-                if (!entry.retried) {
-                    entry.retried = true;
-                    GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                        entry.retried = false;
-                        if (menu.isOpen)
-                            this._showPopupBlur(entry);
-                        return GLib.SOURCE_REMOVE;
-                    });
-                }
-                return;
-            }
-            if (!this._popupBlurActor) {
-                const container = this._makeStaticBlurContainer(
-                    'themedeck-popup-blur', radius, menu.actor);
-                if (!container) {
-                    if (!entry._fxLogged) {
-                        entry._fxLogged = true;
-                        logError(new Error(
-                            'ThemeDeck: static popup blur unavailable'));
-                    }
-                    return;
-                }
-                this._popupBlurActor = container;
-                this._popupBlurEffect = container._tdEffect;
-                this._popupBlurRadiusUsed = radius;
-            } else if (this._popupBlurRadiusUsed !== radius) {
-                this._applyStaticBlurImage(this._popupBlurActor);
-                this._popupBlurRadiusUsed = radius;
-            }
-            if (!this._insertBlurBelow(this._popupBlurActor, menu.actor))
-                return;
-            this._popupBlurFor = entry;
-            this._ensureBlurShown(this._popupBlurActor, menu.actor);
-            this._retryShowBlur(this._popupBlurActor, menu.actor);
-            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                this._syncBlurActorGeometry(this._popupBlurActor, menu.actor);
-                return GLib.SOURCE_REMOVE;
-            });
-            if (!entry._dbgLogged) {
-                entry._dbgLogged = true;
-                try {
-                    const [gx, gy] = menu.actor.get_transformed_position();
-                    const bx = menu.actor.get_allocation_box();
-                    log(`ThemeDeck: popup blur actor ${bx.x2 - bx.x1}x${bx.y2 - bx.y1} at ${gx},${gy} parent=${parent.name || '(unnamed)'}`);
-                } catch (e) {
-                    logError(e);
-                }
-            }
-        } catch (e) {
-            logError(e);
-            this._detachPopupBlurActor();
-        }
-    }
-
-    _hidePopupBlur(entry) {
-        if (this._popupBlurFor === entry)
-            this._detachPopupBlurActor();
-    }
-
-    _refreshPopupBlurs() {
-        if (this._popupBlurFor) {
-            try {
-                if (this._popupBlurFor.menu.isOpen)
-                    this._showPopupBlur(this._popupBlurFor);
-            } catch (e) {
-                /* menu gone */
-            }
-        }
-    }
-
-    _teardownPopupBlurs() {
-        if (this._popupMgrId) {
-            try {
-                Main.panel?.menuManager?.disconnect(this._popupMgrId);
-            } catch (e) {
-                /* manager gone */
-            }
-            this._popupMgrId = 0;
-        }
-        this._detachPopupBlurActor();
-        if (this._popupBlurActor) {
-            try {
-                this._popupBlurActor.destroy();
-            } catch (e) {
-                /* already gone */
-            }
-            this._popupBlurActor = null;
-            this._popupBlurEffect = null;
-            this._popupBlurRadiusUsed = null;
-        }
-        if (this._popupBlurMenus)
-            this._popupBlurMenus.clear();
-    }
-
-    _teardownPanelBlur() {
-        if (this._panelBlurMonitorsId) {
-            try {
-                Main.layoutManager?.disconnect(this._panelBlurMonitorsId);
-            } catch (e) {
-                /* layout manager gone */
-            }
-            this._panelBlurMonitorsId = 0;
-        }
-        if (this._panelBlurActor) {
-            try {
-                this._panelBlurActor.destroy();
-            } catch (e) {
-                /* already gone */
-            }
-            this._panelBlurActor = null;
-        }
-    }
-
-    // Dash to Dock gets the same native treatment as the panel: a
-    // BACKGROUND-mode blur actor below its container, geometry-synced
-    // while it lives. The dock actor is found by name in the uiGroup
-    // tree (DTD may load after us, so this is re-run on every
-    // blur-setting change, not only at enable).
-    _findDockActor() {
-        try {
-            const ui = Main.layoutManager?.uiGroup;
-            const search = (actor, depth) => {
-                if (!actor || depth > 5)
-                    return null;
-                if (actor.name === 'dashtodockContainer')
-                    return actor;
-                for (const child of actor.get_children()) {
-                    const found = search(child, depth + 1);
-                    if (found)
-                        return found;
-                }
-                return null;
-            };
-            return search(ui, 0);
-        } catch (e) {
-            return null;
-        }
-    }
-
-    _syncDockBlur() {
-        this._teardownDockBlur();
-        if (this._bmsActive())
-            return; // BMS dock blur owns it (tint stays in CSS)
-        if (!prefBool(this._prefs, 'theme-blur', false))
-            return;
-        if (prefDouble(this._prefs, 'blur-intensity', 0.5) < 0.08)
-            return;
-        try {
-            const dock = this._findDockActor();
-            if (!dock)
-                return;
-            const actor = this._makeStaticBlurContainer(
-                'themedeck-dock-blur', this._blurRadius(), dock);
-            if (!actor)
-                return;
-            const parent = dock.get_parent();
-            if (!parent)
-                return;
-            if (!this._insertBlurBelow(actor, dock))
-                return;
-            this._dockBlurActor = actor;
-            this._dockBlurTarget = dock;
-            this._ensureBlurShown(actor, dock);
-            this._retryShowBlur(this._dockBlurActor, dock);
-            this._dockBlurDestroyId = dock.connect('destroy',
-                () => this._teardownDockBlur());
-        } catch (e) {
-            logError(e);
-            this._dockBlurActor = null;
-        }
-    }
-
-    _teardownDockBlur() {
-        if (this._dockBlurDestroyId) {
-            try {
-                this._dockBlurTarget?.disconnect(this._dockBlurDestroyId);
-            } catch (e) {
-                /* dock gone */
-            }
-            this._dockBlurDestroyId = 0;
-        }
-        if (this._dockBlurActor) {
-            try {
-                this._dockBlurActor.destroy();
-            } catch (e) {
-                /* already gone */
-            }
-            this._dockBlurActor = null;
-        }
-        this._dockBlurTarget = null;
     }
 
     _syncIconVisibility() {
@@ -1844,35 +1507,112 @@ export default class ThemeDeckExtension extends Extension {
         const menu = this._indicator?.menu;
         if (!menu)
             return;
-        // Same for the wallpaper switch: removeAll() destroys it when it
-        // was added as a plain menu item (no-scroll fallback), so it must
-        // always be recreated below instead of reusing a disposed actor.
+        // Fixed wrapper rows (settings gear, both switches, accent
+        // swatches) live in the wrapper, NOT in menu.box, so removeAll()
+        // never destroys them. Destroy the previous build's rows here or
+        // every rebuild adds another visible copy of each.
+        for (const stale of [this._wallpaperSwitch, this._accentFwSwitch,
+                             this._accentRowActor, this._settingsRowActor]) {
+            try {
+                const actor = stale?.actor ?? stale;
+                actor?.get_parent()?.remove_child(actor);
+            } catch (e) {
+                /* already disposed (e.g. no-scroll fallback removeAll) */
+            }
+            try {
+                stale?.destroy();
+            } catch (e) {
+                /* already disposed */
+            }
+        }
         this._wallpaperSwitch = null;
+        this._accentFwSwitch = null;
+        this._accentRowActor = null;
+        this._settingsRowActor = null;
         menu.removeAll();
         this._themeItems = [];
 
         const currentTheme = this._current.terminal || 'Breath Silverfox';
 
-        const heading = new PopupMenu.PopupMenuItem('Theme', { reactive: false });
-        heading.style_class = 'themedeck-heading';
-        menu.addMenuItem(heading);
+        // The "Settings" title lives in the settings-gear row below
+        // (first row: title left, gear right) instead of as a scroll item.
 
-        // Wallpaper mode toggle: fixed above the search box, outside the scroll view.
-        if (!this._wallpaperSwitch) {
-            this._wallpaperSwitch = new PopupMenu.PopupSwitchMenuItem(
-                'Generate from wallpaper', this._wallpaperMode === true,
-                { style_class: 'themedeck-wallpaper-switch' });
-            this._wallpaperSwitch.connect('toggled', (_, on) => this._setWallpaperMode(on));
-        } else {
-            this._wallpaperSwitch.state = this._wallpaperMode === true;
-        }
+        // Wallpaper mode toggle: fixed above the search box, outside the
+        // scroll view. Recreated every build (nulled above): removeAll()
+        // disposed the previous switch actor.
+        this._wallpaperSwitch = new PopupMenu.PopupSwitchMenuItem(
+            'Generate from wallpaper', this._wallpaperMode === true,
+            { style_class: 'themedeck-wallpaper-switch' });
+        this._wallpaperSwitch.connect('toggled', (_, on) => this._setWallpaperMode(on));
         const switchActor = this._wallpaperSwitch.actor;
         switchActor.get_parent()?.remove_child(switchActor);
+        // 18px text inset on every row: theme item padding (12px) + 6px.
+        switchActor.style = 'margin: 0 6px;';
         if (menu._themeWrapper)
             menu._themeWrapper.insert_child_at_index(switchActor, 0);
 
-        // Settings gear in the top-right corner of the switch row,
-        // replacing the old full-width Settings row under the search.
+        // "Select accent from wallpaper" switch: while on, the derived
+        // accent is written back to GNOME accent-color on apply; while
+        // off, the theme follows the user's accent and never writes it.
+        // The changed:: handler (in enable) does the re-apply.
+        this._accentFwSwitch = new PopupMenu.PopupSwitchMenuItem(
+            'Select accent from wallpaper', accentFromWallpaper(this._prefs),
+            { style_class: 'themedeck-accent-fw-switch' });
+        this._accentFwSwitch.connect('toggled', (_item, on) => {
+            prefSetBool(this._prefs, 'accent-from-wallpaper', on);
+        });
+        const accentFwActor = this._accentFwSwitch.actor;
+        accentFwActor.get_parent()?.remove_child(accentFwActor);
+        accentFwActor.style = 'margin: 0 6px;';
+        if (menu._themeWrapper)
+            menu._themeWrapper.insert_child_at_index(accentFwActor, 1);
+
+        // Accent swatches: picking one writes GNOME accent-color, which
+        // the watcher turns into "accent-from-wallpaper off" + re-apply
+        // with this accent pinned.
+        this._accentRowActor = new St.BoxLayout({
+            x_expand: true,
+            style_class: 'themedeck-accent-row',
+            style: 'padding: 2px 18px 8px 18px;',
+        });
+        this._accentRowActor.add_child(new St.Label({
+            text: 'Accent', y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'themedeck-heading',
+        }));
+        let currentAccent = 'blue';
+        try {
+            currentAccent = this._accentSettings?.get_string('accent-color') || 'blue';
+            if (currentAccent === 'default')
+                currentAccent = 'blue';
+        } catch (e) { /* keep the blue highlight */ }
+        for (const [name, hex] of Object.entries(ACCENT_HEX)) {
+            const active = name === currentAccent;
+            const dot = new St.Button({
+                accessible_name: name,
+                style: `background-color: ${hex}; width: 22px; height: 22px; ` +
+                    'margin: 0 3px; border-radius: 999px; border: 2px solid ' +
+                    (active ? 'rgba(255,255,255,0.95)' : 'transparent') + ';',
+            });
+            dot.connect('clicked', () => {
+                try {
+                    this._accentSettings?.set_string('accent-color', name);
+                } catch (e) { /* older schema */ }
+            });
+            this._accentRowActor.add_child(dot);
+        }
+        if (menu._themeWrapper)
+            menu._themeWrapper.insert_child_at_index(this._accentRowActor, 2);
+
+        // First row of the menu: "Settings" title on the left, settings
+        // gear on the right, above the wallpaper switch.
+        this._settingsRowActor = new St.BoxLayout({
+            x_expand: true, style_class: 'themedeck-settings-row',
+            style: 'padding: 8px 18px 6px 18px;',
+        });
+        this._settingsRowActor.add_child(new St.Label({
+            text: 'Settings', y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'themedeck-heading',
+        }));
         try {
             const gear = new St.Button({
                 style_class: 'icon-button',
@@ -1882,17 +1622,24 @@ export default class ThemeDeckExtension extends Extension {
             gear.set_child(new St.Icon({
                 icon_name: 'emblem-system-symbolic',
                 style_class: 'popup-menu-icon',
-                icon_size: 24,
+                icon_size: 18,
             }));
             gear.visible = Main.sessionMode.allowSettings;
             gear.connect('clicked', () => {
                 this._indicator?.menu.close();
                 this.openPreferences();
             });
-            switchActor.add_child(gear);
+            // Plain Clutter.Actor spacer (non-reactive): a bare St.Widget
+            // here throws "StWidget doesn't implement event" on every
+            // pointer event over the row and wedges the menu.
+            this._settingsRowActor.add_child(new Clutter.Actor({ x_expand: true }));
+            this._settingsRowActor.add_child(gear);
         } catch (e) {
             logError(e);
+            this._settingsRowActor.visible = false;
         }
+        if (menu._themeWrapper)
+            menu._themeWrapper.insert_child_at_index(this._settingsRowActor, 0);
 
         // Intensity (wallpaper tint) slider, fixed under the switch like
         // in Preferences. Created once and reused across rebuilds; the
@@ -1902,17 +1649,22 @@ export default class ThemeDeckExtension extends Extension {
             try {
                 const row = new St.BoxLayout({
                     style_class: 'themedeck-tint-row', x_expand: true,
+                    style: 'padding: 0 18px;',
                 });
                 const label = new St.Label({
                     text: 'Intensity', y_align: Clutter.ActorAlign.CENTER,
+                    style_class: 'themedeck-heading',
                 });
                 const pct = new St.Label({
                     text: Math.round(this._wallpaperTint() * 100) + '%',
                     y_align: Clutter.ActorAlign.CENTER,
                 });
-                const slider = new St.Slider(this._wallpaperTint());
-                slider.x_expand = true;
-                slider.connect('value-changed', () => {
+                // St.Slider was removed in GNOME 51; the Shell JS Slider
+                // (loaded by _loadShellSlider) speaks notify::value.
+                // Neither available -> throw into the catch below and the
+                // row is simply absent this build.
+                let slider = null;
+                const onTintValue = () => {
                     if (this._tintSliderSyncing)
                         return;
                     const v = Math.max(0, Math.min(1, slider.value));
@@ -1923,7 +1675,17 @@ export default class ThemeDeckExtension extends Extension {
                     } catch (e) {
                         /* older schema */
                     }
-                });
+                };
+                if (typeof St.Slider === 'function') {
+                    slider = new St.Slider(this._wallpaperTint());
+                    slider.connect('value-changed', onTintValue);
+                } else if (this._ShellSliderCtor) {
+                    slider = new this._ShellSliderCtor(this._wallpaperTint());
+                    slider.connect('notify::value', onTintValue);
+                }
+                if (!slider)
+                    throw new Error('ThemeDeck: no slider widget available');
+                slider.x_expand = true;
                 row.add_child(label);
                 row.add_child(slider);
                 row.add_child(pct);
@@ -1959,7 +1721,7 @@ export default class ThemeDeckExtension extends Extension {
         const searchBox = new St.BoxLayout({
             style_class: 'themedeck-search',
             x_expand: true,
-            style: 'padding: 4px 12px 8px 12px;',
+            style: 'padding: 4px 18px 8px 18px;',
         });
         searchBox.add_child(this._searchEntry);
         if (menu._themeWrapper && menu._themeScroll) {
@@ -1975,11 +1737,16 @@ export default class ThemeDeckExtension extends Extension {
         }
         this._fixedSearchItem = searchBox;
 
-        // Final order inside the wrapper: [wallpaper switch, search,
-        // scroll]. Inserting each piece at index 0/1 as it was built used to
+        // Final order inside the wrapper: [settings gear row, wallpaper
+        // switch, accent switch, accent swatches, tint slider, search,
+        // scroll].
+        // Inserting each piece at index 0/1 as it was built used to
         // leave the switch below the search; reorder explicitly at the end.
         if (menu._themeWrapper && menu._themeScroll) {
-            const reorder = [switchActor, searchBox];
+            const reorder = [this._settingsRowActor, switchActor,
+                this._accentFwSwitch?.actor, this._accentRowActor,
+                this._tintRowActor, searchBox]
+                .filter(Boolean);
             for (const actor of reorder)
                 actor.get_parent()?.remove_child(actor);
             reorder.reverse().forEach(actor =>
@@ -2009,56 +1776,71 @@ export default class ThemeDeckExtension extends Extension {
         }
     }
 
+    // Hover/active restyle = ONE precomputed inline-style string swapped
+    // on the row, and only when the effective (state x blur) combo actually
+    // changes. The old path reparsed a regex and assigned three separate
+    // styles (row, label, ornament) on every notify::hover, even though
+    // the text colour is identical in every state. Label/ornament colours
+    // are therefore set once at creation (see _addThemeItem); the cached
+    // _styleKey guard turns redundant notifies into a no-op.
     _styleItem(entry, state = 'normal') {
-        const { item, c } = entry;
-        const bg = state === 'hover' ? entry.hoverBg
-            : state === 'active' ? entry.activeBg : c.bg;
-        // With blur on, rows keep their palette hue but go
-        // translucent so the blurred backdrop (BMS) shows through
-        // the menu instead of solid colour blocks.
-        let bgStyle = bg;
-        if (prefBool(this._prefs, 'theme-blur', false) &&
-            prefDouble(this._prefs, 'blur-intensity', 0.5) >= 0.08) {
-            const m = /^#([0-9a-f]{6})$/i.exec(bg);
-            if (m) {
-                const n = parseInt(m[1], 16);
-                const a = state === 'normal' ? 0.55 : 0.70;
-                bgStyle = `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-            }
-        }
-        item.style = `background-color:${bgStyle}; color:${c.fg};`;
-        item.label.style = `color:${c.fg};`;
-        if (item._ornamentIcon)
-            item._ornamentIcon.style = `color:${c.fg};`;
+        const blurOn = prefBool(this._prefs, 'theme-blur', false) &&
+            prefDouble(this._prefs, 'blur-intensity', 0.5) >= 0.08;
+        const key = state + (blurOn ? 'b' : 's');
+        if (entry._styleKey === key)
+            return;
+        entry._styleKey = key;
+        entry.item.style = entry.styles[key];
     }
 
     _addThemeItem(menu, name, current, light, cache) {
         const item = new PopupMenu.PopupMenuItem(name);
         const c = themeColors(name, light, cache);
-        const entry = {
-            item, name, c,
-            hoverBg: previewHex(c.bg, c.fg, 0.07),
-            activeBg: previewHex(c.bg, c.fg, 0.11),
-        };
+        const hoverBg = previewHex(c.bg, c.fg, 0.07);
+        const activeBg = previewHex(c.bg, c.fg, 0.11);
+        // Both solid and translucent (blur-on) variants precomputed once:
+        // with blur on, rows keep their palette hue but go translucent so
+        // the blurred backdrop (BMS) shows through the menu.
+        const styles = {};
+        for (const [state, bg] of [['normal', c.bg],
+                                   ['hover', hoverBg],
+                                   ['active', activeBg]]) {
+            styles[state + 's'] = `background-color:${bg}; color:${c.fg}; margin-left: 6px; margin-right: 6px;`;
+            styles[state + 'b'] = `background-color:${
+                rgbaOf(bg, state === 'normal' ? 0.55 : 0.70) ?? bg}; color:${c.fg}; margin-left: 6px; margin-right: 6px;`;
+        }
+        const entry = { item, name, c, styles, _styleKey: null, _isCurrent: false };
+        // Text colours never vary by state: apply once, here only.
+        item.label.style = `color:${c.fg};`;
+        if (name === current) {
+            entry._isCurrent = true;
+            item.setOrnament(PopupMenu.Ornament.CHECK);
+            if (item._ornamentIcon)
+                item._ornamentIcon.style = `color:${c.fg};`;
+        }
         this._styleItem(entry);
         item.connect('notify::hover', () =>
-            this._styleItem(entry, item.hover ? 'hover' : 'normal'));
+            this._styleItem(entry, item.hover ? 'hover'
+                : item.active ? 'active' : 'normal'));
         item.connect('notify::active', () =>
-            this._styleItem(entry, item.active ? 'active' : 'normal'));
-        if (name === current)
-            item.setOrnament(PopupMenu.Ornament.CHECK);
+            this._styleItem(entry, item.active ? 'active'
+                : item.hover ? 'hover' : 'normal'));
         item.connect('activate', () => this._apply(name, true));
         menu.addMenuItem(item);
-        this._styleItem(entry);
         this._themeItems.push(entry);
     }
 
     _updateCurrent() {
         const current = this._current.terminal || 'Breath Silverfox';
         for (const entry of this._themeItems || []) {
-            entry.item.setOrnament(entry.name === current
+            const isCurrent = entry.name === current;
+            if (entry._isCurrent === isCurrent)
+                continue;
+            entry._isCurrent = isCurrent;
+            entry.item.setOrnament(isCurrent
                 ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
-            this._styleItem(entry);
+            if (isCurrent && entry.item._ornamentIcon)
+                entry.item._ornamentIcon.style = `color:${entry.c.fg};`;
         }
     }
 
@@ -2079,11 +1861,16 @@ export default class ThemeDeckExtension extends Extension {
         if (fromPicker && this._wallpaperMode)
             this._setWallpaperMode(false, false, theme);
 
-        // render.py picks the closest GNOME accent for the palette and writes
-        // it through install.sh. Only pass an explicit hex when the user has
-        // changed the accent manually in GNOME Settings.
+        // Accent source, by the "Select accent from wallpaper" switch:
+        // on -> the palette-derived accent is used and written back to
+        // GNOME accent-color; off -> the theme follows the accent the
+        // user has in GNOME Settings, pinned explicitly, and the
+        // installer never writes accent-color.
         const argv = [GLib.build_filenamev([repoPath(), 'install.sh']), '--palette', theme];
-        if (!fromPicker) {
+        if (accentFromWallpaper(this._prefs)) {
+            argv.push('--set-gnome-accent');
+        } else {
+            argv.push('--no-set-gnome-accent');
             const accentName = this._accentSettings.get_string('accent-color');
             const accentHex = ACCENT_HEX[accentName];
             if (accentHex)
@@ -2122,8 +1909,6 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _onWallpaperChanged() {
-        this._refreshStaticBackgrounds();
-        this._queueBlurRepaints();
         if (!this._wallpaperMode || !this._indicator)
             return;
         if (this._busy) {
@@ -2231,10 +2016,17 @@ export default class ThemeDeckExtension extends Extension {
         }
         const argv = [GLib.build_filenamev([repoPath(), 'install.sh']), '-y', '--wallpaper', uri];
         argv.push('--tint', String(this._wallpaperTint()));
-        const accentName = this._accentSettings?.get_string('accent-color');
-        const accentHex = accentName ? ACCENT_HEX[accentName] : null;
-        if (accentHex)
-            argv.push('--accent-hex', accentHex, '--name', 'GNOME');
+        if (accentFromWallpaper(this._prefs)) {
+            // Wallpaper-derived accent wins and is written to GNOME.
+            argv.push('--set-gnome-accent');
+        } else {
+            // Keep the user's own GNOME accent as the theme accent.
+            argv.push('--no-set-gnome-accent');
+            const accentName = this._accentSettings?.get_string('accent-color');
+            const accentHex = accentName ? ACCENT_HEX[accentName] : null;
+            if (accentHex)
+                argv.push('--accent-hex', accentHex, '--name', 'GNOME');
+        }
         this._runInstall(argv, 'Wallpaper', only ? { only } : {});
     }
 

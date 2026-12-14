@@ -34,7 +34,7 @@ Based on the **Breath Silverfox** terminal colors:
 | Dhruva dock | dark surfaces `#2E3439` / `#3A4049`, red indicators |
 | Flatpak | read-only access to theme/config dirs, `GTK_THEME` unset |
 
-GNOME settings applied: accent `red` (default), GTK theme `ThemeDeck`, shell theme `ThemeDeck`. Colour scheme follows GNOME Settings: `prefer-dark` / `prefer-light` are explicit, while `default` follows the selected palette's own tone. Icon theme is not set by default in this MIT-clean repo.
+GNOME settings applied: GTK theme `ThemeDeck`, shell theme `ThemeDeck`, and `accent-color` only when **Select accent from wallpaper** is on (or on a plain `--wallpaper` / `--set-gnome-accent` CLI run) — otherwise your chosen GNOME accent is left untouched and the theme follows it. Colour scheme follows GNOME Settings: `prefer-dark` / `prefer-light` are explicit, while `default` follows the selected palette's own tone. The generated icon theme (`Papirus-ThemeDeck`) is set when the `icons` component is applied.
 
 ## Requirements
 
@@ -59,7 +59,7 @@ chmod +x install.sh uninstall.sh
 
 The installer reloads GTK/Shell stylesheets. Firefox and OpenCode are **not** restarted by default — add `--restart-apps` if you want that. On Wayland, a logout/login is needed after installing or updating the GNOME Shell extension (Shell caches its JavaScript).
 
-The installer backs up everything it replaces into `~/.local/share/themedeck/backups.txt`, saves your original accent/scheme for uninstall, and disables the Aura sync daemon so it cannot overwrite the custom accent (uninstall re-enables it if ThemeDeck disabled it).
+The installer backs up everything it replaces (copies next to the originals as `<file>.bak.<timestamp>`, indexed in `~/.local/share/themedeck/backups.txt`), saves your original accent/scheme for uninstall, and disables the Aura sync daemon so it cannot overwrite the custom accent (uninstall re-enables it if ThemeDeck disabled it).
 
 ## Compatibility
 
@@ -78,7 +78,7 @@ The installer checks which schemas and keys exist before writing them, so an old
 | Firefox / VS Code | Recent releases (best effort) |
 | Flatpak overrides | Flatpak 1.6+ (`xdg-config` shorthand) |
 
-On non-GNOME desktops the GTK3/GTK4 CSS, btop and app configs still install and work; only the Shell theme and GNOME settings are skipped. Reload on Wayland needs logout/login, on X11 `Alt+F2 → r → Enter`.
+On non-GNOME desktops the GTK3/GTK4 CSS, btop and app configs still install and work; only the Shell theme and GNOME settings are skipped (`gsettings` is still required and checked up front). Reload on Wayland needs logout/login, on X11 `Alt+F2 → r → Enter`.
 
 ## Choosing an accent and a palette
 
@@ -112,13 +112,13 @@ During install, optional app integrations (OpenCode, Firefox, btop, qBittorrent,
 
 Accent presets: `red`, `blue`, `green`, `purple`, `orange`, `cyan` (see `palette.json`). A preset supplies the accent and, where needed, hand-tuned hover/pressed/icon shades; custom hex values are generated automatically.
 
-Terminal palettes are the 244 `.palette` files bundled with Ptyxis (the Gogh collection), extracted into `palettes/`. Picking one replaces the terminal-derived surfaces — page background, foreground, raised surfaces, hover, and the 16 ANSI colors — across GTK, Shell, btop, qBittorrent, Firefox The same `.palette` is also installed as a Ptyxis user palette and applied to every terminal profile; uninstall restores the previous Ptyxis palettes. Its most vivid non-red ANSI colour (slots 2–6) becomes the accent, since `Color1` is ANSI red in virtually every palette and would make every theme look red. Pass `--accent`/`--accent-hex` explicitly to override. `Breath Silverfox` is the default and reproduces the canonical theme byte-for-byte.
+Terminal palettes are the 244 `.palette` files bundled with Ptyxis (the Gogh collection), extracted into `palettes/`. Picking one replaces the terminal-derived surfaces — page background, foreground, raised surfaces, hover, and the 16 ANSI colors — across GTK, Shell, btop, qBittorrent, Firefox The same `.palette` is also installed as a Ptyxis user palette and applied to every terminal profile; uninstall restores the previous Ptyxis palettes. Its most vivid non-red ANSI colour (slots 2–6) becomes the accent, since `Color1` is ANSI red in virtually every palette and would make every theme look red. Pass `--accent`/`--accent-hex` explicitly to override. `Breath Silverfox` is the default palette.
 
-Text drawn on top of the accent is chosen by real WCAG contrast (white or dark), so light accents such as Tokyo Night's pink stay readable on Shell toggles and GTK buttons. Theme names follow the selection, so switching is reversible and old artifacts are cleaned up. GNOME's own accent setting is mapped to the closest named accent for presets; for custom colors it is left alone because the GTK/Shell CSS forces the exact color.
+Text drawn on top of the accent is chosen by real WCAG contrast (white or dark), so light accents such as Tokyo Night's pink stay readable on Shell toggles and GTK buttons. Theme, icon and app-theme names are stable (`ThemeDeck`, `Papirus-ThemeDeck`, `themedeck`), so switching accent or palette overwrites the same files in place. The derived accent is mapped to the closest named GNOME accent and written to `accent-color` only while **Select accent from wallpaper** is on (`--set-gnome-accent`, or a plain `--wallpaper` CLI run); with it off, `--no-set-gnome-accent` keeps your accent and the theme follows it. Picking an accent manually — in GNOME Settings, Preferences, or the top-bar swatches — unchecks the switch automatically.
 
 ## GNOME Shell picker extension
 
-Installed by default: `./install.sh` puts `themedeck@local` into `~/.local/share/gnome-shell/extensions/` and enables it. Use `--no-extension` to skip it. It adds a panel button with a single scrollable **Theme** menu containing all 244 Ptyxis themes. There is no accent selector in the extension: the accent comes from **GNOME Settings → Appearance → Accent Color** and changing it re-applies the current theme automatically. Selecting a theme runs the installer asynchronously, marks the current choice and reloads GTK/Shell stylesheets, then asks for a logout/login. The source lives in `gnome-shell-extension/`. On Wayland a freshly installed or updated extension is only discovered by GNOME Shell at the next login (there is no live Shell restart).
+Installed by default: `./install.sh` puts `themedeck@local` into `~/.local/share/gnome-shell/extensions/` and enables it. Use `--no-extension` to skip it. It adds a panel button with a single scrollable **Theme** menu containing all 244 Ptyxis themes. The menu also has accent swatches and a **Select accent from wallpaper** switch: with the switch off (default) the theme follows the accent you picked — in the swatches, in Preferences, or in **GNOME Settings → Appearance → Accent Color** — and never overwrites `accent-color`; with it on, the wallpaper/palette-derived accent is written back to GNOME. Picking an accent manually unchecks the switch. Selecting a theme runs the installer asynchronously, marks the current choice and reloads GTK/Shell stylesheets, then asks for a logout/login. The source lives in `gnome-shell-extension/`. On Wayland a freshly installed or updated extension is only discovered by GNOME Shell at the next login (there is no live Shell restart).
 
 
 ### Preferences and the "Apply to" checkboxes
@@ -137,7 +137,7 @@ gear icon). It provides:
   strongly the wallpaper's colours tint the generated surfaces: 0 gives
   neutral grey, 50 is the original strength, and 100 doubles the saturation.
 - **Hide icon from top bar** — hides the panel indicator; reopen Preferences from GNOME Extensions to show it again.
-- **Accent color** — GNOME's named accents as swatches; selecting one changes the same GNOME setting used in Appearance → Accent Color.
+- **Accent color** — GNOME's named accents as swatches; selecting one changes the same GNOME setting used in Appearance → Accent Color and unchecks **Select accent from wallpaper** (the switch below it: while on, applies derive the accent from the wallpaper/palette and write it to GNOME; while off, your accent is never overwritten).
 - **Apply theme to** — one switch per component (Shell, GTK, icons, OpenCode,
   Firefox, btop, VS Code, qBittorrent, Ptyxis, Flatpak, Dhruva, the extension
   itself). Toggling one **on** immediately runs the installer for just that
