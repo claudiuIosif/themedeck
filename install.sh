@@ -15,9 +15,11 @@ mkdir -p "$STATE"
 # state: no applying flag, no restore-pending deletion, no gsettings-prev
 # snapshot (that would freeze the value at --help time as "original").
 _INFORMATIONAL=0
+SKIP_DEPS_INSTALL=0
 for _arg in "$@"; do
   case "$_arg" in
     -h|--help|--list-palettes|--check-deps) _INFORMATIONAL=1 ;;
+    --no-install-deps) SKIP_DEPS_INSTALL=1 ;;
   esac
 done
 
@@ -140,6 +142,7 @@ PY
   echo "  ./install.sh --palette 'Tokyo Night'  use a Ptyxis palette"
   echo "  ./install.sh --wallpaper PATH|URI    derive colors from a wallpaper image"
   echo "  ./install.sh --tint 0.0..1.0         wallpaper colour strength slider (default 0.5 = original, 1 = double)"
+  echo "  ./install.sh --no-install-deps       do not auto-install missing system dependencies"
   echo "  ./install.sh --set-gnome-accent      also write the derived accent to GNOME accent-color (default: only with --wallpaper)"
   echo "  ./install.sh --no-set-gnome-accent   never write GNOME accent-color; keep the user's accent"
   echo "  ./install.sh --no-extension          skip the Shell picker extension (installed by default)"
@@ -164,10 +167,134 @@ done
 
 CHANGED=0  # set when any theme/icon/CSS file actually changes
 
+# --- Dependency auto-install -------------------------------------------------
+# A fresh/minimal GNOME install (Debian, Fedora spins, ...) may lack the
+# handful of tools ThemeDeck needs to run at all. Install them instead
+# of aborting with a bare "missing command": passwordless sudo first
+# (GUI/extension launches have no TTY), interactive sudo on a TTY, and
+# otherwise the exact command to run. --no-install-deps opts out.
+_pkg_manager() {
+  if command -v apt-get >/dev/null 2>&1; then echo apt
+  elif command -v dnf >/dev/null 2>&1; then echo dnf
+  elif command -v pacman >/dev/null 2>&1; then echo pacman
+  elif command -v zypper >/dev/null 2>&1; then echo zypper
+  else echo ""
+  fi
+}
+
+# Logical dependency -> distro package(s). Unknown keys print nothing.
+_dep_packages() {
+  local pm="$1" dep="$2"
+  case "$pm:$dep" in
+    apt:python3) echo "python3" ;;
+    apt:python3-gi) echo "python3-gi gir1.2-gdkpixbuf-2.0" ;;
+    apt:gsettings) echo "libglib2.0-bin" ;;
+    apt:glib-compile-schemas) echo "libglib2.0-dev-bin" ;;
+    apt:git) echo "git" ;;
+    apt:flock) echo "util-linux" ;;
+    apt:icon-cache) echo "gtk-update-icon-cache" ;;
+    dnf:python3) echo "python3" ;;
+    dnf:python3-gi) echo "python3-gobject gdk-pixbuf2" ;;
+    dnf:gsettings) echo "glib2" ;;
+    dnf:glib-compile-schemas) echo "glib2-devel" ;;
+    dnf:git) echo "git" ;;
+    dnf:flock) echo "util-linux" ;;
+    dnf:icon-cache) echo "gtk-update-icon-cache" ;;
+    pacman:python3) echo "python" ;;
+    pacman:python3-gi) echo "python-gobject gdk-pixbuf2" ;;
+    pacman:gsettings|pacman:glib-compile-schemas) echo "glib2" ;;
+    pacman:git) echo "git" ;;
+    pacman:flock) echo "util-linux" ;;
+    pacman:icon-cache) echo "gtk3" ;;
+    zypper:python3) echo "python3" ;;
+    zypper:python3-gi) echo "python3-gobject gdk-pixbuf2" ;;
+    zypper:gsettings) echo "glib2" ;;
+    zypper:glib-compile-schemas) echo "glib2-devel" ;;
+    zypper:git) echo "git" ;;
+    zypper:flock) echo "util-linux" ;;
+    zypper:icon-cache) echo "gtk3-tools" ;;
+  esac
+}
+
+_pkg_install_cmd() { # manager, packages... -> full command (no sudo)
+  local pm="$1"; shift
+  case "$pm" in
+    apt) printf 'apt-get update && apt-get install -y %s' "$*" ;;
+    dnf) printf 'dnf install -y %s' "$*" ;;
+    pacman) printf 'pacman -S --needed --noconfirm %s' "$*" ;;
+    zypper) printf 'zypper --non-interactive install %s' "$*" ;;
+  esac
+}
+
+# ensure_packages required|optional pkg...  (package lists are our own
+# literals above, never user input, so sh -c is safe here.)
+ensure_packages() {
+  local label="$1"; shift
+  [[ $# -gt 0 ]] || return 0
+  local pm cmd
+  pm="$(_pkg_manager)"
+  if [[ -z "$pm" ]]; then
+    warn "missing $label dependencies and no supported package manager (apt/dnf/pacman/zypper) found; install manually: $*"
+    [[ "$label" == required ]] && return 1
+    return 0
+  fi
+  cmd="$(_pkg_install_cmd "$pm" "$@")"
+  if [[ $SKIP_DEPS_INSTALL -eq 1 ]]; then
+    warn "missing $label dependencies (auto-install disabled); run: sudo $cmd"
+    [[ "$label" == required ]] && return 1
+    return 0
+  fi
+  log "installing missing $label dependencies: $*"
+  if sudo -n sh -c "$cmd" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ -t 0 ]] && sudo sh -c "$cmd"; then
+    return 0
+  fi
+  warn "could not install $label dependencies automatically; run: sudo $cmd"
+  [[ "$label" == required ]] && return 1
+  return 0
+}
+
 # Preflight: required commands and source files for applying the theme.
-for cmd in python3 gsettings; do
-  command -v "$cmd" >/dev/null 2>&1 || { warn "Missing required command: $cmd"; exit 1; }
+# Missing tools are installed when possible (above); anything still
+# missing afterwards is a hard error with the manual command shown.
+_pm="$(_pkg_manager)"
+_needed_pkgs=()
+for _dep in python3 gsettings flock; do
+  command -v "$_dep" >/dev/null 2>&1 || _needed_pkgs+=($(_dep_packages "$_pm" "$_dep"))
 done
+if [[ ${#_needed_pkgs[@]} -gt 0 ]]; then
+  # Dedupe (dnf maps both gsettings and glib-compile-schemas to glib2).
+  _needed_pkgs=($(printf '%s\n' "${_needed_pkgs[@]}" | awk '!seen[$0]++'))
+  ensure_packages required "${_needed_pkgs[@]}" || exit 1
+fi
+for cmd in python3 gsettings flock; do
+  command -v "$cmd" >/dev/null 2>&1 || { warn "Missing required command: $cmd (see --check-deps)"; exit 1; }
+done
+# Python GI + GdkPixbuf: wallpaper colour extraction and icon recolouring.
+if ! python3 -c 'import gi; gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf' 2>/dev/null; then
+  _gi_pkgs=($(_dep_packages "$_pm" python3-gi))
+  if [[ ${#_gi_pkgs[@]} -gt 0 ]]; then
+    ensure_packages required "${_gi_pkgs[@]}" || exit 1
+  fi
+  python3 -c 'import gi; gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf' 2>/dev/null || {
+    warn "Python GdkPixbuf (python3-gi) is required but still unavailable"
+    [[ -n "$_pm" ]] && warn "install manually: sudo $(_pkg_install_cmd "$_pm" $(_dep_packages "$_pm" python3-gi))"
+    exit 1
+  }
+  unset _gi_pkgs
+fi
+# Optional tools: install when possible, never fatal.
+_needed_pkgs=()
+command -v git >/dev/null 2>&1 || _needed_pkgs+=($(_dep_packages "$_pm" git))
+command -v glib-compile-schemas >/dev/null 2>&1 || _needed_pkgs+=($(_dep_packages "$_pm" glib-compile-schemas))
+command -v gtk-update-icon-cache >/dev/null 2>&1 || _needed_pkgs+=($(_dep_packages "$_pm" icon-cache))
+if [[ ${#_needed_pkgs[@]} -gt 0 ]]; then
+  _needed_pkgs=($(printf '%s\n' "${_needed_pkgs[@]}" | awk '!seen[$0]++'))
+  ensure_packages optional "${_needed_pkgs[@]}" || true
+fi
+unset _pm _dep _needed_pkgs
 for f in \
   "$ROOT/scripts/render.py" \
   "$ROOT/palette.json" \
@@ -427,10 +554,40 @@ configure_blur_my_shell() {
 # do it now, queue the UUID in enabled-extensions (and out of
 # disabled-extensions, which takes precedence) for the next login.
 # Returns 0 = enabled now, 2 = queued for next login, 1 = failed.
+# Live state as the running Shell sees it (ACTIVE/ERROR/... via
+# gnome-extensions show), falling back to the enabled/disabled lists.
+# Activation is verified against this instead of trusting exit codes:
+# a freshly copied extension dir is unknown to the running Shell, so
+# `gnome-extensions enable` can fail (or succeed without loading).
+extension_state() {
+  local uuid="$1" state=""
+  if command -v gnome-extensions >/dev/null 2>&1; then
+    state="$(gnome-extensions show "$uuid" 2>/dev/null | \
+      sed -n 's/^State:[[:space:]]*//p' | head -1)"
+  fi
+  if [[ -n "$state" ]]; then
+    printf '%s\n' "$state"
+    return 0
+  fi
+  if gsettings get org.gnome.shell enabled-extensions 2>/dev/null | grep -qF "'$uuid'"; then
+    if gsettings get org.gnome.shell disabled-extensions 2>/dev/null | grep -qF "'$uuid'"; then
+      echo DISABLED
+    else
+      echo ENABLED
+    fi
+  else
+    echo DISABLED
+  fi
+}
+
 enable_extension_uuid() {
   local uuid="$1"
+  if [[ "$(extension_state "$uuid")" == ACTIVE ]]; then
+    return 0
+  fi
   if command -v gnome-extensions >/dev/null 2>&1 && \
-     gnome-extensions enable "$uuid" >/dev/null 2>&1; then
+     gnome-extensions enable "$uuid" >/dev/null 2>&1 && \
+     [[ "$(extension_state "$uuid")" == ACTIVE ]]; then
     return 0
   fi
   if python3 - "$uuid" <<'PY'
@@ -466,7 +623,10 @@ if disabled and uuid in disabled:
 sys.exit(0 if ok else 1)
 PY
   then
-    return 2
+    # Verify the queued entry stuck before claiming success.
+    if gsettings get org.gnome.shell enabled-extensions 2>/dev/null | grep -qF "'$uuid'"; then
+      return 2
+    fi
   fi
   return 1
 }
@@ -763,6 +923,7 @@ while [[ $# -gt 0 ]]; do
     --restart-apps)    RESTART_APPS=1; shift ;;
     --no-restart-apps) RESTART_APPS=0; shift ;;
     --no-restore-skipped) RESTORE_SKIPPED=0; shift ;;
+    --no-install-deps) SKIP_DEPS_INSTALL=1; shift ;;
     --set-gnome-accent)    SET_GNOME_ACCENT=1; shift ;;
     --no-set-gnome-accent) SET_GNOME_ACCENT=0; shift ;;
     --yes-all|-y|--yes|--skip-questions)  ASK_ALL=1; shift ;;
@@ -886,7 +1047,8 @@ elif [[ "$BLUR" == 1 ]]; then
   RENDER_ARGS+=(--blur)
 fi
 # Shell blur itself comes from Blur my Shell (palette tint stays in
-# ThemeDeck CSS); native static actors are only a fallback.
+# ThemeDeck CSS). BMS is installed/configured/enabled only while the
+# user actually has blur on; with blur off it is left completely alone.
 if [[ "$BLUR" == 1 ]]; then
   install_blur_my_shell || true
   configure_blur_my_shell || true
@@ -1654,15 +1816,18 @@ if [[ $WITH_EXTENSION -eq 1 ]]; then
       warn "could not compile extension settings schema"
   fi
   if component_enabled extension; then
-    if ! gsettings get org.gnome.shell enabled-extensions 2>/dev/null | grep -q 'themedeck@local'; then
-      _ext_rc=0; enable_extension_uuid themedeck@local || _ext_rc=$?
-      if [[ $_ext_rc -eq 2 ]]; then
-        log "15/16  GNOME Shell picker extension queued for the next login"
-      elif [[ $_ext_rc -eq 1 ]]; then
-        warn "could not enable themedeck@local - enable it in GNOME Extensions"
-      fi
-      unset _ext_rc
+    # Activate the extension itself: live when the running Shell already
+    # knows it, otherwise queued in enabled-extensions for this login
+    # (a Shell restart is the only way it discovers a brand-new dir).
+    _ext_rc=0; enable_extension_uuid themedeck@local || _ext_rc=$?
+    if [[ $_ext_rc -eq 0 ]]; then
+      log "15/16  GNOME Shell picker extension activated"
+    elif [[ $_ext_rc -eq 2 ]]; then
+      log "15/16  GNOME Shell picker extension queued - activates at next login"
+    else
+      warn "could not enable themedeck@local automatically - run: gnome-extensions enable themedeck@local"
     fi
+    unset _ext_rc
   else
     log "15/16  GNOME Shell picker extension kept installed, not enabled"
   fi

@@ -46,6 +46,8 @@ GNOME settings applied: GTK theme `ThemeDeck`, shell theme `ThemeDeck`, and `acc
 - `glib-compile-schemas` (for the extension Preferences dialog)
 - Optional: Flatpak, Brave, OpenCode, Dhruva
 
+Missing system tools are installed automatically when a supported package manager is present (apt on Debian/Ubuntu, dnf on Fedora/RHEL, pacman on Arch, zypper on openSUSE): required ones (`python3`, Python GI/GdkPixbuf, `gsettings`, `flock`) fail the install with the exact manual command if installation is impossible, optional ones (`git`, `glib-compile-schemas`, `gtk-update-icon-cache`) only warn. Passwordless sudo is used when available, interactive sudo on a terminal; use `--no-install-deps` to disable auto-installation entirely. Dependency GNOME Shell extensions are likewise installed and activated by the installer: User Themes whenever the `shell` component is applied, and Blur my Shell only while blur is on.
+
 Run `./install.sh --check-deps` for a machine-readable report of required and optional tools, files and schemas. The extension's Preferences page shows the same report.
 
 ## Install
