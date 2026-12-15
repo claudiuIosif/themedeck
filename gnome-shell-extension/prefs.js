@@ -553,6 +553,8 @@ function runInstaller(settings, keys = null, fromPicker = false) {
             'THEMEDECK_BLUR=' + (prefBool(settings, 'theme-blur', false) ? '1' : '0'),
             'THEMEDECK_BLUR_INTENSITY=' +
                 String(prefDouble(settings, 'blur-intensity', 0.5)),
+            'THEMEDECK_APP_BLUR_STATIC=' +
+                (prefBool(settings, 'application-blur-static', false) ? '1' : '0'),
         ], done);
     });
 }

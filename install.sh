@@ -520,6 +520,10 @@ configure_blur_my_shell() {
   GSETTINGS_SCHEMA_DIR="$dir/schemas" gsettings list-keys "$S" 2>/dev/null \
     | grep -qx pipelines && has_pipes=1
   if [[ $has_pipes -eq 1 ]]; then
+    # save_gsetting reads GSETTINGS_SCHEMA_DIR from the environment;
+    # bms_pipeline.py writes the dict directly, so snapshot it here or
+    # uninstall leaves an orphaned pipeline_themedeck entry.
+    GSETTINGS_SCHEMA_DIR="$dir/schemas" save_gsetting "$S" pipelines
     # brightness 1.0 inside our pipeline: the default pipeline darkens
     # the backdrop (0.6), which would read black under the theme tint.
     python3 "$ROOT/scripts/bms_pipeline.py" "$dir/schemas" "$radius" \
@@ -682,6 +686,81 @@ PY
     fi
   fi
   return 1
+}
+
+# Disable a Shell extension, with the same gsettings-list fallback as
+# enable_extension_uuid (no gnome-extensions CLI / no session bus).
+disable_extension_uuid() {
+  local uuid="$1"
+  if ! command -v gsettings >/dev/null 2>&1; then
+    return 1
+  fi
+  local enabled disabled
+  enabled="$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || true)"
+  disabled="$(gsettings get org.gnome.shell disabled-extensions 2>/dev/null || true)"
+  [[ "$enabled" == *"'$uuid'"* || "$disabled" != *"'$uuid'"* ]] || return 0
+  if command -v gnome-extensions >/dev/null 2>&1 && \
+     gnome-extensions disable "$uuid" >/dev/null 2>&1; then
+    return 0
+  fi
+  python3 - "$uuid" <<'PY'
+import re, subprocess, sys
+uuid = sys.argv[1]
+
+def load(key):
+    try:
+        raw = subprocess.check_output(
+            ['gsettings', 'get', 'org.gnome.shell', key], text=True).strip()
+    except Exception:
+        return None
+    if not raw.startswith('['):
+        return None
+    return re.findall(r"'((?:[^'\\]|\\.)*)'", raw)
+
+def store(key, items):
+    value = '[' + ', '.join("'%s'" % item for item in items) + ']'
+    return subprocess.run(['gsettings', 'set', 'org.gnome.shell',
+                           key, value]).returncode == 0
+
+enabled = load('enabled-extensions')
+disabled = load('disabled-extensions')
+if enabled is None or disabled is None:
+    sys.exit(1)
+ok = True
+if uuid in enabled:
+    ok = store('enabled-extensions',
+               [item for item in enabled if item != uuid]) and ok
+if uuid not in disabled:
+    ok = store('disabled-extensions', disabled + [uuid]) and ok
+sys.exit(0 if ok else 1)
+PY
+}
+
+# Replay BMS keys from the pre-ThemeDeck snapshot (non-consuming), for
+# CLI applies with blur off where the Shell extension's _syncBlur (which
+# normally restores them) is not running.
+restore_bms_settings() {
+  [[ -f "$STATE/settings-prev.txt" ]] || return 0
+  local schema key dir value
+  while IFS='|' read -r schema key dir value; do
+    [[ "$schema" == org.gnome.shell.extensions.blur-my-shell* ]] || continue
+    [[ -z "$schema" || -z "$key" ]] && continue
+    if [[ -n "$dir" ]]; then
+      if [[ -n "$value" ]]; then
+        GSETTINGS_SCHEMA_DIR="$dir" gsettings set "$schema" "$key" "$value" \
+          2>/dev/null || GSETTINGS_SCHEMA_DIR="$dir" gsettings reset "$schema" "$key" 2>/dev/null || true
+      else
+        GSETTINGS_SCHEMA_DIR="$dir" gsettings reset "$schema" "$key" 2>/dev/null || true
+      fi
+    else
+      if [[ -n "$value" ]]; then
+        gsettings set "$schema" "$key" "$value" 2>/dev/null || \
+          gsettings reset "$schema" "$key" 2>/dev/null || true
+      else
+        gsettings reset "$schema" "$key" 2>/dev/null || true
+      fi
+    fi
+  done < "$STATE/settings-prev.txt"
 }
 
 enable_user_theme() {
@@ -1114,8 +1193,13 @@ if [[ "$BLUR" == 1 ]]; then
   install_blur_my_shell || true
   configure_blur_my_shell || true
   enable_extension_uuid "$BMS_UUID" >/dev/null 2>&1 || true
-elif [[ -f "$STATE/bms-prev.json" ]]; then
-  gnome-extensions disable "$BMS_UUID" >/dev/null 2>&1 || true
+  # Ownership marker (not bms-prev.json, which is permanent): only a
+  # ThemeDeck-owned BMS may be disabled by a later blur-off apply.
+  printf 'managed\n' > "$STATE/bms-managed" 2>/dev/null || true
+elif [[ -f "$STATE/bms-managed" ]]; then
+  restore_bms_settings
+  disable_extension_uuid "$BMS_UUID" >/dev/null 2>&1 || true
+  rm -f "$STATE/bms-managed" 2>/dev/null || true
 fi
 # Generating the icon set is the slowest render step; skip it entirely
 # when the icons component is not selected. Guarded: a partially updated

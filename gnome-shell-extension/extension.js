@@ -22,6 +22,11 @@ const RESTORE_MARKER = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck
 // First-takeover snapshot of the user's own Blur my Shell keys, so turning
 // theme-blur off restores them instead of leaving ThemeDeck's values.
 const BMS_PREV_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'bms-prev.json']);
+// Ownership marker for BMS: written while ThemeDeck blur is on, cleared
+// when it goes off. A CLI reapply must only disable BMS when this marker
+// exists; bms-prev.json alone is permanent and would disable a BMS the
+// user re-enabled independently.
+const BMS_MANAGED_MARKER = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'bms-managed']);
 const BMS_PIPELINE_ID = 'pipeline_themedeck';
 const BMS_OWNED_KEYS = {
     panel: ['blur', 'pipeline', 'pipeline-auto-mode', 'override-background'],
@@ -1570,6 +1575,20 @@ export default class ThemeDeckExtension extends Extension {
         }
     }
 
+    _setBmsManagedMarker(managed) {
+        try {
+            const file = Gio.File.new_for_path(BMS_MANAGED_MARKER);
+            if (managed) {
+                if (!file.query_exists(null))
+                    writeJsonAtomic(BMS_MANAGED_MARKER, { at: Date.now() });
+            } else if (file.query_exists(null)) {
+                file.delete(null);
+            }
+        } catch (e) {
+            /* best effort: marker only guards CLI applies */
+        }
+    }
+
     // ThemeDeck blur on/off tracks BMS presence: blur on enables
     // Blur my Shell, blur off disables it again -- but only when
     // ThemeDeck enabled it (_bmsManaged), so a BMS the user runs
@@ -1589,7 +1608,13 @@ export default class ThemeDeckExtension extends Extension {
         } catch (e) { /* settings unavailable: try the call anyway */ }
         try {
             Gio.DBus.session.call(
-                'org.gnome.Shell', '/org/gnome/Shell/Extensions',
+                // EnableExtension/DisableExtension live on the
+                // /org/gnome/Shell object (interface
+                // org.gnome.Shell.Extensions), NOT on
+                // /org/gnome/Shell/Extensions, which is only a child
+                // node for GSConnect. Verified with gdbus: the wrong
+                // path returned UnknownMethod.
+                'org.gnome.Shell', '/org/gnome/Shell',
                 'org.gnome.Shell.Extensions',
                 enabled ? 'EnableExtension' : 'DisableExtension',
                 GLib.Variant.new('(s)', [UUID]), null,
@@ -1634,6 +1659,10 @@ export default class ThemeDeckExtension extends Extension {
                     this._syncBmsExtensionEnabled(false);
                     this._bmsManaged = false;
                 }
+                // Blur is off: ThemeDeck is not managing BMS any more,
+                // whoever enabled it. Clear the marker so a later CLI
+                // reapply does not disable a standalone BMS.
+                this._setBmsManagedMarker(false);
                 return;
             }
             this._captureBmsPrev(bms);
@@ -1730,6 +1759,7 @@ export default class ThemeDeckExtension extends Extension {
             // in an earlier session), this re-enables it; the flag
             // remembers to disable it again when blur goes off.
             this._bmsManaged = true;
+            this._setBmsManagedMarker(true);
             this._syncBmsExtensionEnabled(true);
         } catch (e) {
             /* BMS settings gone mid-flight */
@@ -2789,7 +2819,8 @@ export default class ThemeDeckExtension extends Extension {
         // must never be able to throw with _busy stuck true.
         const env = GLib.get_environ().filter(v =>
             !v.startsWith('THEMEDECK_APPLY=') && !v.startsWith('THEMEDECK_BLUR=') &&
-            !v.startsWith('THEMEDECK_BLUR_INTENSITY='));
+            !v.startsWith('THEMEDECK_BLUR_INTENSITY=') &&
+            !v.startsWith('THEMEDECK_APP_BLUR_STATIC='));
         let selected = null;
         try {
             selected = writeApplySelection(this._prefs);
@@ -2830,6 +2861,8 @@ export default class ThemeDeckExtension extends Extension {
             (prefBool(this._prefs, 'theme-blur', false) ? '1' : '0'));
         env.push('THEMEDECK_BLUR_INTENSITY=' +
             String(prefDouble(this._prefs, 'blur-intensity', 0.5)));
+        env.push('THEMEDECK_APP_BLUR_STATIC=' +
+            (prefBool(this._prefs, 'application-blur-static', false) ? '1' : '0'));
         // selectedList null (no GSettings, no apply.json): omit the variable
         // entirely; install.sh then falls back to apply.json, which is the
         // documented behaviour for that case.

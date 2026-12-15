@@ -2168,8 +2168,13 @@ def main():
                 "window.background,\nwindow.background.csd,\n"
                 "window.background.solid-csd,\nwindow.adw-window,\n"
                 ".adw-window,\n.adw-preferences-window {\n"
-                f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_alpha * 100))}%, transparent);\n"
-                f"  backdrop-filter: blur({_brad}px) saturate({_bsat}%);\n}}\n"
+                f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_alpha * 100))}%, transparent);\n}}\n"
+                # No backdrop-filter on the window itself: a full-window
+                # blur region is recomputed on every repaint (terminal
+                # output, cursor blink, scrolling) and pegged a core on
+                # llvmpipe/VMs. The real Shell/window backdrop blur comes
+                # from Blur my Shell; below, only popovers/dialogs get a
+                # CSS backdrop-filter of their own.
                 "headerbar,\n.adw-header-bar {\n"
                 f"  background-color: color-mix(in srgb, @headerbar_bg_color {int(round(_alpha * 100))}%, transparent);\n}}\n"
                 ".navigation-sidebar,\n.sidebar {\n"
