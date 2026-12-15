@@ -1949,6 +1949,16 @@ print("\t".join([bg, fg, curbg, bg, pal_str]))
 PY
 )"
       IFS=$'\t' read -r _gtbg _gtfg _gtcurbg _gtcurfg _gtpal <<< "$_gtcols"
+      # Text colour matches the other apps: use the renderer's
+      # semantic theme_fg_color from the generated GTK CSS instead
+      # of the raw palette Foreground (muted by palette design, e.g.
+      # Everforest Light #6E6758). ANSI palette colours stay the
+      # palette's own; cursor follows the same foreground.
+      _gtcssfg="$(python3 -c 'import re,sys; m=re.search(r"@define-color theme_fg_color (#[0-9A-Fa-f]{6});", open(sys.argv[1]).read()); print(m.group(1) if m else "")' "$STAGE/gtk-4.0/gtk.css" 2>/dev/null)"
+      if [[ -n "$_gtcssfg" ]]; then
+        _gtfg="$_gtcssfg"
+        _gtcurbg="$_gtcssfg"
+      fi
       _gtkeys="use-theme-colors foreground-color background-color cursor-foreground-color cursor-background-color cursor-colors-set bold-color-same-as-fg palette use-transparent-background background-transparency-percent"
       if [[ ! -s "$STATE/gnome-terminal-prev.txt" ]]; then
         : > "$STATE/gnome-terminal-prev.txt"
@@ -2001,7 +2011,7 @@ PY
           fi
         done < "$STATE/gnome-terminal-prev.txt"
       fi
-      unset _gtcols _gtbg _gtfg _gtcurbg _gtcurfg _gtpal _gtkeys _op _tp
+      unset _gtcols _gtbg _gtfg _gtcurbg _gtcurfg _gtpal _gtkeys _op _tp _gtcssfg
     else
       warn "palette $TERMINAL is missing for GNOME Terminal ($PSRC)"
     fi
