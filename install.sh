@@ -618,6 +618,32 @@ configure_blur_my_shell() {
   _bms_set "$S.applications" blur true
   _bms_set "$S.applications" static-blur "$app_static"
   _bms_set "$S.applications" dynamic-opacity false
+  # Browsers/web apps stay out of applications blur: they paint opaque
+  # web content, so BMS blur would only fade it via window opacity.
+  # Merged with the user's existing blacklist (_bms_set snapshots the
+  # original to settings-prev.txt before setting).
+  _bms_blacklist="$(python3 - "$dir/schemas" <<'PY'
+import ast, os, subprocess, sys
+extra = ["*brave*", "*chrom*", "*firefox*", "*epiphany*", "*vivaldi*",
+         "*opera*", "*edge*", "*code*", "*codium*", "*discord*",
+         "*slack*", "*spotify*", "*obsidian*", "*notion*", "*teams*",
+         "*zoom*"]
+env = dict(os.environ, GSETTINGS_SCHEMA_DIR=sys.argv[1])
+try:
+    raw = subprocess.check_output(
+        ["gsettings", "get",
+         "org.gnome.shell.extensions.blur-my-shell.applications",
+         "blacklist"], env=env, text=True).strip()
+    cur = ast.literal_eval(raw) if raw.startswith("[") else []
+except Exception:
+    cur = []
+for _p in extra:
+    if _p not in cur:
+        cur.append(_p)
+print("[" + ", ".join(repr(_x) for _x in cur) + "]")
+PY
+)"
+  _bms_set "$S.applications" blacklist "$_bms_blacklist"
   _bms_set "$S.applications" blur-menus true
   _bms_set "$S.applications" opacity "$opacity"
   if [[ $has_pipes -eq 1 ]]; then

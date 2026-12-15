@@ -40,7 +40,8 @@ const BMS_OWNED_KEYS = {
     'dash-to-dock': ['blur', 'pipeline', 'pipeline-auto-mode',
         'override-background'],
     applications: ['blur', 'pipeline', 'pipeline-auto-mode', 'enable-all',
-        'static-blur', 'blur-menus', 'opacity', 'dynamic-opacity'],
+        'static-blur', 'blur-menus', 'opacity', 'dynamic-opacity',
+        'blacklist'],
     // Every other BMS-blurred element gets the same ThemeDeck pipeline
     // from here too (no element keeps BMS's default pipeline/radius).
     overview: ['blur', 'pipeline', 'pipeline-auto-mode'],
@@ -50,6 +51,15 @@ const BMS_OWNED_KEYS = {
     'coverflow-alt-tab': ['blur', 'pipeline', 'pipeline-auto-mode'],
     screenshot: ['blur', 'pipeline', 'pipeline-auto-mode'],
 };
+// Browsers/web apps excluded from applications blur (merged into the
+// user's BMS blacklist while ThemeDeck blur is on). Patterns are
+// case-insensitive full-match wildcards against wm_class/app_id.
+const TD_WEB_BLACKLIST = [
+    '*brave*', '*chrom*', '*firefox*', '*epiphany*', '*vivaldi*',
+    '*opera*', '*edge*', '*code*', '*codium*', '*discord*',
+    '*slack*', '*spotify*', '*obsidian*', '*notion*', '*teams*',
+    '*zoom*',
+];
 // Where a Blur my Shell install may live, in preference order. Mirrors the
 // search install.sh uses for User Themes.
 const BMS_SCHEMA_DIRS = [
@@ -1621,6 +1631,8 @@ export default class ThemeDeckExtension extends Extension {
         // int -> uint -> double.
         if (typeof value === 'boolean') {
             st.set_boolean(key, value);
+        } else if (Array.isArray(value)) {
+            st.set_strv(key, value);
         } else if (typeof value === 'string') {
             st.set_string(key, value);
         } else if (typeof value === 'number') {
@@ -1895,6 +1907,23 @@ export default class ThemeDeckExtension extends Extension {
                 // blurred, which defeats the per-window opacity mirror
                 // below. Off applies blur+opacity uniformly.
                 set(apps, 'dynamic-opacity', false);
+                // Browsers/web apps (Chromium/Electron/Firefox-class
+                // windows) paint opaque web content: BMS blur behind
+                // them only fades the content via window opacity,
+                // with no glass benefit. Keep them off applications
+                // blur, merged into the user's own blacklist (the
+                // original list was captured above, so blur-off
+                // restores it).
+                try {
+                    const current = apps.get_strv('blacklist');
+                    const merged = [...current];
+                    for (const pattern of TD_WEB_BLACKLIST) {
+                        if (!merged.includes(pattern))
+                            merged.push(pattern);
+                    }
+                    if (merged.length !== current.length)
+                        set(apps, 'blacklist', merged);
+                } catch (e) { /* blacklist unavailable */ }
                 set(apps, 'blur-menus', true);
                 // Opacity tracks the window alpha the renderer bakes
                 // into GTK (0.65 + 0.35*i, floored at the 82% anchor:
