@@ -330,6 +330,19 @@ if [[ -z "$ONLY" || ",$ONLY," == *,extension,* ]]; then
 fi
 if [[ $KEEP_STATE -eq 0 && -z "$ONLY" ]]; then
   rm -rf "$HOME/.local/share/gnome-shell/extensions/themedeck@local"
+  # System-wide copy (--system-extension install): remove with sudo
+  # when possible, otherwise tell the user the exact command.
+  _ext_sys="${THEMEDECK_SYSTEM_EXT_DIR:-/usr/share/gnome-shell/extensions}/themedeck@local"
+  if [[ -d "$_ext_sys" ]]; then
+    if sudo -n rm -rf "$_ext_sys" 2>/dev/null; then
+      :
+    elif [[ -t 0 ]] && sudo rm -rf "$_ext_sys"; then
+      :
+    else
+      printf '[!] could not remove the system-wide extension; run: sudo rm -rf %s\n' "$_ext_sys" >&2
+    fi
+  fi
+  unset _ext_sys
 fi
 if [[ -z "$ONLY" || ",$ONLY," == *,opencode,* || ",$ONLY," == *,opencode-desktop,* ]]; then
   rm -rf "$HOME/.config/opencode/plugins/themedeck-desktop"

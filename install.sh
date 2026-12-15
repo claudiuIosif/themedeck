@@ -172,6 +172,7 @@ PY
   echo "  ./install.sh --wallpaper PATH|URI    derive colors from a wallpaper image"
   echo "  ./install.sh --tint 0.0..1.0         wallpaper colour strength slider (default 0.5 = original, 1 = double)"
   echo "  ./install.sh --no-install-deps       do not auto-install missing system dependencies"
+  echo "  ./install.sh --system-extension      install the picker extension system-wide (sudo; not 'in development')"
   echo "  ./install.sh --set-gnome-accent      also write the derived accent to GNOME accent-color (default: only with --wallpaper)"
   echo "  ./install.sh --no-set-gnome-accent   never write GNOME accent-color; keep the user's accent"
   echo "  ./install.sh --no-extension          skip the Shell picker extension (installed by default)"
@@ -253,6 +254,12 @@ _pkg_install_cmd() { # manager, packages... -> full command (no sudo)
     pacman) printf 'pacman -S --needed --noconfirm %s' "$*" ;;
     zypper) printf 'zypper --non-interactive install %s' "$*" ;;
   esac
+}
+
+# Passwordless sudo when available, interactive sudo on a TTY only.
+_sudo() {
+  sudo -n "$@" 2>/dev/null && return 0
+  [[ -t 0 ]] && sudo "$@"
 }
 
 # ensure_packages required|optional pkg...  (package lists are our own
@@ -556,12 +563,29 @@ configure_blur_my_shell() {
   else
     _bms_set "$S.popup" sigma "$sigma"
   fi
-  # Application windows: static (wallpaper) blur behind every
-  # window, ThemeDeck CSS tint on top; opacity tracks the window
-  # alpha the renderer bakes into GTK (1 - 0.35*i).
+  # Application windows: dynamic (real backdrop) blur behind every
+  # window by default, ThemeDeck CSS tint on top; opacity tracks
+  # the window alpha the renderer bakes into GTK (1 - 0.35*i).
+  # Static blur only when the application-blur-static pref asks for
+  # it: its monitor-sized wallpaper snapshot, inverse-compensated
+  # per allocation, visibly swims behind the window during
+  # raise/open/focus animations (the snapshot texture is resampled
+  # at fractional inverse scales and its clip rounds to whole
+  # pixels), while dynamic sizes its actor to the frame itself.
+  # dynamic-opacity off: with it on (BMS default) the focused
+  # window gets no blur actor and opacity 255, so the app in use
+  # always reads opaque.
+  local app_static=false _as=""
+  if [[ -n "${THEMEDECK_APP_BLUR_STATIC:-}" ]]; then
+    _as="$THEMEDECK_APP_BLUR_STATIC"
+  elif command -v dconf >/dev/null 2>&1; then
+    _as="$(dconf read /org/gnome/shell/extensions/themedeck/application-blur-static 2>/dev/null || true)"
+  fi
+  [[ "$_as" == 1 || "$_as" == true ]] && app_static=true
   _bms_set "$S.applications" enable-all true
   _bms_set "$S.applications" blur true
-  _bms_set "$S.applications" static-blur true
+  _bms_set "$S.applications" static-blur "$app_static"
+  _bms_set "$S.applications" dynamic-opacity false
   _bms_set "$S.applications" blur-menus true
   _bms_set "$S.applications" opacity "$opacity"
   if [[ $has_pipes -eq 1 ]]; then
@@ -913,6 +937,10 @@ WITH_EXTENSION=1
 AUTO_INSTALL_USER_THEME=1
 RESTART_APPS=0
 SET_GNOME_ACCENT=""
+SYSTEM_EXTENSION=0
+# System-wide extension root (type SYSTEM in the Shell, so the
+# Extensions app does not file ThemeDeck under "in development").
+EXT_SYS_ROOT="${THEMEDECK_SYSTEM_EXT_DIR:-/usr/share/gnome-shell/extensions}"
 RESTORE_SKIPPED=1
 ASK_ALL=0
 ASK_NONE=0
@@ -953,6 +981,7 @@ while [[ $# -gt 0 ]]; do
     --no-restart-apps) RESTART_APPS=0; shift ;;
     --no-restore-skipped) RESTORE_SKIPPED=0; shift ;;
     --no-install-deps) SKIP_DEPS_INSTALL=1; shift ;;
+    --system-extension) SYSTEM_EXTENSION=1; shift ;;
     --set-gnome-accent)    SET_GNOME_ACCENT=1; shift ;;
     --no-set-gnome-accent) SET_GNOME_ACCENT=0; shift ;;
     --yes-all|-y|--yes|--skip-questions)  ASK_ALL=1; shift ;;
@@ -1054,6 +1083,7 @@ if [[ -z "$BLUR" || -z "$BLUR_INTENSITY" ]]; then
   fi
   if [[ -z "$BLUR" || -z "$BLUR_INTENSITY" ]]; then
     _td_schema="$HOME/.local/share/gnome-shell/extensions/themedeck@local/schemas"
+    [[ -d "$_td_schema" ]] || _td_schema="$EXT_SYS_ROOT/themedeck@local/schemas"
     if [[ -d "$_td_schema" ]]; then
       if [[ -z "$BLUR" ]]; then
         _b="$(GSETTINGS_SCHEMA_DIR="$_td_schema" gsettings get \
@@ -1827,23 +1857,51 @@ fi
 ###############################################################################
 if [[ $WITH_EXTENSION -eq 1 ]]; then
   log "15/16  GNOME Shell picker extension"
-  EXT_DST="$HOME/.local/share/gnome-shell/extensions/themedeck@local"
+  EXT_DST_USER="$HOME/.local/share/gnome-shell/extensions/themedeck@local"
+  EXT_DST_SYS="$EXT_SYS_ROOT/themedeck@local"
+  # System-wide once requested (or once a system copy exists): the
+  # Shell types it SYSTEM then, instead of filing it under
+  # "in development" with the per-user extensions. Sticky by design:
+  # mixing copies would shadow the system one with a per-user copy.
+  EXT_DST="$EXT_DST_USER"
+  _ext_sudo=0
+  if [[ $SYSTEM_EXTENSION -eq 1 || -d "$EXT_DST_SYS" ]]; then
+    EXT_DST="$EXT_DST_SYS"
+    _ext_sudo=1
+  fi
   # Always sync files: the running Shell needs the new JS/schema even when
   # the user unchecked "ThemeDeck extension" in the component list.
+  _ext_synced=0
   if [[ -d "$EXT_DST" ]] && diff -qr "$ROOT/gnome-shell-extension" "$EXT_DST" >/dev/null 2>&1; then
     log "15/16  GNOME Shell picker extension (already up to date)"
-  else
+    _ext_synced=1
+  elif [[ $_ext_sudo -eq 1 ]]; then
     # Never back this directory up. uninstall.sh restores manifest backups,
     # so a backup of our own extension would silently revert the picker to an
     # older build every time the extension is disabled (including on logout).
+    if _sudo rm -rf "$EXT_DST" && _sudo mkdir -p "$(dirname "$EXT_DST")" && \
+       _sudo cp -a "$ROOT/gnome-shell-extension/." "$EXT_DST/"; then
+      _ext_synced=1
+    else
+      warn "could not update the system-wide extension (sudo unavailable); keeping the existing copy and NOT shadowing it with a per-user one. Run once from a terminal: sudo ./install.sh --system-extension"
+    fi
+  else
+    # Never back this directory up (see above).
     rm -rf "$EXT_DST"
     mkdir -p "$EXT_DST"
     cp -a "$ROOT/gnome-shell-extension/." "$EXT_DST/"
+    _ext_synced=1
   fi
-  if command -v glib-compile-schemas >/dev/null 2>&1 && [[ -d "$EXT_DST/schemas" ]]; then
-    glib-compile-schemas "$EXT_DST/schemas" >/dev/null 2>&1 || \
-      warn "could not compile extension settings schema"
+  if [[ $_ext_synced -eq 1 ]] && command -v glib-compile-schemas >/dev/null 2>&1 && [[ -d "$EXT_DST/schemas" ]]; then
+    if [[ $_ext_sudo -eq 1 ]]; then
+      _sudo glib-compile-schemas "$EXT_DST/schemas" >/dev/null 2>&1 || \
+        warn "could not compile extension settings schema"
+    else
+      glib-compile-schemas "$EXT_DST/schemas" >/dev/null 2>&1 || \
+        warn "could not compile extension settings schema"
+    fi
   fi
+  unset EXT_DST_USER EXT_DST_SYS _ext_sudo _ext_synced
   if component_enabled extension; then
     # Activate the extension itself: live when the running Shell already
     # knows it, otherwise queued in enabled-extensions for this login

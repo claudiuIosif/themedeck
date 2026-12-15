@@ -2160,7 +2160,14 @@ def main():
                   encoding="utf-8") as handle:
             handle.write(
                 "\n/* ThemeDeck coloured blur (opt-in) */\n"
-                "window.background,\nwindow.background.csd {\n"
+                # solid-csd/adw-window selectors included explicitly: the
+                # solid surface rule earlier in this file uses them, and
+                # listing them here (appended last) guarantees the blur
+                # rule wins for libadwaita windows too, regardless of
+                # how specificity ties shake out.
+                "window.background,\nwindow.background.csd,\n"
+                "window.background.solid-csd,\nwindow.adw-window,\n"
+                ".adw-window,\n.adw-preferences-window {\n"
                 f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_alpha * 100))}%, transparent);\n"
                 f"  backdrop-filter: blur({_brad}px) saturate({_bsat}%);\n}}\n"
                 "headerbar,\n.adw-header-bar {\n"
@@ -2183,6 +2190,29 @@ def main():
         else:
             _blur_rgb = (30, 34, 41)
         _r, _g, _b = _blur_rgb
+        # GTK3 user CSS gets the same translucency via rgba(): GTK3 has
+        # neither color-mix nor backdrop-filter, but it does honour
+        # alpha, and Blur my Shell's static application blur (a blurred
+        # wallpaper snapshot behind the window) shows through it. Without
+        # this, the GTK3 template's solid window/headerbar colours made
+        # every GTK3 app fully opaque while GTK4 apps went translucent
+        # -- inconsistent blur across otherwise identical windows. The
+        # selectors mirror the template's solid rules exactly, and this
+        # block is appended after them, so it wins on order.
+        _hb_rgb = parse_hex(_hb) if _hb else _blur_rgb
+        _gtk3_blur = (
+            "\n/* ThemeDeck coloured blur (opt-in) */\n"
+            "window,\nwindow.background,\n.background,\nwindow.csd,\n"
+            "window.solid-csd,\n.hdy-window,\n.adw-window {\n"
+            f"  background-color: rgba({_r},{_g},{_b},{_alpha:.2f});\n}}\n"
+            "headerbar,\nheaderbar.titlebar,\n.titlebar,\n"
+            "window.csd > headerbar,\nwindow.csd > .titlebar {\n"
+            f"  background-color: rgba({_hb_rgb[0]},{_hb_rgb[1]},"
+            f"{_hb_rgb[2]},{_alpha:.2f});\n}}\n")
+        for _rel in (os.path.join(out, "gtk-3.0", "gtk.css"),
+                     os.path.join(out, "theme", "gtk-3.0", "gtk.css")):
+            with open(_rel, "a", encoding="utf-8") as handle:
+                handle.write(_gtk3_blur)
         # NOTE: the Ptyxis viewport is deliberately NOT made
         # translucent via an 8-digit alpha in the palette Background:
         # Ptyxis rejects/falls back on such palettes and the terminal
@@ -2205,9 +2235,18 @@ def main():
         _panel_rules = (
             "#panel",
         )
+        # NOTE: .calendar and .datemenu-today-button are deliberately
+        # NOT in this list. They are inner containers of the datemenu
+        # popover (the date header button and the calendar grid), not
+        # surfaces: giving them a background recreates the card frames
+        # around the date/month selector/calendar that stock GNOME
+        # Shell deliberately keeps transparent (flat on the popover
+        # surface, which .popup-menu-content above already tints).
+        # The boxed rows below the calendar (.events-button,
+        # .world-clocks-button, .weather-button) stay, matching stock.
         _menu_rules = (
             ".popup-menu-content", ".quick-settings", ".quick-toggle:not(:checked)",
-            ".message", ".calendar", ".datemenu-today-button",
+            ".message",
             ".weather-button", ".world-clocks-button", ".events-button",
             ".modal-dialog", ".app-folder-dialog", "#overviewGroup",
         )

@@ -31,7 +31,7 @@ const BMS_OWNED_KEYS = {
     'dash-to-dock': ['blur', 'pipeline', 'pipeline-auto-mode',
         'override-background'],
     applications: ['blur', 'pipeline', 'pipeline-auto-mode', 'enable-all',
-        'static-blur', 'blur-menus', 'opacity'],
+        'static-blur', 'blur-menus', 'opacity', 'dynamic-opacity'],
 };
 // Where a Blur my Shell install may live, in preference order. Mirrors the
 // search install.sh uses for User Themes.
@@ -245,6 +245,28 @@ function prefSetString(settings, key, value) {
             settings.set_string(key, value);
     } catch (e) {
         /* older schema */
+    }
+}
+
+// Actor-lifecycle helpers. A disposed GObject in GJS throws on most
+// accesses, but handing a disposed/stale actor to Clutter (insert, add,
+// show) can segfault Mutter before JS ever sees an exception: the C
+// actor may already be half-destroyed. So: never reuse an actor across
+// builds, null every actor reference before destroying anything, and
+// funnel every reparent/insert through _safeInsert below.
+function safeDestroy(obj) {
+    try {
+        obj?.destroy?.();
+    } catch (e) {
+        /* already disposed */
+    }
+}
+
+function safeRemoveFromParent(actor) {
+    try {
+        actor?.get_parent()?.remove_child(actor);
+    } catch (e) {
+        /* already disposed */
     }
 }
 
@@ -557,6 +579,31 @@ export default class ThemeDeckExtension extends Extension {
             this._prefs = null;
         }
         this._enableGen = (this._enableGen || 0) + 1;
+        // Defence in depth: never let a previous enable()/disable() cycle
+        // leak actor references into this one. Reusing a destroyed actor
+        // from a dead indicator is exactly what segfaulted the Shell in
+        // clutter_actor_show/map (the _blur* refs were not nulled in
+        // disable(), so the first _buildMenu() after a re-enable touched
+        // the old indicator's disposed rows).
+        this._disposed = false;
+        this._buildingMenu = false;
+        this._buildMenuQueued = false;
+        this._buildMenuIdleId = 0;
+        this._themeItems = [];
+        this._wallpaperSwitch = null;
+        this._accentFwSwitch = null;
+        this._blurSwitch = null;
+        this._staticBlurSwitch = null;
+        this._accentRowActor = null;
+        this._settingsRowActor = null;
+        this._tintRowActor = null;
+        this._tintSlider = null;
+        this._tintSliderPct = null;
+        this._blurRowActor = null;
+        this._blurSlider = null;
+        this._blurSliderPct = null;
+        this._fixedSearchItem = null;
+        this._searchEntry = null;
         // A session logout also disables every extension. Remember whether the
         // session is shutting down so disable() does not undo the theme (which
         // used to disable the extension and revert it on the next login).
@@ -703,9 +750,14 @@ export default class ThemeDeckExtension extends Extension {
             this._accentFwId =
                 this._prefs?.settings_schema.has_key('accent-from-wallpaper')
                     ? this._prefs.connect('changed::accent-from-wallpaper', () => {
-                        if (this._accentFwSwitch)
-                            this._accentFwSwitch.state =
-                                accentFromWallpaper(this._prefs);
+                        if (this._accentFwSwitch) {
+                            try {
+                                this._accentFwSwitch.state =
+                                    accentFromWallpaper(this._prefs);
+                            } catch (e) {
+                                this._accentFwSwitch = null; // stale/disposed
+                            }
+                        }
                         if (!this._indicator)
                             return;
                         // Suppressed when the toggle comes from a manual
@@ -741,9 +793,15 @@ export default class ThemeDeckExtension extends Extension {
                         // force one restyle pass so the blur variant flips
                         // without waiting for the next hover or rebuild.
                         for (const e of this._themeItems || []) {
+                            if (!e || e._dead)
+                                continue;
                             e._styleKey = null;
-                            this._styleItem(e, e.item.hover ? 'hover'
-                                : e.item.active ? 'active' : 'normal');
+                            try {
+                                this._styleItem(e, e.item.hover ? 'hover'
+                                    : e.item.active ? 'active' : 'normal');
+                            } catch (err) {
+                                e._dead = true; // disposed row: never touch again
+                            }
                         }
                         if (this._wallpaperMode)
                             this._applyWallpaper();
@@ -793,6 +851,29 @@ export default class ThemeDeckExtension extends Extension {
                     : 0;
         } catch (e) {
             this._blurIntensityId = 0;
+        }
+        try {
+            this._appBlurStaticId =
+                this._prefs?.settings_schema.has_key('application-blur-static')
+                    ? this._prefs.connect('changed::application-blur-static', () => {
+                        if (this._staticBlurSwitch) {
+                            try {
+                                this._staticBlurSwitch.state =
+                                    prefBool(this._prefs,
+                                        'application-blur-static', false);
+                            } catch (e) {
+                                this._staticBlurSwitch = null; // stale/disposed
+                            }
+                        }
+                        if (!this._indicator)
+                            return;
+                        // BMS recreates application blur actors on this
+                        // key's change, so the mode switches live.
+                        this._syncBlur();
+                    })
+                    : 0;
+        } catch (e) {
+            this._appBlurStaticId = 0;
         }
         try {
             this._hideIconId = this._prefs?.connect('changed::hide-icon', () =>
@@ -924,7 +1005,12 @@ export default class ThemeDeckExtension extends Extension {
                     isLightMode(this._accentSettings) !== this._lastLightMode) {
                     if (state)
                         this._current = state;
-                    this._buildMenu();
+                    // Never rebuild synchronously inside open-state-changed:
+                    // the menu is mid-show()/map() on the C side at this
+                    // point, and destroying/reinserting its actors from
+                    // here is what segfaulted Mutter. Defer to idle, once
+                    // the open stack has unwound and mapping has finished.
+                    this._scheduleBuildMenu();
                 }
             });
 
@@ -990,6 +1076,31 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _makeScrollable() {
+        // Reparenting menu.box halfway and then throwing would leave the
+        // popup with no content box at all. On any failure, put the box
+        // back where the stock PopupMenu expects it and forget the
+        // scroll/wrapper pieces (the menu then behaves as a plain,
+        // non-scrollable stock menu instead of a broken one).
+        try {
+            this._makeScrollableInner();
+        } catch (e) {
+            try {
+                const menu = this._indicator?.menu;
+                const bin = menu?._boxPointer?.bin || menu?.box?.get_parent();
+                if (menu?.box && bin && menu.box.get_parent() !== bin &&
+                    bin.get_child() !== menu.box)
+                    bin.set_child(menu.box);
+                if (menu) {
+                    menu._themeScroll = null;
+                    menu._themeWrapper = null;
+                }
+            } catch (e2) {
+                /* best effort: the stock menu may already be intact */
+            }
+        }
+    }
+
+    _makeScrollableInner() {
         const menu = this._indicator.menu;
         const bin = menu._boxPointer?.bin || menu.box?.get_parent();
         if (!bin || menu._themeScroll || bin === menu.box)
@@ -1048,6 +1159,28 @@ export default class ThemeDeckExtension extends Extension {
     disable() {
         // Invalidate every idle/timeout closure captured during enable().
         this._enableGen = (this._enableGen || 0) + 1;
+        // From here on, no callback may touch an actor: indicator.destroy()
+        // below disposes the whole tree, and hover/settings/idle handlers
+        // firing mid-teardown were a direct path to the Shell segfault.
+        this._disposed = true;
+        this._buildingMenu = false;
+        this._buildMenuQueued = false;
+        if (this._buildMenuIdleId) {
+            try {
+                GLib.source_remove(this._buildMenuIdleId);
+            } catch (e) {
+                /* already gone */
+            }
+            this._buildMenuIdleId = 0;
+        }
+        for (const entry of this._themeItems || []) {
+            try {
+                entry._dead = true;
+            } catch (e) {
+                /* already gone */
+            }
+        }
+        this._themeItems = [];
         for (const field of ['_restoreIdleId', '_markerIdleId', '_markerRetryId',
                              '_applyingWatchdog', '_installWatchdog']) {
             if (this[field]) {
@@ -1143,10 +1276,14 @@ export default class ThemeDeckExtension extends Extension {
         }
         if (this._indicator) {
             if (this._menuOpenId) {
-                this._indicator.menu.disconnect(this._menuOpenId);
+                try {
+                    this._indicator.menu.disconnect(this._menuOpenId);
+                } catch (e) {
+                    /* menu already gone */
+                }
                 this._menuOpenId = 0;
             }
-            this._indicator.destroy();
+            safeDestroy(this._indicator);
             this._indicator = null;
         }
         if (this._wallpaperPrefId) {
@@ -1168,6 +1305,10 @@ export default class ThemeDeckExtension extends Extension {
         if (this._blurIntensityId) {
             this._prefs?.disconnect(this._blurIntensityId);
             this._blurIntensityId = 0;
+        }
+        if (this._appBlurStaticId) {
+            this._prefs?.disconnect(this._appBlurStaticId);
+            this._appBlurStaticId = 0;
         }
         if (this._blurTimer) {
             GLib.source_remove(this._blurTimer);
@@ -1212,11 +1353,18 @@ export default class ThemeDeckExtension extends Extension {
         // during lock/suspend and leaves the extension in ERROR state.
         this._wallpaperSwitch = null;
         this._accentFwSwitch = null;
+        this._blurSwitch = null;
         this._accentRowActor = null;
         this._settingsRowActor = null;
         this._tintSlider = null;
         this._tintSliderPct = null;
         this._tintRowActor = null;
+        this._staticBlurSwitch = null;
+        // These were missing here: the next enable() reused the destroyed
+        // rows/slider of the dead indicator (see enable()).
+        this._blurSlider = null;
+        this._blurSliderPct = null;
+        this._blurRowActor = null;
         this._styleChangedId = 0;
         this._wallpaperChangedId = 0;
         this._wallpaperDarkChangedId = 0;
@@ -1363,6 +1511,32 @@ export default class ThemeDeckExtension extends Extension {
             } catch (e) {
                 prev = {};
             }
+        } else {
+            // The snapshot predates a newly-owned key (e.g.
+            // dynamic-opacity): capture just the missing keys so
+            // turning blur off restores the user's original value
+            // instead of leaving ours behind.
+            try {
+                let changed = false;
+                for (const [comp, keys] of Object.entries(BMS_OWNED_KEYS)) {
+                    const st = bms[comp];
+                    if (!st)
+                        continue;
+                    if (!prev[comp] || typeof prev[comp] !== 'object')
+                        prev[comp] = {};
+                    for (const key of keys) {
+                        if (!(key in prev[comp]) &&
+                            st.settings_schema.has_key(key)) {
+                            prev[comp][key] = st.get_value(key).deep_unpack();
+                            changed = true;
+                        }
+                    }
+                }
+                if (changed)
+                    writeJsonAtomic(BMS_PREV_STATE, prev);
+            } catch (e) {
+                /* keep the snapshot as-is */
+            }
         }
         this._bmsPrev = prev;
         return prev;
@@ -1466,7 +1640,29 @@ export default class ThemeDeckExtension extends Extension {
             const apps = bms.applications;
             if (apps) {
                 set(apps, 'enable-all', true);
-                set(apps, 'static-blur', true);
+                // Static vs dynamic per the 'application-blur-static'
+                // pref (default dynamic): BMS's static mode places a
+                // monitor-sized wallpaper snapshot behind the window
+                // and inverse-compensates the window actor's
+                // scale/translation on every allocation to keep it
+                // aligned -- in practice that compensation lags the
+                // raise/open/focus animations and the backdrop visibly
+                // swims/shifts behind the window (reported as "the
+                // image behind moves when I click an app" on both
+                // Dock clicks and Alt+Tab). Dynamic blur sizes its
+                // actor to the frame itself, so it stays registered.
+                // Cost: a real backdrop-blur pass per repaint instead
+                // of a cached snapshot -- the tradeoff for a still
+                // background, hence opt-in static for weak hardware.
+                set(apps, 'static-blur',
+                    prefBool(this._prefs, 'application-blur-static', false));
+                // dynamic-opacity OFF: with it on (the BMS default),
+                // BMS hides the blur actor and forces opacity 255 on
+                // the FOCUSED window -- i.e. the app in use always
+                // reads fully opaque and only background windows look
+                // blurred, which defeats the per-window opacity mirror
+                // below. Off applies blur+opacity uniformly.
+                set(apps, 'dynamic-opacity', false);
                 set(apps, 'blur-menus', true);
                 // Opacity tracks the window alpha the renderer bakes
                 // into GTK (1 - 0.35*i).
@@ -1491,48 +1687,66 @@ export default class ThemeDeckExtension extends Extension {
             .then(m => {
                 this._ShellSliderCtor = m?.Slider ?? null;
                 if (this._ShellSliderCtor && gen === this._enableGen &&
-                    this._indicator && !this._indicator.menu.isOpen)
-                    this._buildMenu();
+                    !this._disposed && this._indicator)
+                    this._scheduleBuildMenu();
             })
             .catch(() => {
-                this._ShellSliderCtor = null;
+                // A stale import failure must not clear a constructor a
+                // newer enable() already loaded successfully.
+                if (gen === this._enableGen)
+                    this._ShellSliderCtor = null;
             });
     }
 
     _syncIconVisibility() {
-        if (!this._indicator)
+        if (this._disposed || !this._indicator)
             return;
         let hide = false;
         // GSettings is canonical when the key exists; the JSON file is only a
         // fallback for older schemas (it used to outrank GSettings forever).
-        if (this._prefs?.settings_schema.has_key('hide-icon')) {
-            hide = prefBool(this._prefs, 'hide-icon', false);
-        } else {
-            const saved = readJson(HIDE_STATE);
-            hide = typeof saved?.hide === 'boolean' ? saved.hide : false;
-        }
-        const container = this._indicator.container ??
-            this._indicator.actor ?? this._indicator;
         try {
+            if (this._prefs?.settings_schema.has_key('hide-icon')) {
+                hide = prefBool(this._prefs, 'hide-icon', false);
+            } else {
+                const saved = readJson(HIDE_STATE);
+                hide = typeof saved?.hide === 'boolean' ? saved.hide : false;
+            }
+        } catch (e) {
+            hide = false;
+        }
+        // Every actor op is isolated: show()/hide()/style on a stale
+        // indicator must degrade to "icon not updated", never propagate
+        // into a half-updated panel state (or a Clutter map on a dead
+        // hierarchy). The container lookup itself is inside the try:
+        // touching a disposed indicator throws there too.
+        try {
+            const container = this._indicator.container ??
+                this._indicator.actor ?? this._indicator;
             if (hide) {
                 // Remove it from the panel entirely: some Shell versions keep
                 // re-showing a merely hidden container during layout.
-                container.get_parent()?.remove_child(container);
-                delete Main.panel.statusArea?.[this.uuid];
-                this._indicator.hide();
-                container.hide();
-                this._indicator.style = 'width: 0; opacity: 0;';
-            } else {
-                this._indicator.show();
-                container.show();
-                this._indicator.style = '';
-                if (!container.get_parent()) {
+                safeRemoveFromParent(container);
+                try {
                     delete Main.panel.statusArea?.[this.uuid];
-                    Main.panel.addToStatusArea(this.uuid, this._indicator);
-                }
+                } catch (e) { /* panel already changed */ }
+                try { this._indicator.hide(); } catch (e) { /* stale */ }
+                try { container.hide(); } catch (e) { /* stale */ }
+                try { this._indicator.style = 'width: 0; opacity: 0;'; } catch (e) { /* stale */ }
+            } else {
+                // Re-parent into the panel BEFORE showing, so show() maps
+                // a hierarchy that is actually attached to the stage.
+                try {
+                    if (!container.get_parent()) {
+                        delete Main.panel.statusArea?.[this.uuid];
+                        Main.panel.addToStatusArea(this.uuid, this._indicator);
+                    }
+                } catch (e) { /* already in statusArea / stale */ }
+                try { this._indicator.show(); } catch (e) { /* stale */ }
+                try { container.show(); } catch (e) { /* stale */ }
+                try { this._indicator.style = ''; } catch (e) { /* stale */ }
             }
         } catch (e) {
-            logError(e);
+            /* indicator gone: the next enable() recreates it */
         }
     }
 
@@ -1540,34 +1754,132 @@ export default class ThemeDeckExtension extends Extension {
     // ~245 style parses plus file reads on the main loop); the scheme
     // handler sets _themeColorsDirty and the menu-open handler rebuilds.
 
-    _buildMenu() {
-        const menu = this._indicator?.menu;
-        if (!menu)
+    // Detach (if needed) and insert/reparent an actor, swallowing every
+    // disposed-actor error. This is the ONLY way build code may move
+    // actors between parents: a raw insert_child_at_index() with a stale
+    // actor is the call that segfaulted Mutter.
+    _safeInsert(parent, actor, index = -1) {
+        if (!parent || !actor)
+            return false;
+        try {
+            safeRemoveFromParent(actor);
+            if (index >= 0)
+                parent.insert_child_at_index(actor, index);
+            else
+                parent.add_child(actor);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    // Rebuilds are coalesced onto the main loop: at most one pending
+    // idle rebuild, and never from inside a signal that is itself in
+    // the middle of showing/mapping the menu (open-state-changed,
+    // hover restyles, async slider load). An idle callback runs after
+    // the current dispatch has unwound, so Clutter is in a stable state.
+    _scheduleBuildMenu() {
+        if (this._disposed || !this._indicator || this._buildMenuIdleId)
             return;
+        const gen = this._enableGen;
+        this._buildMenuIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._buildMenuIdleId = 0;
+            if (gen === this._enableGen && !this._disposed && this._indicator)
+                this._buildMenu();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _buildMenu() {
+        if (this._disposed || !this._indicator)
+            return;
+        if (this._buildingMenu) {
+            // Re-entrant request (a settings/hover signal fired while we
+            // were rebuilding): queue exactly one follow-up pass instead
+            // of rebuilding on top of a half-built menu.
+            this._buildMenuQueued = true;
+            return;
+        }
+        const gen = this._enableGen;
+        this._buildingMenu = true;
+        try {
+            this._buildMenuInner();
+        } catch (e) {
+            // A failed rebuild must never take the Shell with it: the
+            // menu is left stale/empty until the next trigger, but the
+            // session survives. Log once per failure, keep going.
+            logError(e);
+        } finally {
+            this._buildingMenu = false;
+        }
+        if (this._buildMenuQueued) {
+            this._buildMenuQueued = false;
+            if (gen === this._enableGen && !this._disposed && this._indicator)
+                this._scheduleBuildMenu();
+        }
+    }
+
+    _buildMenuInner() {
+        const menu = this._indicator?.menu;
+        if (!menu || this._disposed)
+            return;
+        // Invalidate the previous build's theme rows FIRST, before
+        // anything destroys their actors: hover/active handlers and
+        // settings callbacks captured in closures check _dead and bail
+        // out instead of touching disposed items.
+        for (const entry of this._themeItems || []) {
+            try {
+                entry._dead = true;
+            } catch (e) {
+                /* already gone */
+            }
+        }
+        this._themeItems = [];
+        // Destroy the previous build's fixed rows, then null EVERY actor
+        // reference. Nothing is reused across builds any more: the tint/
+        // blur slider rows used to be kept and reinserted (and their
+        // refs were not nulled in disable()), so after a re-enable the
+        // reorder loop reinserted actors belonging to a destroyed
+        // indicator -- the segfault. Recreating two rows per rebuild is
+        // cheap; a stale actor in Clutter is not.
         // Fixed wrapper rows (settings gear, both switches, accent
         // swatches) live in the wrapper, NOT in menu.box, so removeAll()
         // never destroys them. Destroy the previous build's rows here or
         // every rebuild adds another visible copy of each.
+        // _searchEntry is deliberately not in this list: it is a child
+        // of _fixedSearchItem, so destroying the box destroys it too --
+        // destroying it separately afterwards only provoked disposed-
+        // actor warnings in the journal.
         for (const stale of [this._wallpaperSwitch, this._accentFwSwitch,
-                             this._blurSwitch,
-                             this._accentRowActor, this._settingsRowActor]) {
-            try {
-                const actor = stale?.actor ?? stale;
-                actor?.get_parent()?.remove_child(actor);
-            } catch (e) {
-                /* already disposed (e.g. no-scroll fallback removeAll) */
-            }
-            try {
-                stale?.destroy();
-            } catch (e) {
-                /* already disposed */
-            }
+                             this._blurSwitch, this._staticBlurSwitch,
+                             this._accentRowActor, this._settingsRowActor,
+                             this._tintRowActor, this._blurRowActor,
+                             this._fixedSearchItem]) {
+            if (!stale)
+                continue;
+            safeRemoveFromParent(stale?.actor ?? stale);
+            safeDestroy(stale);
         }
         this._wallpaperSwitch = null;
         this._accentFwSwitch = null;
+        this._blurSwitch = null;
         this._accentRowActor = null;
         this._settingsRowActor = null;
-        menu.removeAll();
+        this._tintRowActor = null;
+        this._tintSlider = null;
+        this._tintSliderPct = null;
+        this._blurRowActor = null;
+        this._blurSlider = null;
+        this._blurSliderPct = null;
+        this._fixedSearchItem = null;
+        this._searchEntry = null;
+        this._staticBlurSwitch = null;
+        try {
+            menu.removeAll();
+        } catch (e) {
+            /* menu already gone: nothing sensible left to build into */
+            return;
+        }
         this._themeItems = [];
 
         const currentTheme = this._current.terminal || 'Breath Silverfox';
@@ -1581,13 +1893,15 @@ export default class ThemeDeckExtension extends Extension {
         this._wallpaperSwitch = new PopupMenu.PopupSwitchMenuItem(
             'Generate from wallpaper', this._wallpaperMode === true,
             { style_class: 'themedeck-wallpaper-switch' });
-        this._wallpaperSwitch.connect('toggled', (_, on) => this._setWallpaperMode(on));
+        this._wallpaperSwitch.connect('toggled', (_, on) => {
+            if (!this._disposed)
+                this._setWallpaperMode(on);
+        });
         const switchActor = this._wallpaperSwitch.actor;
-        switchActor.get_parent()?.remove_child(switchActor);
+        safeRemoveFromParent(switchActor);
         // 18px text inset on every row: theme item padding (12px) + 6px.
-        switchActor.style = 'margin: 0 6px;';
-        if (menu._themeWrapper)
-            menu._themeWrapper.insert_child_at_index(switchActor, 0);
+        try { switchActor.style = 'margin: 0 6px;'; } catch (e) { /* fresh actor: best effort */ }
+        this._safeInsert(menu._themeWrapper, switchActor, 0);
 
         // "Select accent from wallpaper" switch: while on, the derived
         // accent is written back to GNOME accent-color on apply; while
@@ -1600,10 +1914,9 @@ export default class ThemeDeckExtension extends Extension {
             prefSetBool(this._prefs, 'accent-from-wallpaper', on);
         });
         const accentFwActor = this._accentFwSwitch.actor;
-        accentFwActor.get_parent()?.remove_child(accentFwActor);
-        accentFwActor.style = 'margin: 0 6px;';
-        if (menu._themeWrapper)
-            menu._themeWrapper.insert_child_at_index(accentFwActor, 1);
+        safeRemoveFromParent(accentFwActor);
+        try { accentFwActor.style = 'margin: 0 6px;'; } catch (e) { /* fresh actor: best effort */ }
+        this._safeInsert(menu._themeWrapper, accentFwActor, 1);
 
         // Accent swatches: picking one writes GNOME accent-color, which
         // the watcher turns into "accent-from-wallpaper off" + re-apply
@@ -1640,25 +1953,42 @@ export default class ThemeDeckExtension extends Extension {
             });
             this._accentRowActor.add_child(dot);
         }
-        if (menu._themeWrapper)
-            menu._themeWrapper.insert_child_at_index(this._accentRowActor, 2);
+        this._safeInsert(menu._themeWrapper, this._accentRowActor, 2);
 
         // First row of the menu: flat gear icon on the left, a gap, then
-        // the "Settings" title (no button background), above the
-        // wallpaper switch. The whole row is clickable and opens
-        // Preferences.
-        this._settingsRowActor = new St.BoxLayout({
-            x_expand: true, style_class: 'themedeck-settings-row',
-            style: 'padding: 8px 18px 6px 18px;',
-            reactive: true,
-            accessible_name: 'ThemeDeck Preferences',
-        });
-        // Same class as every other menu row: identical hover/pressed
-        // background and the standard 6px icon-to-label spacing from
-        // the shell theme (our inline 18px padding still wins).
-        this._settingsRowActor.add_style_class_name('popup-menu-item');
+        // the "Settings" title, above the wallpaper switch. The whole
+        // row is clickable and opens Preferences.
+        //
+        // This must be a real St.Button with the popup-menu-item class,
+        // NOT a BoxLayout with that class: only a button actor gets the
+        // :hover/:active pseudo-state, so only a button draws the same
+        // pill background on hover as the switch rows below it
+        // (PopupSwitchMenuItem.actor is a button with that class and
+        // `margin: 0 6px`). A BoxLayout never lit up like them. Margins
+        // match the switches exactly, and padding keeps the gear at the
+        // same 18px inset as the switch labels (6px margin + 12px
+        // padding, vs. the switches' 6px margin + theme padding).
+        // The whole settings row is optional next to the theme list:
+        // wrap it so a widget-construction failure here (e.g. a
+        // constructor property that does not exist on this Shell
+        // version) skips this row instead of aborting the entire menu
+        // build -- which is what left the menu unusable after adding
+        // the button: `spacing` is a STYLE property on StBoxLayout in
+        // GNOME 51, not a GObject constructor property, and passing it
+        // to the constructor threw "No property spacing on StBoxLayout".
         try {
-            this._settingsRowActor.add_child(new St.Icon({
+            this._settingsRowActor = new St.Button({
+                x_expand: true,
+                style_class: 'popup-menu-item themedeck-settings-row',
+                style: 'margin: 0 6px; padding: 8px 12px 6px 12px;',
+                reactive: true,
+                accessible_name: 'ThemeDeck Preferences',
+            });
+            const settingsBox = new St.BoxLayout({
+                x_expand: true, style: 'spacing: 6px;',
+            });
+            this._settingsRowActor.add_child(settingsBox);
+            settingsBox.add_child(new St.Icon({
                 gicon: new Gio.FileIcon({
                     file: Gio.File.new_for_path(
                         GLib.build_filenamev([this.path, 'settings-gear-symbolic.svg'])),
@@ -1667,24 +1997,26 @@ export default class ThemeDeckExtension extends Extension {
                 icon_size: 18,
             }));
             this._settingsRowActor.visible = Main.sessionMode.allowSettings;
-            this._settingsRowActor.connect('button-press-event', () => {
-                this._indicator?.menu.close();
-                this.openPreferences();
-                return Clutter.EVENT_STOP;
+            // 'clicked', not 'button-press-event': St.Button consumes
+            // the press for its own active state, so a press handler
+            // connected afterwards may never fire.
+            this._settingsRowActor.connect('clicked', () => {
+                try { this._indicator?.menu.close(); } catch (e) { /* stale */ }
+                try { this.openPreferences(); } catch (e) { /* no prefs window */ }
             });
+            settingsBox.add_child(new St.Label({
+                text: 'Settings', y_align: Clutter.ActorAlign.CENTER,
+                style_class: 'themedeck-heading',
+            }));
+            this._safeInsert(menu._themeWrapper, this._settingsRowActor, 0);
         } catch (e) {
             logError(e);
-            this._settingsRowActor.visible = false;
+            this._settingsRowActor = null;
         }
-        this._settingsRowActor.add_child(new St.Label({
-            text: 'Settings', y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'themedeck-heading',
-        }));
-        if (menu._themeWrapper)
-            menu._themeWrapper.insert_child_at_index(this._settingsRowActor, 0);
 
         // Intensity (wallpaper tint) slider, fixed under the switch like
-        // in Preferences. Created once and reused across rebuilds; the
+        // in Preferences. Recreated on every build (never reused: a
+        // reused row is a stale-actor crash waiting to happen); the
         // value-changed handler writes the shared GSettings key, whose
         // change handler debounces and reapplies (busy-safe).
         if (menu._themeWrapper && !this._tintRowActor) {
@@ -1716,15 +2048,15 @@ export default class ThemeDeckExtension extends Extension {
                 // row is simply absent this build.
                 let slider = null;
                 const onTintValue = () => {
-                    if (this._tintSliderSyncing)
+                    if (this._tintSliderSyncing || this._disposed)
                         return;
-                    const v = Math.max(0, Math.min(1, slider.value));
-                    pct.text = Math.round(v * 100) + '%';
                     try {
+                        const v = Math.max(0, Math.min(1, slider.value));
+                        try { pct.text = Math.round(v * 100) + '%'; } catch (e) { /* pct gone */ }
                         if (this._prefs?.settings_schema.has_key('wallpaper-tint'))
                             this._prefs.set_double('wallpaper-tint', v);
                     } catch (e) {
-                        /* older schema */
+                        /* slider/prefs gone */
                     }
                 };
                 if (typeof St.Slider === 'function') {
@@ -1746,6 +2078,17 @@ export default class ThemeDeckExtension extends Extension {
                 this._tintRowActor = row;
                 this._tintSlider = slider;
                 this._tintSliderPct = pct;
+                // If this row is ever destroyed behind our back, forget
+                // it immediately instead of handing the corpse to Clutter.
+                try {
+                    row.connect('destroy', () => {
+                        if (this._tintRowActor === row) {
+                            this._tintRowActor = null;
+                            this._tintSlider = null;
+                            this._tintSliderPct = null;
+                        }
+                    });
+                } catch (e) { /* no destroy signal: build-start cleanup covers it */ }
             } catch (e) {
                 this._tintRowActor = null;
                 this._tintSlider = null;
@@ -1753,9 +2096,8 @@ export default class ThemeDeckExtension extends Extension {
             }
         }
         if (menu._themeWrapper && this._tintRowActor && this._tintSlider) {
-            this._tintRowActor.get_parent()?.remove_child(this._tintRowActor);
-            this._syncPanelTintSlider();
-            menu._themeWrapper.insert_child_at_index(this._tintRowActor, 1);
+            try { this._syncPanelTintSlider(); } catch (e) { /* stale */ }
+            this._safeInsert(menu._themeWrapper, this._tintRowActor, 1);
         }
 
         // Blur toggle + intensity: same shared keys as Preferences
@@ -1768,10 +2110,9 @@ export default class ThemeDeckExtension extends Extension {
             prefSetBool(this._prefs, 'theme-blur', on);
         });
         const blurSwitchActor = this._blurSwitch.actor;
-        blurSwitchActor.get_parent()?.remove_child(blurSwitchActor);
-        blurSwitchActor.style = 'margin: 0 6px;';
-        if (menu._themeWrapper)
-            menu._themeWrapper.insert_child_at_index(blurSwitchActor, 1);
+        safeRemoveFromParent(blurSwitchActor);
+        try { blurSwitchActor.style = 'margin: 0 6px;'; } catch (e) { /* fresh actor: best effort */ }
+        this._safeInsert(menu._themeWrapper, blurSwitchActor, 1);
 
         if (menu._themeWrapper && !this._blurRowActor) {
             try {
@@ -1798,15 +2139,15 @@ export default class ThemeDeckExtension extends Extension {
                 });
                 let slider = null;
                 const onBlurValue = () => {
-                    if (this._blurSliderSyncing)
+                    if (this._blurSliderSyncing || this._disposed)
                         return;
-                    const v = Math.max(0, Math.min(1, slider.value));
-                    pct.text = Math.round(v * 100) + '%';
                     try {
+                        const v = Math.max(0, Math.min(1, slider.value));
+                        try { pct.text = Math.round(v * 100) + '%'; } catch (e) { /* pct gone */ }
                         if (this._prefs?.settings_schema.has_key('blur-intensity'))
                             this._prefs.set_double('blur-intensity', v);
                     } catch (e) {
-                        /* older schema */
+                        /* slider/prefs gone */
                     }
                 };
                 if (typeof St.Slider === 'function') {
@@ -1828,6 +2169,15 @@ export default class ThemeDeckExtension extends Extension {
                 this._blurRowActor = row;
                 this._blurSlider = slider;
                 this._blurSliderPct = pct;
+                try {
+                    row.connect('destroy', () => {
+                        if (this._blurRowActor === row) {
+                            this._blurRowActor = null;
+                            this._blurSlider = null;
+                            this._blurSliderPct = null;
+                        }
+                    });
+                } catch (e) { /* no destroy signal: build-start cleanup covers it */ }
             } catch (e) {
                 this._blurRowActor = null;
                 this._blurSlider = null;
@@ -1835,14 +2185,33 @@ export default class ThemeDeckExtension extends Extension {
             }
         }
         if (menu._themeWrapper && this._blurRowActor && this._blurSlider) {
-            this._blurRowActor.get_parent()?.remove_child(this._blurRowActor);
-            this._syncPanelBlurSlider();
-            menu._themeWrapper.insert_child_at_index(this._blurRowActor, 1);
+            try { this._syncPanelBlurSlider(); } catch (e) { /* stale */ }
+            this._safeInsert(menu._themeWrapper, this._blurRowActor, 1);
         }
 
+        // Static vs dynamic application blur (BMS applications
+        // component). Off (default) = dynamic backdrop blur, which
+        // stays registered to the window frame; on = static wallpaper
+        // snapshot, cheaper but visibly swimming during window
+        // raise/open animations. The pref is the single source of
+        // truth; the changed:: handler in enable() syncs BMS live.
+        this._staticBlurSwitch = new PopupMenu.PopupSwitchMenuItem(
+            'Static app blur',
+            prefBool(this._prefs, 'application-blur-static', false),
+            { style_class: 'themedeck-static-blur-switch' });
+        this._staticBlurSwitch.connect('toggled', (_item, on) => {
+            prefSetBool(this._prefs, 'application-blur-static', on);
+        });
+        const staticBlurSwitchActor = this._staticBlurSwitch.actor;
+        safeRemoveFromParent(staticBlurSwitchActor);
+        try { staticBlurSwitchActor.style = 'margin: 0 6px;'; } catch (e) { /* fresh actor: best effort */ }
+        this._safeInsert(menu._themeWrapper, staticBlurSwitchActor, 1);
+
+        // Normally already destroyed+nulled by the build-start cleanup;
+        // kept (in safe form) in case that cleanup path ever changes.
         if (this._fixedSearchItem) {
-            this._fixedSearchItem.get_parent()?.remove_child(this._fixedSearchItem);
-            this._fixedSearchItem.destroy();
+            safeRemoveFromParent(this._fixedSearchItem);
+            safeDestroy(this._fixedSearchItem);
             this._fixedSearchItem = null;
         }
         this._searchEntry = null;
@@ -1852,8 +2221,19 @@ export default class ThemeDeckExtension extends Extension {
             style_class: 'search-entry',
             x_expand: true,
         });
-        this._searchEntry.clutter_text.connect('text-changed', () =>
-            this._filterThemes(this._searchEntry.get_text()));
+        // Capture the entry: a text-changed from a previous build's entry
+        // (fired during its teardown) must not filter the new build's
+        // rows through a stale reference.
+        const searchEntry = this._searchEntry;
+        try {
+            searchEntry.clutter_text.connect('text-changed', () => {
+                if (this._disposed || this._searchEntry !== searchEntry)
+                    return;
+                try {
+                    this._filterThemes(searchEntry.get_text());
+                } catch (e) { /* entry gone */ }
+            });
+        } catch (e) { /* no clutter_text on this Shell version */ }
         const searchBox = new St.BoxLayout({
             style_class: 'themedeck-search',
             x_expand: true,
@@ -1861,35 +2241,40 @@ export default class ThemeDeckExtension extends Extension {
         });
         searchBox.add_child(this._searchEntry);
         if (menu._themeWrapper && menu._themeScroll) {
-            try {
-                menu._themeWrapper.insert_child_at_index(searchBox, 0);
-            } catch (e) {
-                menu._themeWrapper.add_child(searchBox);
-            }
+            if (!this._safeInsert(menu._themeWrapper, searchBox, 0))
+                this._safeInsert(menu._themeWrapper, searchBox, -1);
         } else {
-            const searchItem = new PopupMenu.PopupBaseMenuItem({ reactive: false });
-            searchItem.add_child(searchBox);
-            menu.addMenuItem(searchItem);
+            try {
+                const searchItem = new PopupMenu.PopupBaseMenuItem({ reactive: false });
+                searchItem.add_child(searchBox);
+                menu.addMenuItem(searchItem);
+            } catch (e) { /* search row is optional */ }
         }
         this._fixedSearchItem = searchBox;
 
         // Final order inside the wrapper: [settings gear row, wallpaper
         // switch, accent switch, Color intensity, accent swatches, Blur
-        // switch, Blur intensity, search, scroll].
+        // switch, Blur intensity, Static app blur, search, scroll].
         // Inserting each piece at index 0/1 as it was built used to
         // leave the switch below the search; reorder explicitly at the end.
+        // Every actor here was created by THIS build (build-start cleanup
+        // nulled all refs and the rows are recreated above), and every
+        // move goes through _safeInsert: no get_parent()/remove/insert
+        // on a possibly-disposed actor, which is what used to segfault.
         if (menu._themeWrapper && menu._themeScroll) {
             const reorder = [this._settingsRowActor, switchActor,
                 this._accentFwSwitch?.actor, this._tintRowActor,
                 this._accentRowActor,
-                this._blurSwitch?.actor, this._blurRowActor, searchBox]
+                this._blurSwitch?.actor, this._blurRowActor,
+                staticBlurSwitchActor, searchBox]
                 .filter(Boolean);
-            for (const actor of reorder)
-                actor.get_parent()?.remove_child(actor);
             reorder.reverse().forEach(actor =>
-                menu._themeWrapper.insert_child_at_index(actor, 0));
-        } else if (this._wallpaperSwitch && !switchActor.get_parent()) {
-            menu.addMenuItem(this._wallpaperSwitch, 0);
+                this._safeInsert(menu._themeWrapper, actor, 0));
+        } else if (this._wallpaperSwitch) {
+            try {
+                if (!switchActor.get_parent())
+                    menu.addMenuItem(this._wallpaperSwitch, 0);
+            } catch (e) { /* switch already placed/gone */ }
         }
 
         const names = allPalettes();
@@ -1907,10 +2292,18 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _filterThemes(query) {
+        if (this._disposed)
+            return;
         const q = (query || '').toLowerCase().trim();
-        for (const { item, name } of this._themeItems || []) {
-            const visible = !q || name.toLowerCase().includes(q);
-            item.visible = visible;
+        for (const entry of this._themeItems || []) {
+            if (!entry || entry._dead || !entry.item)
+                continue;
+            try {
+                entry.item.visible =
+                    !q || entry.name.toLowerCase().includes(q);
+            } catch (e) {
+                entry._dead = true; // disposed mid-filter: never touch again
+            }
         }
     }
 
@@ -1922,13 +2315,29 @@ export default class ThemeDeckExtension extends Extension {
     // are therefore set once at creation (see _addThemeItem); the cached
     // _styleKey guard turns redundant notifies into a no-op.
     _styleItem(entry, state = 'normal') {
-        const blurOn = prefBool(this._prefs, 'theme-blur', false) &&
-            prefDouble(this._prefs, 'blur-intensity', 0.5) >= 0.08;
+        // The hover crash path: notify::hover/active land here for every
+        // mouse move over the menu, including rows from a previous build
+        // that removeAll() has since destroyed. Dead/disposed entries
+        // are a silent no-op, and a failed style assignment retires the
+        // entry instead of retrying on a corpse.
+        if (!entry || entry._dead || this._disposed || !entry.item || !entry.styles)
+            return;
+        let blurOn = false;
+        try {
+            blurOn = prefBool(this._prefs, 'theme-blur', false) &&
+                prefDouble(this._prefs, 'blur-intensity', 0.5) >= 0.08;
+        } catch (e) {
+            blurOn = false;
+        }
         const key = state + (blurOn ? 'b' : 's');
         if (entry._styleKey === key)
             return;
         entry._styleKey = key;
-        entry.item.style = entry.styles[key];
+        try {
+            entry.item.style = entry.styles[key];
+        } catch (e) {
+            entry._dead = true;
+        }
     }
 
     _addThemeItem(menu, name, current, light, cache) {
@@ -1947,38 +2356,79 @@ export default class ThemeDeckExtension extends Extension {
             styles[state + 'b'] = `background-color:${
                 rgbaOf(bg, state === 'normal' ? 0.55 : 0.70) ?? bg}; color:${c.fg}; margin-left: 6px; margin-right: 6px;`;
         }
-        const entry = { item, name, c, styles, _styleKey: null, _isCurrent: false };
+        const entry = { item, name, c, styles, _styleKey: null, _isCurrent: false, _dead: false };
         // Text colours never vary by state: apply once, here only.
-        item.label.style = `color:${c.fg};`;
+        try { item.label.style = `color:${c.fg};`; } catch (e) { /* stale */ }
         if (name === current) {
             entry._isCurrent = true;
-            item.setOrnament(PopupMenu.Ornament.CHECK);
-            if (item._ornamentIcon)
-                item._ornamentIcon.style = `color:${c.fg};`;
+            try { item.setOrnament(PopupMenu.Ornament.CHECK); } catch (e) { /* stale */ }
+            try {
+                if (item._ornamentIcon)
+                    item._ornamentIcon.style = `color:${c.fg};`;
+            } catch (e) { /* stale */ }
         }
         this._styleItem(entry);
-        item.connect('notify::hover', () =>
-            this._styleItem(entry, item.hover ? 'hover'
-                : item.active ? 'active' : 'normal'));
-        item.connect('notify::active', () =>
-            this._styleItem(entry, item.active ? 'active'
-                : item.hover ? 'hover' : 'normal'));
-        item.connect('activate', () => this._apply(name, true));
-        menu.addMenuItem(item);
+        // Automatic invalidation: when removeAll()/the Shell destroys
+        // this row, retire the entry so no captured closure (hover,
+        // active, settings restyle, install completion) touches it again.
+        try {
+            item.connect('destroy', () => { entry._dead = true; });
+        } catch (e) { /* no destroy signal here: build-start pass covers it */ }
+        // Reading item.hover/active itself throws on a disposed item, so
+        // the read must be inside the try, not just _styleItem's body.
+        item.connect('notify::hover', () => {
+            if (entry._dead || this._disposed)
+                return;
+            try {
+                this._styleItem(entry, item.hover ? 'hover'
+                    : item.active ? 'active' : 'normal');
+            } catch (e) {
+                entry._dead = true;
+            }
+        });
+        item.connect('notify::active', () => {
+            if (entry._dead || this._disposed)
+                return;
+            try {
+                this._styleItem(entry, item.active ? 'active'
+                    : item.hover ? 'hover' : 'normal');
+            } catch (e) {
+                entry._dead = true;
+            }
+        });
+        item.connect('activate', () => {
+            if (entry._dead || this._disposed)
+                return;
+            this._apply(name, true);
+        });
+        try {
+            menu.addMenuItem(item);
+        } catch (e) {
+            entry._dead = true;
+            return;
+        }
         this._themeItems.push(entry);
     }
 
     _updateCurrent() {
+        if (this._disposed)
+            return;
         const current = this._current.terminal || 'Breath Silverfox';
         for (const entry of this._themeItems || []) {
+            if (!entry || entry._dead || !entry.item)
+                continue;
             const isCurrent = entry.name === current;
             if (entry._isCurrent === isCurrent)
                 continue;
             entry._isCurrent = isCurrent;
-            entry.item.setOrnament(isCurrent
-                ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
-            if (isCurrent && entry.item._ornamentIcon)
-                entry.item._ornamentIcon.style = `color:${entry.c.fg};`;
+            try {
+                entry.item.setOrnament(isCurrent
+                    ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+                if (isCurrent && entry.item._ornamentIcon)
+                    entry.item._ornamentIcon.style = `color:${entry.c.fg};`;
+            } catch (e) {
+                entry._dead = true;
+            }
         }
     }
 
@@ -2018,37 +2468,64 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _syncPanelTintSlider() {
-        if (!this._tintSlider)
+        if (this._disposed || !this._tintSlider)
             return;
         const v = this._wallpaperTint();
         this._tintSliderSyncing = true;
         try {
-            this._tintSlider.value = v;
-        } catch (e) {
-            /* slider gone */
+            try {
+                this._tintSlider.value = v;
+            } catch (e) {
+                this._tintSlider = null; // slider gone: stop touching it
+            }
+            if (this._tintSliderPct) {
+                try {
+                    this._tintSliderPct.text = Math.round(v * 100) + '%';
+                } catch (e) {
+                    this._tintSliderPct = null;
+                }
+            }
+            if (this._tintRowActor) {
+                try {
+                    this._tintRowActor.reactive = this._wallpaperMode === true;
+                } catch (e) {
+                    this._tintRowActor = null;
+                }
+            }
+        } finally {
+            this._tintSliderSyncing = false;
         }
-        this._tintSliderSyncing = false;
-        if (this._tintSliderPct)
-            this._tintSliderPct.text = Math.round(v * 100) + '%';
-        if (this._tintRowActor)
-            this._tintRowActor.reactive = this._wallpaperMode === true;
     }
 
     _syncPanelBlurSlider() {
-        if (!this._blurSlider)
+        if (this._disposed || !this._blurSlider)
             return;
         const v = prefDouble(this._prefs, 'blur-intensity', 0.5);
         this._blurSliderSyncing = true;
         try {
-            this._blurSlider.value = v;
-        } catch (e) {
-            /* slider gone */
+            try {
+                this._blurSlider.value = v;
+            } catch (e) {
+                this._blurSlider = null; // slider gone: stop touching it
+            }
+            if (this._blurSliderPct) {
+                try {
+                    this._blurSliderPct.text = Math.round(v * 100) + '%';
+                } catch (e) {
+                    this._blurSliderPct = null;
+                }
+            }
+            if (this._blurRowActor) {
+                try {
+                    this._blurRowActor.reactive =
+                        prefBool(this._prefs, 'theme-blur', false);
+                } catch (e) {
+                    this._blurRowActor = null;
+                }
+            }
+        } finally {
+            this._blurSliderSyncing = false;
         }
-        this._blurSliderSyncing = false;
-        if (this._blurSliderPct)
-            this._blurSliderPct.text = Math.round(v * 100) + '%';
-        if (this._blurRowActor)
-            this._blurRowActor.reactive = prefBool(this._prefs, 'theme-blur', false);
     }
 
     _currentWallpaperUri() {
@@ -2343,8 +2820,13 @@ export default class ThemeDeckExtension extends Extension {
             const wpState = readJson(WALLPAPER_STATE);
             if (wpState) {
                 this._wallpaperMode = wpState.enabled === true;
-                if (this._wallpaperSwitch)
-                    this._wallpaperSwitch.state = this._wallpaperMode;
+                if (this._wallpaperSwitch) {
+                    try {
+                        this._wallpaperSwitch.state = this._wallpaperMode;
+                    } catch (e) {
+                        this._wallpaperSwitch = null; // stale/disposed switch
+                    }
+                }
                 // Deliberately no prefSetBool back into GSettings here:
                 // _setWallpaperMode already stored both file and key when
                 // the apply started. Writing the (possibly stale) file

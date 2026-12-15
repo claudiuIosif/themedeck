@@ -671,6 +671,23 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         blurIntensityRow.add_suffix(blurValue);
         themeGroup.add(blurIntensityRow);
 
+        // Static vs dynamic application blur (Blur my Shell applications
+        // component). Default off = dynamic: the static wallpaper
+        // snapshot visibly swims behind windows during raise/open
+        // animations (counter-scaled snapshot resampling + integer
+        // clip rounding); dynamic stays registered to the frame at higher GPU
+        // cost. Toggling writes the shared key the Shell extension's
+        // _syncBlur reads, so it applies live without a reapply.
+        const appBlurStaticRow = new Adw.SwitchRow({
+            title: 'Static blur for apps',
+            subtitle: 'Use a static wallpaper snapshot behind application windows instead of live backdrop blur. Cheaper, but can visibly shift during window animations.',
+        });
+        if (settings.settings_schema.has_key('application-blur-static')) {
+            settings.bind('application-blur-static', appBlurStaticRow, 'active',
+                Gio.SettingsBindFlags.DEFAULT);
+        }
+        themeGroup.add(appBlurStaticRow);
+
         // Live preview: while dragging, temporarily restyle THIS window
         // with the would-be blur values (same formulas as render.py,
         // radius capped at 16px), so the effect is visible immediately
@@ -737,8 +754,9 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 blurSyncing = false;
             });
         const syncBlurSensitivity = () => {
-            blurIntensityRow.set_sensitive(
-                prefBool(settings, 'theme-blur', false));
+            const blurOn = prefBool(settings, 'theme-blur', false);
+            blurIntensityRow.set_sensitive(blurOn);
+            appBlurStaticRow.set_sensitive(blurOn);
             applyBlurPreview(blurPercent() / 100);
         };
         syncBlurSensitivity();

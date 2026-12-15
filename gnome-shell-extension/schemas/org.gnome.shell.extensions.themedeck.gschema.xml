@@ -89,6 +89,11 @@
       <summary>Blur intensity</summary>
       <description>Strength of the coloured surface blur (0 = none, 0.5 = 8px CSS backdrop radius at 82% opacity and BMS pipeline radius 60, 1 = 16px at 65% and BMS radius 100). Same radius everywhere, capped for performance. Applied only while theme-blur is on; the actual Shell blur is performed by Blur my Shell.</description>
     </key>
+    <key name="application-blur-static" type="b">
+      <default>false</default>
+      <summary>Static blur for application windows</summary>
+      <description>Use Blur my Shell static (wallpaper snapshot) blur behind application windows instead of dynamic backdrop blur. Static is cheaper, but its snapshot is inverse-compensated per allocation during window raise/open animations and can visibly swim behind the window; dynamic stays registered to the window frame. Off (default) = dynamic.</description>
+    </key>
     <key name="last-theme" type="s">
       <default>'Breath Silverfox'</default>
       <summary>Last selected palette</summary>
