@@ -58,7 +58,7 @@ const TD_WEB_BLACKLIST = [
     '*brave*', '*chrom*', '*firefox*', '*epiphany*', '*vivaldi*',
     '*opera*', '*edge*', '*code*', '*codium*', '*discord*',
     '*slack*', '*spotify*', '*obsidian*', '*notion*', '*teams*',
-    '*zoom*', '*jellyfin*',
+    '*zoom*', '*jellyfin*', '*stremio*',
 ];
 // Where a Blur my Shell install may live, in preference order. Mirrors the
 // search install.sh uses for User Themes.

@@ -627,7 +627,7 @@ import ast, os, subprocess, sys
 extra = ["*brave*", "*chrom*", "*firefox*", "*epiphany*", "*vivaldi*",
          "*opera*", "*edge*", "*code*", "*codium*", "*discord*",
          "*slack*", "*spotify*", "*obsidian*", "*notion*", "*teams*",
-         "*zoom*", "*jellyfin*"]
+         "*zoom*", "*jellyfin*", "*stremio*"]
 env = dict(os.environ, GSETTINGS_SCHEMA_DIR=sys.argv[1])
 try:
     raw = subprocess.check_output(
