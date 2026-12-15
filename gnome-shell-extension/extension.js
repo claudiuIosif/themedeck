@@ -1483,7 +1483,7 @@ export default class ThemeDeckExtension extends Extension {
         const i = prefDouble(this._prefs, 'blur-intensity', 0.5);
         if (i < 0.08)
             return 0;
-        return Math.max(60, Math.min(200, Math.round(20 + 80 * i)));
+        return Math.max(0, Math.min(200, Math.round(20 + 80 * i)));
     }
 
     _bmsSchemas() {

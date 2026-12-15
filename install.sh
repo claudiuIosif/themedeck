@@ -27,8 +27,12 @@ if [[ $_INFORMATIONAL -eq 0 ]]; then
   # Serialize installs: concurrent runs share the stage dir and the state
   # files and corrupt each other (extension watcher + manual CLI run...).
   exec 9>"$STATE/install.lock"
-  if ! flock -n 9; then
-    printf '[!] Another ThemeDeck install is already running; exiting.\n' >&2
+  # Wait for a concurrent install instead of failing it: the extension
+  # and Preferences can apply back-to-back (e.g. blur toggle on/off),
+  # and the second run exiting 1 left the previous (blur) CSS in place
+  # with an "Install failed" notification.
+  if ! flock -w 120 9; then
+    printf '[!] Timed out waiting for another ThemeDeck install; exiting.\n' >&2
     exit 1
   fi
   touch "$MANIFEST"

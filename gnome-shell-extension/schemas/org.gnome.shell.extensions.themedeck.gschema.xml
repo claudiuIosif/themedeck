@@ -87,7 +87,7 @@
       <default>0.5</default>
       <range min="0.0" max="1.0"/>
       <summary>Blur intensity</summary>
-      <description>Strength of the Blur my Shell blur behind our translucent palette surfaces (0 = none, 0.5 = BMS pipeline radius 60 at 82% opacity, 1 = BMS radius 100 at 100% opacity). Opacity rises with intensity from the 50% anchor; below it, panel/menus keep getting more transparent while window opacity stays at 82% and the BMS radius stays at least 60, so everything looks blurred even at low intensity. The palette colour inside the blur itself also follows the slider: low intensity lets the wallpaper show through the blur, high intensity makes the blur take the active theme colour fully (palette, or wallpaper-derived colours in wallpaper mode). The same ThemeDeck BMS pipeline applies to every blurred element. Applied only while theme-blur is on; the actual blur is performed by Blur my Shell, our colours stay on top.</description>
+      <description>Strength of the Blur my Shell blur behind our translucent palette surfaces (0 = none, 0.5 = BMS pipeline radius 60 at 82% window opacity, 1 = BMS radius 100 at 65% window opacity). Higher intensity = stronger backdrop blur with a thinner tint so it shows through; lower intensity = more opaque surfaces with weaker blur. The same ThemeDeck BMS pipeline applies to every blurred element. Applied only while theme-blur is on; the actual blur is performed by Blur my Shell, our colours stay on top.</description>
     </key>
     <key name="application-blur-static" type="b">
       <default>false</default>

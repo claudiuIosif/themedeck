@@ -370,6 +370,10 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     # Keep borders stock (no forced border).
 
     # Final hard override appended at end for GNOME 49 quick settings.
+    # Light mode only: in dark mode it paints checked toggles with the
+    # raw accent over the blurred surface, which read as a purple filter.
+    if _l <= 0.5:
+        return text_css
     text_css += (
         "\n/* ThemeDeck light quick-toggle fix */\n"
         ".quick-toggle, .quick-toggle.button, .quick-menu-toggle .quick-toggle,"
@@ -1852,7 +1856,7 @@ def main():
     parser.add_argument("--blur", action="store_true",
                         help="coloured blur: translucent palette surfaces over Blur my Shell (BMS does the actual blurring)")
     parser.add_argument("--blur-intensity", type=float, default=None,
-                        help="blur strength 0..1 (implies --blur; 0.5 = BMS radius 60 / 82%% alpha, 1 = BMS radius 100 / 100%%)")
+                        help="blur strength 0..1 (implies --blur; 0.5 = BMS radius 60 / 82%% alpha, 1 = BMS radius 100 / 65%%)")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2138,16 +2142,14 @@ def main():
         # colour at reduced opacity - the tint stays ours, BMS blur
         # shows through it (override-background off, pipeline
         # brightness 1.0, so BMS never repaints or darkens it).
-        # Opacity tracks intensity directly, anchored at the midpoint
-        # so the default look is unchanged: 82% at 50%, rising to
-        # 100% at max. Below the midpoint the WINDOW alpha is floored
-        # at that 82% anchor: a focused window must never turn
-        # translucent/ghostly (it reads as unfocused), while the
-        # Shell panel/menus below keep falling to their own floors
-        # and the BMS radius is floored at 60 in the extension/
-        # installer, so at low intensity everything is more
-        # transparent yet still strongly blurred behind our tint.
-        _alpha = max(0.825, 0.65 + 0.35 * _blur_i)
+        # Opacity falls as intensity rises, anchored at the midpoint
+        # so the default look is unchanged: 82% at 50%, 65% at max,
+        # near-opaque at the bottom. Higher intensity = stronger BMS
+        # blur (radius also rises in the extension/installer) showing
+        # through a thinner tint; the previous increasing formulas
+        # inverted that (max intensity = opaque palette wash over
+        # everything, min intensity = strongest visible blur).
+        _alpha = 1.0 - 0.35 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)
         _alpha_pop = min(0.96, _alpha + 0.06)
         _alpha_fg = min(0.97, _alpha + 0.08)
@@ -2218,15 +2220,14 @@ def main():
         # Panel/menus stay more transparent than windows at the same
         # intensity (65% / 72% at the 50% anchor, vs 82% for windows),
         # so the Shell blur behind them remains visible there; all
-        # surfaces rise together toward opaque at max. The clamps
-        # mirror the previous inverted formulas' endpoints.
-        _panel_a = max(0.45, 0.3 + 0.7 * _blur_i)
-        _menu_a = min(0.96, max(0.50, 0.43 + 0.57 * _blur_i))
+        # surfaces fall together toward transparent at max.
+        _panel_a = max(0.45, 1.0 - 0.7 * _blur_i)
+        _menu_a = min(0.96, max(0.50, 1.0 - 0.57 * _blur_i))
         # Quick settings has a real BMS blur actor behind it, but the
         # generic 72%-opaque menu tint at 50% buries it (confirmed:
         # blur was present, just not visible). Keep this surface a bit
         # more transparent so the existing blur shows through.
-        _quick_a = max(0.25, 0.25 + 0.75 * _blur_i)
+        _quick_a = max(0.25, 1.0 - 0.75 * _blur_i)
         # ONE RULE PER SELECTOR. A single comma list is all-or-nothing:
         # St 17 (GNOME 49.5) rejects the whole rule if any selector in it
         # is unsupported, and the QS/panel stayed fully opaque despite
