@@ -2154,14 +2154,8 @@ def main():
         _bsat = int(round(100 + 150 * _blur_i))
         _alpha = 1.0 - 0.35 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)
+        _alpha_pop = min(0.96, _alpha + 0.06)
         _alpha_fg = min(0.97, _alpha + 0.08)
-        # One alpha for every surface that sits in front of a real BMS
-        # blur actor: topbar/popups/Shell menus and GTK4 popovers/
-        # dialogs. Windows keep the more opaque _alpha above for
-        # readability; popups were 0.88 while the topbar was 0.65,
-        # which made the same blur look different across the desktop.
-        _top_a = max(0.45, 1.0 - 0.7 * _blur_i)
-        _alpha_pop = _top_a
         with open(os.path.join(out, "gtk-4.0", "gtk.css"), "a",
                   encoding="utf-8") as handle:
             handle.write(
@@ -2219,12 +2213,7 @@ def main():
             "headerbar,\nheaderbar.titlebar,\n.titlebar,\n"
             "window.csd > headerbar,\nwindow.csd > .titlebar {\n"
             f"  background-color: rgba({_hb_rgb[0]},{_hb_rgb[1]},"
-            f"{_hb_rgb[2]},{_alpha:.2f});\n}}\n"
-            # GTK3 popups/dialogs match the topbar alpha instead of the
-            # window alpha, like their GTK4 counterparts.
-            "dialog,\nmessagedialog,\nwindow.dialog,\n"
-            "popover,\npopover.background {\n"
-            f"  background-color: rgba({_r},{_g},{_b},{_top_a:.2f});\n}}\n")
+            f"{_hb_rgb[2]},{_alpha:.2f});\n}}\n")
         for _rel in (os.path.join(out, "gtk-3.0", "gtk.css"),
                      os.path.join(out, "theme", "gtk-3.0", "gtk.css")):
             with open(_rel, "a", encoding="utf-8") as handle:
@@ -2235,20 +2224,39 @@ def main():
         # stopped taking the theme at all. The terminal keeps its
         # opaque palette colours; blur applies to the window chrome
         # (headerbar/popovers) around it instead.
-        # Every topbar surface uses the same _top_a defined above,
-        # shared with GTK4/GTK3 popup surfaces.
+        # Panel/menus stay much more transparent than windows: that is
+        # the range where the Shell blur was actually visible when
+        # first shipped (35% at the old maximum). At 82% the backdrop
+        # blur is buried under the tint and the top bar reads solid -
+        # windows/terminal keep the whiter values, these do not.
+        _panel_a = max(0.45, 1.0 - 0.7 * _blur_i)
+        _menu_a = min(0.96, max(0.50, 1.0 - 0.57 * _blur_i))
+        # Quick settings has a real BMS blur actor behind it, but the
+        # generic 72%-opaque menu tint at 50% buries it (confirmed:
+        # blur was present, just not visible). Keep this surface a bit
+        # more transparent so the existing blur shows through.
+        _quick_a = max(0.25, 1.0 - 0.75 * _blur_i)
         # ONE RULE PER SELECTOR. A single comma list is all-or-nothing:
         # St 17 (GNOME 49.5) rejects the whole rule if any selector in it
-        # is unsupported. No backdrop-filter here: St has no such
-        # property (verified in libshell); BMS supplies the real blur.
-        # .calendar and .datemenu-today-button are deliberately absent:
-        # they are inner containers of the date popover, and tinting
-        # them recreates the card frames stock GNOME keeps flat. The
-        # popover itself (.datemenu-popover) gets the tint instead.
-        _topbar_rules = (
-            "#panel", ".popup-menu-content", ".quick-settings",
-            ".quick-toggle:not(:checked)", ".quick-toggle-menu",
-            ".datemenu-popover", ".message",
+        # is unsupported, and the QS/panel stayed fully opaque despite
+        # !important. Separate short rules make one bad selector cost
+        # only itself. No backdrop-filter here: St has no such property
+        # (verified in libshell), the native actors provide Shell blur.
+        _panel_rules = (
+            "#panel",
+        )
+        # NOTE: .calendar and .datemenu-today-button are deliberately
+        # NOT in this list. They are inner containers of the datemenu
+        # popover (the date header button and the calendar grid), not
+        # surfaces: giving them a background recreates the card frames
+        # around the date/month selector/calendar that stock GNOME
+        # Shell deliberately keeps transparent (flat on the popover
+        # surface, which .popup-menu-content above already tints).
+        # The boxed rows below the calendar (.events-button,
+        # .world-clocks-button, .weather-button) stay, matching stock.
+        _menu_rules = (
+            ".popup-menu-content", ".quick-settings", ".quick-toggle:not(:checked)",
+            ".message",
             ".weather-button", ".world-clocks-button", ".events-button",
             ".modal-dialog", ".app-folder-dialog", "#overviewGroup",
         )
@@ -2256,9 +2264,17 @@ def main():
                                "gnome-shell.css"), "a",
                   encoding="utf-8") as handle:
             handle.write("\n/* ThemeDeck coloured blur (opt-in) */\n")
-            for sel in _topbar_rules:
+            for sel in _panel_rules:
                 handle.write(f"{sel} {{ background-color: "
-                             f"rgba({_r},{_g},{_b},{_top_a:.2f}) !important; }}\n")
+                             f"rgba({_r},{_g},{_b},{_panel_a:.2f}) !important; }}\n")
+            for sel in _menu_rules:
+                handle.write(f"{sel} {{ background-color: "
+                             f"rgba({_r},{_g},{_b},{_menu_a:.2f}) !important; }}\n")
+            # Written after the generic rules: same tint colour, lower
+            # alpha, so BMS's quick-settings blur is actually visible.
+            for sel in (".quick-settings", ".quick-toggle:not(:checked)"):
+                handle.write(f"{sel} {{ background-color: "
+                             f"rgba({_r},{_g},{_b},{_quick_a:.2f}) !important; }}\n")
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
