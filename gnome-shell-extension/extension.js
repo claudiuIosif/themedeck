@@ -1777,6 +1777,11 @@ export default class ThemeDeckExtension extends Extension {
                 if (pipelines && typeof pipelines === 'object' &&
                     pipelines['pipeline_default']) {
                     usePipelines = true;
+                    // Isolated: a pack/unpack failure here must never
+                    // abort the rest of _syncBlur (component settings,
+                    // static-blur, opacity) -- log it once and continue
+                    // with the pipeline the installer already wrote.
+                    try {
                     const effects = [{
                         type: 'dual_kawase_blur',
                         id: 'effect_themedeck',
@@ -1811,6 +1816,13 @@ export default class ThemeDeckExtension extends Extension {
                         pipelines[BMS_PIPELINE_ID] = want;
                         bms.root.set_value('pipelines',
                             bmsPackPipelines(pipelines));
+                    }
+                    this._pipelineWarned = false;
+                    } catch (e) {
+                        if (!this._pipelineWarned) {
+                            this._pipelineWarned = true;
+                            logError(e, 'ThemeDeck BMS pipeline update failed; continuing with the existing pipeline');
+                        }
                     }
                 }
             }
@@ -1883,10 +1895,18 @@ export default class ThemeDeckExtension extends Extension {
             // in an earlier session), this re-enables it; the flag
             // remembers to disable it again when blur goes off.
             this._bmsManaged = true;
+            this._syncBlurWarned = false;
             this._setBmsManagedMarker(true);
             this._syncBmsExtensionEnabled(true);
         } catch (e) {
-            /* BMS settings gone mid-flight */
+            // BMS settings gone mid-flight (or a VM-specific pack
+            // failure): log once per run instead of swallowing it
+            // silently -- a swallowed abort here looks exactly like
+            // "the toggle does nothing".
+            if (!this._syncBlurWarned) {
+                this._syncBlurWarned = true;
+                logError(e, 'ThemeDeck _syncBlur failed');
+            }
         }
     }
 
