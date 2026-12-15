@@ -1612,17 +1612,30 @@ export default class ThemeDeckExtension extends Extension {
     _setBmsKey(st, key, value) {
         if (!st?.settings_schema.has_key(key))
             return;
-        const type = st.settings_schema.get_key(key).get_value_type().get_string();
-        if (type === 'b')
-            st.set_boolean(key, !!value);
-        else if (type === 's')
-            st.set_string(key, String(value));
-        else if (type === 'i')
-            st.set_int(key, Math.round(value));
-        else if (type === 'u')
-            st.set_uint(key, Math.round(value));
-        else if (type === 'd')
-            st.set_double(key, Number(value));
+        // Dispatch on the JS value type, NOT on
+        // get_value_type().get_string(): that method is not exposed
+        // by the GJS bindings (undefined on GNOME 48 in the VM and
+        // on 51 alike), so calling it threw on the very first key
+        // and silently aborted the whole _syncBlur. Gio setters
+        // throw on a type mismatch, so numbers fall through
+        // int -> uint -> double.
+        if (typeof value === 'boolean') {
+            st.set_boolean(key, value);
+        } else if (typeof value === 'string') {
+            st.set_string(key, value);
+        } else if (typeof value === 'number') {
+            if (Number.isInteger(value)) {
+                try {
+                    st.set_int(key, value);
+                    return;
+                } catch (e) { /* not an 'i' key: try uint below */ }
+                try {
+                    st.set_uint(key, value);
+                    return;
+                } catch (e) { /* not a 'u' key either: double below */ }
+            }
+            st.set_double(key, value);
+        }
     }
 
     _restoreBmsPrev(bms) {
