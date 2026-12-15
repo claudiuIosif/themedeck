@@ -2139,13 +2139,15 @@ def main():
         # shows through it (override-background off, pipeline
         # brightness 1.0, so BMS never repaints or darkens it).
         # Opacity tracks intensity directly, anchored at the midpoint
-        # so the default look is unchanged: 82% at 50%, rising from
-        # the formula's 65% endpoint (68% just above the 8% cutoff)
-        # to 100% at max. Stronger intensity therefore means a more
-        # opaque coloured surface (not a more transparent one); the
-        # BMS radius does the hiding at the top end, where the tint
-        # itself is opaque.
-        _alpha = 0.65 + 0.35 * _blur_i
+        # so the default look is unchanged: 82% at 50%, rising to
+        # 100% at max. Below the midpoint the WINDOW alpha is floored
+        # at that 82% anchor: a focused window must never turn
+        # translucent/ghostly (it reads as unfocused), while the
+        # Shell panel/menus below keep falling to their own floors
+        # and the BMS radius is floored at 60 in the extension/
+        # installer, so at low intensity everything is more
+        # transparent yet still strongly blurred behind our tint.
+        _alpha = max(0.825, 0.65 + 0.35 * _blur_i)
         _alpha_side = min(0.96, _alpha + 0.04)
         _alpha_pop = min(0.96, _alpha + 0.06)
         _alpha_fg = min(0.97, _alpha + 0.08)

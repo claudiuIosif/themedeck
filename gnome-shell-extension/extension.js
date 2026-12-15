@@ -41,6 +41,14 @@ const BMS_OWNED_KEYS = {
         'override-background'],
     applications: ['blur', 'pipeline', 'pipeline-auto-mode', 'enable-all',
         'static-blur', 'blur-menus', 'opacity', 'dynamic-opacity'],
+    // Every other BMS-blurred element gets the same ThemeDeck pipeline
+    // from here too (no element keeps BMS's default pipeline/radius).
+    overview: ['blur', 'pipeline', 'pipeline-auto-mode'],
+    appfolder: ['blur', 'pipeline', 'pipeline-auto-mode'],
+    lockscreen: ['blur', 'pipeline', 'pipeline-auto-mode'],
+    'window-list': ['blur', 'pipeline', 'pipeline-auto-mode'],
+    'coverflow-alt-tab': ['blur', 'pipeline', 'pipeline-auto-mode'],
+    screenshot: ['blur', 'pipeline', 'pipeline-auto-mode'],
 };
 // Where a Blur my Shell install may live, in preference order. Mirrors the
 // search install.sh uses for User Themes.
@@ -1466,12 +1474,16 @@ export default class ThemeDeckExtension extends Extension {
     // wrote sigma = 10 + 40*i and BMS's own migration maps a legacy
     // sigma to unscaled_radius = sigma * 2, hence radius = 20 + 80*i.
     // Below i = 0.08 blur counts as off (same cutoff as the CSS bake).
+    // The radius is floored at 60 (its 50% value): at low intensity
+    // only the tint gets more transparent, the blur behind it stays
+    // strong, so panel/menus read as blurred glass instead of sharp
+    // wallpaper showing through a weak blur.
 
     _bmsRadius() {
         const i = prefDouble(this._prefs, 'blur-intensity', 0.5);
         if (i < 0.08)
             return 0;
-        return Math.max(0, Math.min(200, Math.round(20 + 80 * i)));
+        return Math.max(60, Math.min(200, Math.round(20 + 80 * i)));
     }
 
     _bmsSchemas() {
@@ -1494,6 +1506,12 @@ export default class ThemeDeckExtension extends Extension {
                 'org.gnome.shell.extensions.blur-my-shell.popup',
                 'org.gnome.shell.extensions.blur-my-shell.dash-to-dock',
                 'org.gnome.shell.extensions.blur-my-shell.applications',
+                'org.gnome.shell.extensions.blur-my-shell.overview',
+                'org.gnome.shell.extensions.blur-my-shell.appfolder',
+                'org.gnome.shell.extensions.blur-my-shell.lockscreen',
+                'org.gnome.shell.extensions.blur-my-shell.window-list',
+                'org.gnome.shell.extensions.blur-my-shell.coverflow-alt-tab',
+                'org.gnome.shell.extensions.blur-my-shell.screenshot',
             ];
             const wrap = schema => schema
                 ? new Gio.Settings({ settings_schema: schema }) : null;
@@ -1501,10 +1519,17 @@ export default class ThemeDeckExtension extends Extension {
                 const found = names.map(n => source.lookup(n, true));
                 if (!found.some(Boolean))
                     return null;
-                const [root, panel, popup, dock, apps] = found;
+                const [root, panel, popup, dock, apps, overview,
+                       appfolder, lockscreen, windowList, coverflow,
+                       screenshot] = found;
                 return {
                     root: wrap(root), panel: wrap(panel), popup: wrap(popup),
                     'dash-to-dock': wrap(dock), applications: wrap(apps),
+                    overview: wrap(overview), appfolder: wrap(appfolder),
+                    lockscreen: wrap(lockscreen),
+                    'window-list': wrap(windowList),
+                    'coverflow-alt-tab': wrap(coverflow),
+                    screenshot: wrap(screenshot),
                 };
             };
             result = build(Gio.SettingsSchemaSource.get_default());
@@ -1769,8 +1794,13 @@ export default class ThemeDeckExtension extends Extension {
                 }
             }
             const set = (st, key, value) => this._setBmsKey(st, key, value);
+            // Every BMS-blurred element gets the same ThemeDeck
+            // pipeline (same radius from the one blur-intensity): no
+            // element keeps BMS's default pipeline.
             for (const comp of ['panel', 'popup', 'dash-to-dock',
-                                'applications']) {
+                                'applications', 'overview', 'appfolder',
+                                'lockscreen', 'window-list',
+                                'coverflow-alt-tab', 'screenshot']) {
                 const st = bms[comp];
                 if (!st)
                     continue;
@@ -1821,8 +1851,10 @@ export default class ThemeDeckExtension extends Extension {
                 set(apps, 'dynamic-opacity', false);
                 set(apps, 'blur-menus', true);
                 // Opacity tracks the window alpha the renderer bakes
-                // into GTK (0.65 + 0.35*i; 82% at the 50% anchor).
-                const a = Math.min(0.97, Math.max(0.35, 0.65 + 0.35 * i));
+                // into GTK (0.65 + 0.35*i, floored at the 82% anchor:
+                // windows never drop below it, so a focused window
+                // never looks unfocused/translucent at low intensity).
+                const a = Math.min(0.97, Math.max(0.825, 0.65 + 0.35 * i));
                 set(apps, 'opacity', Math.round(a * 255));
             }
             // Blur is on: ThemeDeck owns BMS presence from here. If

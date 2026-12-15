@@ -526,13 +526,14 @@ configure_blur_my_shell() {
   # pipeline's dual_kawase_blur params. Mapping preserves the old
   # intent: legacy sigma was 10 + 40*i and BMS migrates sigma to
   # unscaled_radius = sigma * 2, hence radius = 20 + 80*i (0 below 0.08,
-  # which the extension treats as blur off).
+  # which the extension treats as blur off), floored at 60 so the blur
+  # stays strong at low intensity while only the tint transparentizes.
   local radius sigma opacity
-  radius="$(python3 -c 'import sys; i=float(sys.argv[1]); print(0 if i < 0.08 else min(200, max(0, round(20 + 80 * i))))' \
+  radius="$(python3 -c 'import sys; i=float(sys.argv[1]); print(0 if i < 0.08 else min(200, max(60, round(20 + 80 * i))))' \
     "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 60)"
-  sigma="$(python3 -c 'import sys; print(min(80, max(0, round(10 + 40 * float(sys.argv[1])))))' \
+  sigma="$(python3 -c 'import sys; i=float(sys.argv[1]); print(0 if i < 0.08 else min(80, max(30, round(10 + 40 * i))))' \
     "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 30)"
-  opacity="$(python3 -c 'import sys; i=float(sys.argv[1]); print(round(min(0.97, max(0.35, 0.65 + 0.35 * i)) * 255))' \
+  opacity="$(python3 -c 'import sys; i=float(sys.argv[1]); print(round(min(0.97, max(0.825, 0.65 + 0.35 * i)) * 255))' \
     "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 210)"
   local S=org.gnome.shell.extensions.blur-my-shell
   local has_pipes=0
@@ -591,7 +592,8 @@ configure_blur_my_shell() {
   fi
   # Application windows: dynamic (real backdrop) blur behind every
   # window by default, ThemeDeck CSS tint on top; opacity tracks
-  # the window alpha the renderer bakes into GTK (0.65 + 0.35*i).
+  # the window alpha the renderer bakes into GTK (0.65 + 0.35*i,
+  # floored at the 82% anchor so windows never look unfocused).
   # Static blur only when the application-blur-static pref asks for
   # it: its monitor-sized wallpaper snapshot, inverse-compensated
   # per allocation, visibly swims behind the window during
@@ -620,6 +622,18 @@ configure_blur_my_shell() {
   else
     _bms_set "$S.applications" sigma "$sigma"
   fi
+  # Every other BMS-blurred element gets the same ThemeDeck pipeline
+  # (same radius from the one blur-intensity), mirroring _syncBlur.
+  for _comp in overview appfolder lockscreen window-list coverflow-alt-tab screenshot; do
+    schema_has_key "$S.$_comp" blur || continue
+    _bms_set "$S.$_comp" blur true
+    if [[ $has_pipes -eq 1 ]]; then
+      _bms_set "$S.$_comp" pipeline pipeline_themedeck
+      _bms_set "$S.$_comp" pipeline-auto-mode false
+    elif schema_has_key "$S.$_comp" sigma; then
+      _bms_set "$S.$_comp" sigma "$sigma"
+    fi
+  done
   unset -f _bms_set
   if [[ -n "$_prev_schema" ]]; then
     export GSETTINGS_SCHEMA_DIR="$_prev_schema"
@@ -1794,7 +1808,7 @@ PY
     fi
     _bi="${BLUR_INTENSITY:-0.5}"
     if [[ "$BLUR" == 1 ]] && awk -v i="$_bi" 'BEGIN { exit !(i >= 0.08) }' 2>/dev/null; then
-      _op="$(awk -v i="$_bi" 'BEGIN { v = 0.65 + 0.35 * i; if (v < 0.65) v = 0.65; printf "%.2f", v }')"
+      _op="$(awk -v i="$_bi" 'BEGIN { v = 0.65 + 0.35 * i; if (v < 0.825) v = 0.825; printf "%.2f", v }')"
       for uuid in $UUIDS; do
         gsettings set "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
           opacity "$_op" 2>/dev/null || true
