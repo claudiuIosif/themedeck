@@ -1199,7 +1199,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             description: 'Tools and theme sources needed to render and apply a theme.',
         });
         const targetGroup = new Adw.PreferencesGroup({
-            title: 'Applied to (detected)',
+            title: 'Applied to (installed)',
             description: 'Applications and Shell extensions found on this system.',
         });
         const depRows = [];
@@ -1277,7 +1277,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                         : `All ${files.length} present`, missingFiles.length === 0);
                 for (const item of data.targets || [])
                     addStatus(targetGroup, item.name,
-                        item.ok ? 'Detected' : 'Not installed', item.ok);
+                        item.ok ? 'Installed' : 'Not installed', item.ok);
                 const missing = (data.required || []).filter(x => !x.ok).map(x => x.name);
                 addStatus(reqGroup, 'Overall',
                     missing.length ? 'Missing: ' + missing.join(', ') : 'Ready',

@@ -147,7 +147,7 @@ gear icon). It provides:
   component to its pre-theme state (like `uninstall.sh`). There is no Apply
   button. The same selection is available as a checkmark submenu in the panel
   menu, stored in GSettings and passed through `THEMEDECK_APPLY`.
-- **Requirements / Applied to (detected)** — the output of `install.sh --check-deps`, split into tools and theme sources versus the applications/extensions found on the system (Ptyxis, btop, VS Code, qBittorrent, Firefox, User Themes, Blur my Shell), with a Re-check button.
+- **Requirements / Applied to (installed)** — the output of `install.sh --check-deps`, split into tools and theme sources versus the applications/extensions installed on the system (Ptyxis, btop, VS Code, qBittorrent, Firefox, User Themes, Blur my Shell), with a Re-check button.
 
 Disabling the extension restores the pre-install state after a short delay
 (using `uninstall.sh --keep-state`); a logout/login is detected through the
