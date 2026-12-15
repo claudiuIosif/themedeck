@@ -2231,6 +2231,11 @@ def main():
         # windows/terminal keep the whiter values, these do not.
         _panel_a = max(0.45, 1.0 - 0.7 * _blur_i)
         _menu_a = min(0.96, max(0.50, 1.0 - 0.57 * _blur_i))
+        # Quick settings has a real BMS blur actor behind it, but the
+        # generic 72%-opaque menu tint at 50% buries it (confirmed:
+        # blur was present, just not visible). Keep this surface a bit
+        # more transparent so the existing blur shows through.
+        _quick_a = max(0.25, 1.0 - 0.75 * _blur_i)
         # ONE RULE PER SELECTOR. A single comma list is all-or-nothing:
         # St 17 (GNOME 49.5) rejects the whole rule if any selector in it
         # is unsupported, and the QS/panel stayed fully opaque despite
@@ -2265,6 +2270,11 @@ def main():
             for sel in _menu_rules:
                 handle.write(f"{sel} {{ background-color: "
                              f"rgba({_r},{_g},{_b},{_menu_a:.2f}) !important; }}\n")
+            # Written after the generic rules: same tint colour, lower
+            # alpha, so BMS's quick-settings blur is actually visible.
+            for sel in (".quick-settings", ".quick-toggle:not(:checked)"):
+                handle.write(f"{sel} {{ background-color: "
+                             f"rgba({_r},{_g},{_b},{_quick_a:.2f}) !important; }}\n")
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
