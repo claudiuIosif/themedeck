@@ -794,6 +794,9 @@ export default class ThemeDeckExtension extends Extension {
                         // restored to the user's own values when off).
                         if (!this._indicator)
                             return;
+                        // Pref changed in Preferences: keep the panel
+                        // widgets in sync too, not just BMS/CSS.
+                        this._syncBlurWidgets();
                         this._syncBlur();
                         // Rows carry precomputed solid+translucent styles;
                         // force one restyle pass so the blur variant flips
@@ -825,6 +828,7 @@ export default class ThemeDeckExtension extends Extension {
                         if (!this._indicator)
                             return;
                         const gen = this._enableGen;
+                        this._syncBlurWidgets();
                         // Live preview while dragging: rewrite the BMS
                         // pipeline radius immediately (throttled),
                         // independent of the full reapply (CSS bake)
@@ -862,15 +866,7 @@ export default class ThemeDeckExtension extends Extension {
             this._appBlurStaticId =
                 this._prefs?.settings_schema.has_key('application-blur-static')
                     ? this._prefs.connect('changed::application-blur-static', () => {
-                        if (this._staticBlurSwitch) {
-                            try {
-                                this._staticBlurSwitch.state =
-                                    prefBool(this._prefs,
-                                        'application-blur-static', false);
-                            } catch (e) {
-                                this._staticBlurSwitch = null; // stale/disposed
-                            }
-                        }
+                        this._syncBlurWidgets();
                         if (!this._indicator)
                             return;
                         // BMS recreates application blur actors on this
@@ -1598,12 +1594,40 @@ export default class ThemeDeckExtension extends Extension {
     // enabled-extensions, which the Shell watches live.
     _syncBmsExtensionEnabled(enabled) {
         const UUID = 'blur-my-shell@aunetx';
+        // Editing the lists is the fallback when DBus is unavailable or
+        // the method reports failure. Defined once so both the async
+        // callback and a synchronous throw can use it.
+        const applyListFallback = () => {
+            try {
+                const shellSettings = new Gio.Settings({
+                    schema_id: 'org.gnome.shell',
+                });
+                let enabledList = shellSettings.get_strv('enabled-extensions');
+                let disabledList = shellSettings.get_strv('disabled-extensions');
+                if (enabled) {
+                    if (!enabledList.includes(UUID))
+                        enabledList.push(UUID);
+                    disabledList = disabledList.filter(u => u !== UUID);
+                } else {
+                    enabledList = enabledList.filter(u => u !== UUID);
+                    if (!disabledList.includes(UUID))
+                        disabledList.push(UUID);
+                }
+                shellSettings.set_strv('enabled-extensions', enabledList);
+                shellSettings.set_strv('disabled-extensions', disabledList);
+            } catch (e) { /* shell settings gone */ }
+        };
         try {
             const shellSettings = new Gio.Settings({
                 schema_id: 'org.gnome.shell',
             });
-            if (shellSettings.get_strv('enabled-extensions')
-                .includes(UUID) === enabled)
+            // disabled-extensions takes precedence over
+            // enabled-extensions: a UUID in both lists is still disabled.
+            const inEnabled = shellSettings.get_strv('enabled-extensions')
+                .includes(UUID);
+            const inDisabled = shellSettings.get_strv('disabled-extensions')
+                .includes(UUID);
+            if (enabled ? (inEnabled && !inDisabled) : (!inEnabled && inDisabled))
                 return;
         } catch (e) { /* settings unavailable: try the call anyway */ }
         try {
@@ -1621,29 +1645,21 @@ export default class ThemeDeckExtension extends Extension {
                 Gio.DBusCallFlags.NONE, -1, null,
                 (conn, res) => {
                     try {
-                        conn.call_finish(res);
-                    } catch (e) { /* not loaded / already in that state */ }
+                        const [ok] = conn.call_finish(res).deep_unpack();
+                        if (!ok)
+                            applyListFallback();
+                    } catch (e) {
+                        // Async call never throws here synchronously;
+                        // this is the only path that can actually
+                        // trigger the fallback on a failed/locked bus.
+                        applyListFallback();
+                    }
                 });
             return;
-        } catch (e) { /* fall through to the list edit below */ }
-        try {
-            const shellSettings = new Gio.Settings({
-                schema_id: 'org.gnome.shell',
-            });
-            let enabledList = shellSettings.get_strv('enabled-extensions');
-            let disabledList = shellSettings.get_strv('disabled-extensions');
-            if (enabled) {
-                if (!enabledList.includes(UUID))
-                    enabledList.push(UUID);
-                disabledList = disabledList.filter(u => u !== UUID);
-            } else {
-                enabledList = enabledList.filter(u => u !== UUID);
-                if (!disabledList.includes(UUID))
-                    disabledList.push(UUID);
-            }
-            shellSettings.set_strv('enabled-extensions', enabledList);
-            shellSettings.set_strv('disabled-extensions', disabledList);
-        } catch (e) { /* shell settings gone */ }
+        } catch (e) {
+            // No bus at all: fall through to the list edit below.
+            applyListFallback();
+        }
     }
 
     _syncBlur() {
@@ -1654,14 +1670,25 @@ export default class ThemeDeckExtension extends Extension {
             const i = prefDouble(this._prefs, 'blur-intensity', 0.5);
             const on = prefBool(this._prefs, 'theme-blur', false) && i >= 0.08;
             if (!on) {
-                this._restoreBmsPrev(bms);
-                if (this._bmsManaged) {
+                // Only touch BMS if ThemeDeck actually owns it: a stale
+                // bms-prev.json alone must NOT clobber a user's standalone
+                // BMS tweaks at every login. The marker is cleared on a
+                // normal blur-off, so a manual re-enable afterwards is
+                // left alone.
+                let managed = this._bmsManaged;
+                if (!managed) {
+                    try {
+                        managed = Gio.File.new_for_path(BMS_MANAGED_MARKER)
+                            .query_exists(null);
+                    } catch (e) {
+                        managed = false;
+                    }
+                }
+                if (managed) {
+                    this._restoreBmsPrev(bms);
                     this._syncBmsExtensionEnabled(false);
                     this._bmsManaged = false;
                 }
-                // Blur is off: ThemeDeck is not managing BMS any more,
-                // whoever enabled it. Clear the marker so a later CLI
-                // reapply does not disable a standalone BMS.
                 this._setBmsManagedMarker(false);
                 return;
             }
@@ -1850,6 +1877,30 @@ export default class ThemeDeckExtension extends Extension {
     // disposed-actor error. This is the ONLY way build code may move
     // actors between parents: a raw insert_child_at_index() with a stale
     // actor is the call that segfaulted Mutter.
+    // Non-scrollable fallback: put a fixed row back into the stock
+    // menu. PopupMenu items go in directly; a bare St actor gets a
+    // neutral host item. Rows already parented are skipped.
+    _addFallbackRow(row, index = -1) {
+        const menu = this._indicator?.menu;
+        if (!menu || !row)
+            return;
+        try {
+            const item = row instanceof PopupMenu.PopupBaseMenuItem ? row : null;
+            const actor = item ? item.actor : row;
+            if (actor?.get_parent())
+                return;
+            if (item) {
+                menu.addMenuItem(item, index);
+                return;
+            }
+            const host = new PopupMenu.PopupBaseMenuItem({ reactive: false });
+            host.actor.add_child(actor);
+            menu.addMenuItem(host, index);
+        } catch (e) {
+            /* row is optional */
+        }
+    }
+
     _safeInsert(parent, actor, index = -1) {
         if (!parent || !actor)
             return false;
@@ -2362,11 +2413,15 @@ export default class ThemeDeckExtension extends Extension {
                 .filter(Boolean);
             reorder.reverse().forEach(actor =>
                 this._safeInsert(menu._themeWrapper, actor, 0));
-        } else if (this._wallpaperSwitch) {
-            try {
-                if (!switchActor.get_parent())
-                    menu.addMenuItem(this._wallpaperSwitch, 0);
-            } catch (e) { /* switch already placed/gone */ }
+        } else {
+            // _makeScrollable failed: the fixed rows above were never
+            // inserted (no wrapper). Re-add them to the plain menu, in
+            // reverse order so the final top-to-bottom order is kept.
+            for (const row of [this._staticBlurSwitch, this._blurRowActor,
+                               this._blurSwitch, this._accentRowActor,
+                               this._tintRowActor, this._accentFwSwitch,
+                               this._wallpaperSwitch, this._settingsRowActor])
+                this._addFallbackRow(row, 0);
         }
 
         const names = allPalettes();
@@ -2557,6 +2612,32 @@ export default class ThemeDeckExtension extends Extension {
                 argv.push('--accent-hex', accentHex, '--name', 'GNOME');
         }
         this._runInstall(argv, theme, only ? { only } : {});
+    }
+
+    // One place for the repeated "keep the panel widgets in sync with
+    // prefs" guards; a stale widget is nulled so later callbacks skip it.
+    _syncBlurWidgets() {
+        if (this._blurSwitch) {
+            try {
+                this._blurSwitch.state = prefBool(this._prefs, 'theme-blur', false);
+            } catch (e) {
+                this._blurSwitch = null;
+            }
+        }
+        if (this._staticBlurSwitch) {
+            try {
+                this._staticBlurSwitch.state =
+                    prefBool(this._prefs, 'application-blur-static', false);
+            } catch (e) {
+                this._staticBlurSwitch = null;
+            }
+        }
+        for (const sync of [this._syncPanelTintSlider,
+                            this._syncPanelBlurSlider]) {
+            try {
+                sync.call(this);
+            } catch (e) { /* stale slider */ }
+        }
     }
 
     _syncPanelTintSlider() {
