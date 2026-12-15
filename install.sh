@@ -558,6 +558,9 @@ configure_blur_my_shell() {
     save_gsetting "$1" "$2"
     gsettings set "$1" "$2" "$3" 2>/dev/null || true
   }
+  # BMS pauses popup blur under power-saver when this key is true. ThemeDeck
+  # blur needs popups blurred, so turn it off (settings-prev restores it).
+  _bms_set "$S" power-saver false
   # Panel/dock: keep the ThemeDeck CSS tint on top of the BMS blur.
   for _comp in panel dash-to-dock; do
     _bms_set "$S.$_comp" blur true

@@ -29,6 +29,10 @@ const BMS_PREV_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck
 const BMS_MANAGED_MARKER = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'bms-managed']);
 const BMS_PIPELINE_ID = 'pipeline_themedeck';
 const BMS_OWNED_KEYS = {
+    // BMS disables ALL popup blur while the system is in power-saver
+    // mode and its `power-saver` key is true. ThemeDeck blur must keep
+    // popups blurred, so we own (and restore) this key too.
+    root: ['power-saver'],
     panel: ['blur', 'pipeline', 'pipeline-auto-mode', 'override-background'],
     popup: ['blur', 'pipeline', 'pipeline-auto-mode', 'override-background',
         'blur-quick-settings', 'blur-calendar', 'blur-menus',
@@ -1729,6 +1733,10 @@ export default class ThemeDeckExtension extends Extension {
                 return;
             }
             this._captureBmsPrev(bms);
+            // BMS pauses popup blur in power-saver mode when this key is
+            // on. With ThemeDeck blur enabled, popups must stay blurred,
+            // so force it off (restored on blur-off by _restoreBmsPrev).
+            this._setBmsKey(bms.root, 'power-saver', false);
             const radius = this._bmsRadius();
             // Pipeline dict upsert, only when the dict unpacks sanely
             // (pipeline_default present): never rewrite a dict we could
