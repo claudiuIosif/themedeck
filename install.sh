@@ -100,8 +100,11 @@ root = sys.argv[1]
 def tool(name):
     return {"name": name, "ok": shutil.which(name) is not None}
 required = [tool("python3"), tool("gsettings"), tool("git")]
-optional = [tool(n) for n in ("gnome-extensions", "flatpak", "ptyxis",
-                             "btop", "code", "qbittorrent",
+# Tools the installer uses. Applications/extensions are targets, not
+# dependencies: keeping them in separate JSON groups lets Preferences
+# show "Requirements" and "Applied to (detected)" instead of mixing
+# prerequisites with the things ThemeDeck themes.
+optional = [tool(n) for n in ("gnome-extensions", "flatpak",
                              "gtk-update-icon-cache", "glib-compile-schemas")]
 try:
     import gi
@@ -143,16 +146,28 @@ _roots = [
     "/var/lib/flatpak/app/org.gnome.Shell.Extensions.UserTheme/current/active/files/share/gnome-shell/extensions",
     os.path.join(home, ".var/app/org.gnome.Shell.Extensions.UserTheme/data/gnome-shell/extensions"),
 ]
+def extension_installed(uuid):
+    return any(os.path.isdir(os.path.join(root, uuid)) for root in _roots)
+
 if not user_theme:
-    user_theme = any(
-        os.path.isdir(os.path.join(root, _uuid, "schemas"))
-        for root in _roots)
-optional.append({"name": "User Themes (Shell theme, auto-installed)", "ok": user_theme})
+    user_theme = extension_installed(_uuid)
+targets = []
+for name, cmd in (("Ptyxis", "ptyxis"), ("btop", "btop"),
+                  ("VS Code", "code"), ("qBittorrent", "qbittorrent"),
+                  ("Firefox", "firefox")):
+    targets.append({"name": name, "ok": shutil.which(cmd) is not None,
+                    "target": cmd})
+targets.append({"name": "User Themes (Shell theme)",
+                "ok": user_theme, "target": "shell"})
+targets.append({"name": "Blur my Shell (window blur)",
+                "ok": extension_installed("blur-my-shell@aunetx"),
+                "target": "blur"})
 core = all(x["ok"] for x in required) and all(
     v["ok"] for k, v in files.items()
     if k not in ("preferences", "schema source"))
 print(json.dumps({"ok": core, "required": required,
-                  "optional": optional, "files": files}, indent=2))
+                  "optional": optional, "targets": targets,
+                  "files": files}, indent=2))
 DEPS
 }
 

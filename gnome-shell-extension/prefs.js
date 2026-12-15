@@ -1190,13 +1190,20 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         }
         page.add(applyGroup);
 
-        // --- Dependencies --------------------------------------------------
-        const depsGroup = new Adw.PreferencesGroup({
-            title: 'Dependencies',
-            description: 'Checked against the installer in the repository above.',
+        // --- Requirements vs. applied-to -----------------------------------
+        // Tools/files are prerequisites; applications and Shell extensions
+        // are the things ThemeDeck themes. Mixing them in one "Dependencies"
+        // list made btop/qBittorrent look like missing requirements.
+        const reqGroup = new Adw.PreferencesGroup({
+            title: 'Requirements',
+            description: 'Tools and theme sources needed to render and apply a theme.',
+        });
+        const targetGroup = new Adw.PreferencesGroup({
+            title: 'Applied to (detected)',
+            description: 'Applications and Shell extensions found on this system.',
         });
         const depRows = [];
-        const addStatus = (name, subtitle, ok) => {
+        const addStatus = (group, name, subtitle, ok) => {
             const row = new Adw.ActionRow({ title: name, subtitle });
             // Text glyph, not an icon-theme image: emblem-ok-symbolic is
             // not reliably present/resolved under every icon theme
@@ -1207,8 +1214,8 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             });
             icon.add_css_class(ok ? 'themedeck-dep-ok' : 'themedeck-dep-warn');
             row.add_suffix(icon);
-            depsGroup.add(row);
-            depRows.push(row);
+            group.add(row);
+            depRows.push({ group, row });
         };
         let depsGeneration = 0;
         let depsProc = null;
@@ -1225,8 +1232,8 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 }
                 depsProc = null;
             }
-            for (const row of depRows)
-                depsGroup.remove(row);
+            for (const { group, row } of depRows)
+                group.remove(row);
             depRows.length = 0;
             const script = GLib.build_filenamev([detectRepo(), 'install.sh']);
             let proc;
@@ -1250,29 +1257,41 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                     err = e.message;
                 }
                 if (!p.get_successful()) {
-                    addStatus('Dependency check', (err || 'Installer failed').slice(-200), false);
+                    addStatus(reqGroup, 'Check failed', (err || 'Installer failed').slice(-200), false);
                     return;
                 }
                 let data;
                 try {
                     data = JSON.parse(out);
                 } catch (e) {
-                    addStatus('Dependency check', 'Invalid JSON from installer', false);
+                    addStatus(reqGroup, 'Check failed', 'Invalid JSON from installer', false);
                     return;
                 }
                 for (const item of [...(data.required || []), ...(data.optional || [])])
-                    addStatus(item.name, item.ok ? 'Available' : 'Missing / not detected', item.ok);
+                    addStatus(reqGroup, item.name,
+                        item.ok ? 'Available' : 'Missing / not detected', item.ok);
+                const files = Object.entries(data.files || {});
+                const missingFiles = files.filter(([, v]) => !v.ok).map(([k]) => k);
+                addStatus(reqGroup, 'Theme sources',
+                    missingFiles.length ? 'Missing: ' + missingFiles.join(', ')
+                        : `All ${files.length} present`, missingFiles.length === 0);
+                for (const item of data.targets || [])
+                    addStatus(targetGroup, item.name,
+                        item.ok ? 'Detected' : 'Not installed', item.ok);
                 const missing = (data.required || []).filter(x => !x.ok).map(x => x.name);
-                addStatus('Overall', missing.length ? 'Missing: ' + missing.join(', ') : 'Ready', missing.length === 0);
+                addStatus(reqGroup, 'Overall',
+                    missing.length ? 'Missing: ' + missing.join(', ') : 'Ready',
+                    missing.length === 0);
             });
         };
 
-        const refreshRow = new Adw.ActionRow({ title: 'Re-check dependencies' });
+        const refreshRow = new Adw.ActionRow({ title: 'Re-check requirements and targets' });
         const refreshButton = new Gtk.Button({ label: 'Re-check', valign: Gtk.Align.CENTER });
         refreshButton.connect('clicked', checkDeps);
         refreshRow.add_suffix(refreshButton);
-        depsGroup.add(refreshRow);
-        page.add(depsGroup);
+        reqGroup.add(refreshRow);
+        page.add(reqGroup);
+        page.add(targetGroup);
         checkDeps();
     }
 }
