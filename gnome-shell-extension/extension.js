@@ -586,6 +586,7 @@ export default class ThemeDeckExtension extends Extension {
         // disable(), so the first _buildMenu() after a re-enable touched
         // the old indicator's disposed rows).
         this._disposed = false;
+        this._bmsManaged = false;
         this._buildingMenu = false;
         this._buildMenuQueued = false;
         this._buildMenuIdleId = 0;
@@ -1569,6 +1570,57 @@ export default class ThemeDeckExtension extends Extension {
         }
     }
 
+    // ThemeDeck blur on/off tracks BMS presence: blur on enables
+    // Blur my Shell, blur off disables it again -- but only when
+    // ThemeDeck enabled it (_bmsManaged), so a BMS the user runs
+    // independently is never touched at login or on toggle-off of a
+    // blur that was never on. Uses the public Shell DBus API (the
+    // same one gnome-extensions CLI drives); falls back to editing
+    // enabled-extensions, which the Shell watches live.
+    _syncBmsExtensionEnabled(enabled) {
+        const UUID = 'blur-my-shell@aunetx';
+        try {
+            const shellSettings = new Gio.Settings({
+                schema_id: 'org.gnome.shell',
+            });
+            if (shellSettings.get_strv('enabled-extensions')
+                .includes(UUID) === enabled)
+                return;
+        } catch (e) { /* settings unavailable: try the call anyway */ }
+        try {
+            Gio.DBus.session.call(
+                'org.gnome.Shell', '/org/gnome/Shell/Extensions',
+                'org.gnome.Shell.Extensions',
+                enabled ? 'EnableExtension' : 'DisableExtension',
+                GLib.Variant.new('(s)', [UUID]), null,
+                Gio.DBusCallFlags.NONE, -1, null,
+                (conn, res) => {
+                    try {
+                        conn.call_finish(res);
+                    } catch (e) { /* not loaded / already in that state */ }
+                });
+            return;
+        } catch (e) { /* fall through to the list edit below */ }
+        try {
+            const shellSettings = new Gio.Settings({
+                schema_id: 'org.gnome.shell',
+            });
+            let enabledList = shellSettings.get_strv('enabled-extensions');
+            let disabledList = shellSettings.get_strv('disabled-extensions');
+            if (enabled) {
+                if (!enabledList.includes(UUID))
+                    enabledList.push(UUID);
+                disabledList = disabledList.filter(u => u !== UUID);
+            } else {
+                enabledList = enabledList.filter(u => u !== UUID);
+                if (!disabledList.includes(UUID))
+                    disabledList.push(UUID);
+            }
+            shellSettings.set_strv('enabled-extensions', enabledList);
+            shellSettings.set_strv('disabled-extensions', disabledList);
+        } catch (e) { /* shell settings gone */ }
+    }
+
     _syncBlur() {
         const bms = this._bmsSchemas();
         if (!bms)
@@ -1578,6 +1630,10 @@ export default class ThemeDeckExtension extends Extension {
             const on = prefBool(this._prefs, 'theme-blur', false) && i >= 0.08;
             if (!on) {
                 this._restoreBmsPrev(bms);
+                if (this._bmsManaged) {
+                    this._syncBmsExtensionEnabled(false);
+                    this._bmsManaged = false;
+                }
                 return;
             }
             this._captureBmsPrev(bms);
@@ -1669,6 +1725,12 @@ export default class ThemeDeckExtension extends Extension {
                 const a = Math.min(0.97, Math.max(0.35, 1 - 0.35 * i));
                 set(apps, 'opacity', Math.round(a * 255));
             }
+            // Blur is on: ThemeDeck owns BMS presence from here. If
+            // BMS was previously disabled (by our own blur-off path
+            // in an earlier session), this re-enables it; the flag
+            // remembers to disable it again when blur goes off.
+            this._bmsManaged = true;
+            this._syncBmsExtensionEnabled(true);
         } catch (e) {
             /* BMS settings gone mid-flight */
         }

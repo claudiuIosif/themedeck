@@ -1107,11 +1107,15 @@ elif [[ "$BLUR" == 1 ]]; then
 fi
 # Shell blur itself comes from Blur my Shell (palette tint stays in
 # ThemeDeck CSS). BMS is installed/configured/enabled only while the
-# user actually has blur on; with blur off it is left completely alone.
+# user actually has blur on. With blur off, disable BMS again -- but
+# only if ThemeDeck previously managed it (a bms-prev snapshot
+# exists); a user's standalone BMS setup is left alone.
 if [[ "$BLUR" == 1 ]]; then
   install_blur_my_shell || true
   configure_blur_my_shell || true
   enable_extension_uuid "$BMS_UUID" >/dev/null 2>&1 || true
+elif [[ -f "$STATE/bms-prev.json" ]]; then
+  gnome-extensions disable "$BMS_UUID" >/dev/null 2>&1 || true
 fi
 # Generating the icon set is the slowest render step; skip it entirely
 # when the icons component is not selected. Guarded: a partially updated
