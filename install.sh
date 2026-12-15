@@ -1949,17 +1949,24 @@ print("\t".join([bg, fg, curbg, bg, pal_str]))
 PY
 )"
       IFS=$'\t' read -r _gtbg _gtfg _gtcurbg _gtcurfg _gtpal <<< "$_gtcols"
-      # Text colour matches the other apps: use the renderer's
-      # semantic theme_fg_color from the generated GTK CSS instead
-      # of the raw palette Foreground (muted by palette design, e.g.
-      # Everforest Light #6E6758). ANSI palette colours stay the
-      # palette's own; cursor follows the same foreground.
-      _gtcssfg="$(python3 -c 'import re,sys; m=re.search(r"@define-color theme_fg_color (#[0-9A-Fa-f]{6});", open(sys.argv[1]).read()); print(m.group(1) if m else "")' "$STAGE/gtk-4.0/gtk.css" 2>/dev/null)"
+      # Same theme as the other apps: take the renderer's semantic
+      # colours from the generated GTK CSS (theme_fg_color for text,
+      # window_bg_color for the terminal background, theme_selected_*
+      # for selection) instead of the raw palette Foreground/
+      # Background (muted by palette design, e.g. Everforest Light
+      # #6E6758 on #E9ECED). ANSI palette colours stay the palette's
+      # own; cursor follows the same foreground/background pair.
+      _gtcss="$(python3 -c 'import re,sys; t=open(sys.argv[1]).read(); f=lambda n: (re.search(r"@define-color "+n+r" (#[0-9A-Fa-f]{6});", t) or [None,""])[1]; print("\t".join([f("theme_fg_color"), f("window_bg_color"), f("theme_selected_bg_color"), f("theme_selected_fg_color")]))' "$STAGE/gtk-4.0/gtk.css" 2>/dev/null)"
+      IFS=$'\t' read -r _gtcssfg _gtcssbg _gtselsbg _gtselsfg <<< "$_gtcss"
       if [[ -n "$_gtcssfg" ]]; then
         _gtfg="$_gtcssfg"
         _gtcurbg="$_gtcssfg"
       fi
-      _gtkeys="use-theme-colors foreground-color background-color cursor-foreground-color cursor-background-color cursor-colors-set bold-color-same-as-fg palette use-transparent-background background-transparency-percent"
+      if [[ -n "$_gtcssbg" ]]; then
+        _gtbg="$_gtcssbg"
+        _gtcurfg="$_gtcssbg"
+      fi
+      _gtkeys="use-theme-colors foreground-color background-color cursor-foreground-color cursor-background-color cursor-colors-set bold-color-same-as-fg palette highlight-colors-set highlight-foreground-color highlight-background-color use-transparent-background background-transparency-percent"
       if [[ ! -s "$STATE/gnome-terminal-prev.txt" ]]; then
         : > "$STATE/gnome-terminal-prev.txt"
         for uuid in $GTUUIDS; do
@@ -1983,6 +1990,16 @@ PY
           gsettings set "$schema" cursor-colors-set true 2>/dev/null || true
         schema_has_key "$schema" bold-color-same-as-fg && \
           gsettings set "$schema" bold-color-same-as-fg true 2>/dev/null || true
+        if [[ -n "$_gtselsbg" ]]; then
+          schema_has_key "$schema" highlight-background-color && \
+            gsettings set "$schema" highlight-background-color "'$_gtselsbg'" 2>/dev/null || true
+        fi
+        if [[ -n "$_gtselsfg" ]]; then
+          schema_has_key "$schema" highlight-foreground-color && \
+            gsettings set "$schema" highlight-foreground-color "'$_gtselsfg'" 2>/dev/null || true
+        fi
+        schema_has_key "$schema" highlight-colors-set && \
+          gsettings set "$schema" highlight-colors-set true 2>/dev/null || true
         gsettings set "$schema" palette "$_gtpal" 2>/dev/null || \
           warn "could not set GNOME Terminal palette for profile $uuid"
       done
@@ -2011,7 +2028,7 @@ PY
           fi
         done < "$STATE/gnome-terminal-prev.txt"
       fi
-      unset _gtcols _gtbg _gtfg _gtcurbg _gtcurfg _gtpal _gtkeys _op _tp _gtcssfg
+      unset _gtcols _gtbg _gtfg _gtcurbg _gtcurfg _gtpal _gtkeys _op _tp _gtcss _gtcssfg _gtcssbg _gtselsbg _gtselsfg
     else
       warn "palette $TERMINAL is missing for GNOME Terminal ($PSRC)"
     fi
