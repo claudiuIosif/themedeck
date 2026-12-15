@@ -650,7 +650,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
 
         const blurIntensityRow = new Adw.ActionRow({
             title: 'Blur intensity',
-            subtitle: '0% = no blur, 50% = BMS radius 60 at 82% opacity, 100% = BMS radius 100 at 100% (windows never below 82%).',
+            subtitle: '0% = no blur, 50% = BMS radius 60 at 82% opacity, 100% = BMS radius 100 at 100% (windows never below 82%; blur colour follows the slider).',
         });
         const blurScale = new Gtk.Scale({
             orientation: Gtk.Orientation.HORIZONTAL,

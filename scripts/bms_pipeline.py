@@ -8,12 +8,16 @@ gnome-shell-extension/extension.js (bmsPackPipelines) so every other
 user pipeline survives untouched, and refuses to rewrite a dict that
 does not unpack with pipeline_default present.
 
-Usage: bms_pipeline.py BMS_SCHEMAS_DIR RADIUS [R,G,B]
+Usage: bms_pipeline.py BMS_SCHEMAS_DIR RADIUS [R,G,B [BLEND]]
 The optional colour (0-255 per channel) pins a BMS `color` effect
 (blend_mode COLOR) behind the blur, so the blurred backdrop takes
 its hue/saturation from our palette tint colour instead of from
-whatever is behind the surface (the wallpaper). Without it, an
-existing colour effect is preserved untouched.
+whatever is behind the surface (the wallpaper). BLEND (0..1,
+default 1) is how strongly: at low blur-intensity the wallpaper
+still shows through the blur, at high intensity the blur takes
+the palette colour fully. Without a colour, an existing colour
+effect is preserved (its blend updated if BLEND is given alone
+via a 4th argument of just a number -- see main()).
 Exit 0 = pipeline present with the requested radius; 1 = not usable
 (missing BMS, no pipelines key, unreadable dict).
 """
@@ -62,17 +66,25 @@ def pack_pipelines(pipelines):
 
 
 def main(argv):
-    if len(argv) not in (3, 4):
+    if len(argv) not in (3, 4, 5):
         return 1
     schemas_dir, radius = argv[1], int(argv[2])
     rgb = None
-    if len(argv) == 4:
-        try:
-            rgb = tuple(int(c) / 255.0 for c in argv[3].split(","))
-        except ValueError:
-            return 1
-        if len(rgb) != 3:
-            return 1
+    blend = None
+    # Optional args: [R,G,B [BLEND]] or just [BLEND] (blend-only update).
+    extra = argv[3:] if len(argv) > 3 else []
+    if len(argv) == 5:
+        extra = [argv[3], argv[4]]
+    try:
+        if extra and "," in extra[0]:
+            rgb = tuple(int(c) / 255.0 for c in extra[0].split(","))
+            if len(rgb) != 3:
+                return 1
+            extra = extra[1:]
+        if extra:
+            blend = max(0.0, min(1.0, float(extra[0])))
+    except ValueError:
+        return 1
     source = Gio.SettingsSchemaSource.new_from_directory(
         schemas_dir, Gio.SettingsSchemaSource.get_default(), True)
     schema = source.lookup(ROOT_SCHEMA, True)
@@ -89,19 +101,33 @@ def main(argv):
     }]
     if rgb is not None:
         # Blend mode 16 (COLOR): keep the blurred image's luminosity,
-        # take hue+saturation from our palette colour at full strength.
+        # take hue+saturation from our palette colour. The colour's
+        # alpha is the blend amount: the blur-intensity slider, so
+        # at low intensity the wallpaper still shows through the
+        # blur and at high intensity the blur is palette-coloured.
+        alpha = blend if blend is not None else 1.0
         effects.append({
             "type": "color",
             "id": "effect_themedeck_color",
-            "params": {"color": (rgb[0], rgb[1], rgb[2], 1.0),
+            "params": {"color": (rgb[0], rgb[1], rgb[2], alpha),
                        "blend_mode": 16, "opacity_factor": 1.0},
         })
     else:
         # No colour given (radius-only updates): preserve any colour
-        # effect a previous full apply pinned.
+        # effect a previous full apply pinned, refreshing only its
+        # blend amount when one was passed.
         existing = pipelines.get(PIPELINE_ID) or {}
         for eff in existing.get("effects", []):
             if eff.get("type") == "color":
+                if blend is not None:
+                    params = dict(eff.get("params", {}))
+                    col = list(params.get("color") or [])
+                    while len(col) < 3:
+                        col.append(1.0)
+                    params["color"] = (col[0], col[1], col[2], blend)
+                    params["blend_mode"] = 16
+                    params["opacity_factor"] = 1.0
+                    eff = {**eff, "params": params}
                 effects.append(eff)
                 break
     want = {"name": "ThemeDeck", "effects": effects}

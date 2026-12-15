@@ -1784,12 +1784,27 @@ export default class ThemeDeckExtension extends Extension {
                     }];
                     // Preserve the installer's colour effect (palette
                     // hue/saturation over the blurred backdrop): a
-                    // radius-only drag update must never drop it.
+                    // radius-only drag update must never drop it, and
+                    // its blend amount follows the intensity slider
+                    // (low: wallpaper shows through the blur, high:
+                    // blur takes the palette colour fully).
                     const existing = pipelines[BMS_PIPELINE_ID];
                     const colorEff = existing?.effects?.find(
                         e => e?.type === 'color');
-                    if (colorEff)
-                        effects.push(colorEff);
+                    if (colorEff) {
+                        const col = Array.isArray(colorEff.params?.color)
+                            ? colorEff.params.color.slice(0, 3) : [];
+                        while (col.length < 3) col.push(1);
+                        effects.push({
+                            ...colorEff,
+                            params: {
+                                ...(colorEff.params || {}),
+                                color: [col[0], col[1], col[2],
+                                        Math.max(0, Math.min(1, i))],
+                                blend_mode: 16, opacity_factor: 1.0,
+                            },
+                        });
+                    }
                     const want = { name: 'ThemeDeck', effects };
                     if (JSON.stringify(pipelines[BMS_PIPELINE_ID]) !==
                         JSON.stringify(want)) {
