@@ -35,7 +35,11 @@ if [[ $_INFORMATIONAL -eq 0 ]]; then
   # The Shell extension watches GNOME accent/scheme; tell it an install is in
   # progress so it does not reapply the old theme from a stale installed.json.
   trap 'rm -f "$APPLYING_FLAG"' EXIT
-  : > "$APPLYING_FLAG"
+  # Record the PID so the Shell extension can tell a live installer from a
+  # flag left behind by a killed/unfinished run (SIGKILL skips the EXIT
+  # trap): a stale PID must not wedge _busy and show "Install running"
+  # at the next login.
+  printf '%s\n' "$$" > "$APPLYING_FLAG"
   # A successful apply means the stored theme is active again; a stale "restore
   # happened" marker from the extension's disable() must not trigger another run.
   rm -f "$STATE/restore-pending"

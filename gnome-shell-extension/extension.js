@@ -195,6 +195,50 @@ function isApplying() {
     return Gio.File.new_for_path(APPLYING_FLAG).query_exists(null);
 }
 
+// An applying flag written by the current installer contains its PID.
+// A killed installer (SIGKILL skips its EXIT trap) leaves a flag with
+// a dead PID; on the next login that must NOT be treated as a live
+// install (it used to wedge _busy for 180s and pop "Install running").
+// Empty flags from older installers still use the mtime fallback.
+function applyingFlagStatus() {
+    try {
+        const file = Gio.File.new_for_path(APPLYING_FLAG);
+        if (!file.query_exists(null))
+            return { exists: false, stale: true };
+        const [, bytes] = file.load_contents(null);
+        const pid = new TextDecoder().decode(bytes).trim();
+        if (/^\d+$/.test(pid)) {
+            const procDir = Gio.File.new_for_path('/proc/' + pid);
+            if (!procDir.query_exists(null))
+                return { exists: true, stale: true };
+            try {
+                const [, cmdBytes] = Gio.File.new_for_path(
+                    '/proc/' + pid + '/cmdline').load_contents(null);
+                const cmd = new TextDecoder().decode(cmdBytes);
+                if (!cmd.includes('install.sh'))
+                    return { exists: true, stale: true };
+            } catch (e) {
+                return { exists: true, stale: true };
+            }
+            return { exists: true, stale: false };
+        }
+    } catch (e) {
+        /* unreadable flag: fall through to the mtime check */
+    }
+    try {
+        const info = Gio.File.new_for_path(APPLYING_FLAG).query_info(
+            'time::modified', Gio.FileQueryInfoFlags.NONE, null);
+        const mt = info.get_modification_date_time();
+        return {
+            exists: true,
+            stale: !mt ||
+                GLib.DateTime.new_now_local().difference(mt) > 180 * 1000000,
+        };
+    } catch (e) {
+        return { exists: true, stale: true };
+    }
+}
+
 function readJson(path) {
     try {
         const file = Gio.File.new_for_path(path);
@@ -671,17 +715,9 @@ export default class ThemeDeckExtension extends Extension {
         // install.sh's EXIT trap) must not wedge _busy forever: recover
         // stale flags at once, and watchdog the recent ones.
         this._busy = false;
-        if (isApplying()) {
-            let stale = false;
-            try {
-                const info = Gio.File.new_for_path(APPLYING_FLAG).query_info(
-                    'time::modified', Gio.FileQueryInfoFlags.NONE, null);
-                const mt = info.get_modification_date_time();
-                stale = !!mt &&
-                    GLib.DateTime.new_now_local().difference(mt) > 180 * 1000000;
-            } catch (e) {
-                stale = false;
-            }
+        const applying = applyingFlagStatus();
+        if (applying.exists) {
+            const stale = applying.stale;
             if (stale) {
                 try {
                     Gio.File.new_for_path(APPLYING_FLAG).delete(null);
