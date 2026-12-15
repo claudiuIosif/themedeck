@@ -1850,9 +1850,9 @@ def main():
     parser.add_argument("--tint", type=float, default=0.5,
                         help="wallpaper colour strength slider, 0..1 (default 0.5 = original strength, 1 = double; only used with --wallpaper)")
     parser.add_argument("--blur", action="store_true",
-                        help="coloured blur: translucent palette surfaces + backdrop-filter on Shell/GTK4 surfaces")
+                        help="coloured blur: translucent palette surfaces over Blur my Shell (BMS does the actual blurring)")
     parser.add_argument("--blur-intensity", type=float, default=None,
-                        help="blur strength 0..1 (implies --blur; 0.5 = 8px radius / 82%% alpha, 1 = 16px / 65%%, radius capped for performance)")
+                        help="blur strength 0..1 (implies --blur; 0.5 = BMS radius 60 / 82%% alpha, 1 = BMS radius 100 / 100%%)")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2123,36 +2123,29 @@ def main():
     _blur_i = args.blur_intensity if args.blur_intensity is not None \
         else (0.5 if args.blur else 0.0)
     _blur_i = max(0.0, min(1.0, _blur_i))
-    # Below 8% the radius is a few px but backdrop-filter still forces
-    # compositor blur passes on every repaint - pure cost, no visible
-    # blur. Treat the bottom of the slider as fully off.
+    # Below 8% the BMS radius is a few px - pure cost, no visible
+    # blur. Treat the bottom of the slider as fully off (same cutoff
+    # in the extension/installer BMS radius mapping).
     if _blur_i < 0.08:
         _blur_i = 0.0
     if _blur_i > 0:
-        # Coloured blur everywhere the theme paints (not the wallpaper):
-        # surfaces become translucent versions of their palette colours
-        # with a saturated backdrop blur where the toolkit honours it
-        # (GTK >= 4.22 backdrop-filter; St may ignore the property on
-        # some Shell versions, leaving the translucent glass look).
-        # Performance-first strong blur: hide detail with a moderate
-        # radius (caps at 16px everywhere; blur cost grows with
-        # radius, worst on llvmpipe/VMs), but keep surfaces
-        # translucent enough that the blur actually shows - at 78-89%
-        # opacity the backdrop blur is buried (apps read solid, the
-        # earlier complaints). 82% at the midpoint / 65% at max keeps
-        # the blur visible while the palette colour dominates and
-        # detail stays hidden by opacity more than by kernel size.
-        # backdrop-filter only on popover/dialog surfaces (small and
-        # transient). NOT on window.background: a full-window backdrop
-        # blur region is recomputed on every repaint (terminal output,
-        # cursor blink, scrolling) and pegs a core on llvmpipe/VMs -
-        # measured in Ptyxis at ~92% CPU from launch. Windows keep the
-        # cheap translucent tint only; nested headerbar/sidebar/card
-        # filters likewise re-blurred the window backdrop every frame
-        # for no visible gain, so they never had one either.
-        _brad = int(round(_blur_i * 16))
-        _bsat = int(round(100 + 150 * _blur_i))
-        _alpha = 1.0 - 0.35 * _blur_i
+        # Blur my Shell does ALL the actual blurring (Shell surfaces
+        # and application windows, everywhere). ThemeDeck paints no
+        # blur of its own: no CSS backdrop-filter anywhere (it needs
+        # GTK >= 4.22, so it silently did nothing on older GTK such
+        # as Debian's 4.18, and a full-window filter pegged a core on
+        # llvmpipe/VMs anyway). What we generate is only our palette
+        # colour at reduced opacity - the tint stays ours, BMS blur
+        # shows through it (override-background off, pipeline
+        # brightness 1.0, so BMS never repaints or darkens it).
+        # Opacity tracks intensity directly, anchored at the midpoint
+        # so the default look is unchanged: 82% at 50%, rising from
+        # the formula's 65% endpoint (68% just above the 8% cutoff)
+        # to 100% at max. Stronger intensity therefore means a more
+        # opaque coloured surface (not a more transparent one); the
+        # BMS radius does the hiding at the top end, where the tint
+        # itself is opaque.
+        _alpha = 0.65 + 0.35 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)
         _alpha_pop = min(0.96, _alpha + 0.06)
         _alpha_fg = min(0.97, _alpha + 0.08)
@@ -2162,26 +2155,22 @@ def main():
                 "\n/* ThemeDeck coloured blur (opt-in) */\n"
                 # solid-csd/adw-window selectors included explicitly: the
                 # solid surface rule earlier in this file uses them, and
-                # listing them here (appended last) guarantees the blur
+                # listing them here (appended last) guarantees the translucency
                 # rule wins for libadwaita windows too, regardless of
                 # how specificity ties shake out.
                 "window.background,\nwindow.background.csd,\n"
                 "window.background.solid-csd,\nwindow.adw-window,\n"
                 ".adw-window,\n.adw-preferences-window {\n"
                 f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_alpha * 100))}%, transparent);\n}}\n"
-                # No backdrop-filter on the window itself: a full-window
-                # blur region is recomputed on every repaint (terminal
-                # output, cursor blink, scrolling) and pegged a core on
-                # llvmpipe/VMs. The real Shell/window backdrop blur comes
-                # from Blur my Shell; below, only popovers/dialogs get a
-                # CSS backdrop-filter of their own.
+                # No backdrop-filter anywhere: the real blur comes
+                # from Blur my Shell; these rules are only our palette
+                # tint, translucent so that blur shows through.
                 "headerbar,\n.adw-header-bar {\n"
                 f"  background-color: color-mix(in srgb, @headerbar_bg_color {int(round(_alpha * 100))}%, transparent);\n}}\n"
                 ".navigation-sidebar,\n.sidebar {\n"
                 f"  background-color: color-mix(in srgb, @sidebar_bg_color {int(round(_alpha_side * 100))}%, transparent);\n}}\n"
                 "popover > contents,\ndialog,\nmessagedialog {\n"
-                f"  background-color: color-mix(in srgb, @popover_bg_color {int(round(_alpha_pop * 100))}%, transparent);\n"
-                f"  backdrop-filter: blur({_brad}px) saturate({_bsat}%);\n}}\n"
+                f"  background-color: color-mix(in srgb, @popover_bg_color {int(round(_alpha_pop * 100))}%, transparent);\n}}\n"
                 # Foreground surfaces inside windows: cards/boxed lists
                 # share the window's translucency (kept a bit more opaque
                 # so rows stay readable) but no filter of their own - the
@@ -2224,24 +2213,24 @@ def main():
         # stopped taking the theme at all. The terminal keeps its
         # opaque palette colours; blur applies to the window chrome
         # (headerbar/popovers) around it instead.
-        # Panel/menus stay much more transparent than windows: that is
-        # the range where the Shell blur was actually visible when
-        # first shipped (35% at the old maximum). At 82% the backdrop
-        # blur is buried under the tint and the top bar reads solid -
-        # windows/terminal keep the whiter values, these do not.
-        _panel_a = max(0.45, 1.0 - 0.7 * _blur_i)
-        _menu_a = min(0.96, max(0.50, 1.0 - 0.57 * _blur_i))
+        # Panel/menus stay more transparent than windows at the same
+        # intensity (65% / 72% at the 50% anchor, vs 82% for windows),
+        # so the Shell blur behind them remains visible there; all
+        # surfaces rise together toward opaque at max. The clamps
+        # mirror the previous inverted formulas' endpoints.
+        _panel_a = max(0.45, 0.3 + 0.7 * _blur_i)
+        _menu_a = min(0.96, max(0.50, 0.43 + 0.57 * _blur_i))
         # Quick settings has a real BMS blur actor behind it, but the
         # generic 72%-opaque menu tint at 50% buries it (confirmed:
         # blur was present, just not visible). Keep this surface a bit
         # more transparent so the existing blur shows through.
-        _quick_a = max(0.25, 1.0 - 0.75 * _blur_i)
+        _quick_a = max(0.25, 0.25 + 0.75 * _blur_i)
         # ONE RULE PER SELECTOR. A single comma list is all-or-nothing:
         # St 17 (GNOME 49.5) rejects the whole rule if any selector in it
         # is unsupported, and the QS/panel stayed fully opaque despite
         # !important. Separate short rules make one bad selector cost
         # only itself. No backdrop-filter here: St has no such property
-        # (verified in libshell), the native actors provide Shell blur.
+        # (verified in libshell); Blur my Shell provides the Shell blur.
         _panel_rules = (
             "#panel",
         )

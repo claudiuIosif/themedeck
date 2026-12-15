@@ -642,7 +642,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         // wallpaper itself); independent of wallpaper mode.
         const blurRow = new Adw.SwitchRow({
             title: 'Blurred surfaces',
-            subtitle: 'Translucent, colour-saturated blur behind panel, menus and windows (GTK4/Shell).',
+            subtitle: 'Translucent palette tint over Blur my Shell blur behind panel, menus and windows.',
         });
         settings.bind('theme-blur', blurRow, 'active',
             Gio.SettingsBindFlags.DEFAULT);
@@ -650,7 +650,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
 
         const blurIntensityRow = new Adw.ActionRow({
             title: 'Blur intensity',
-            subtitle: '0% = no blur, 50% = 8px radius, 100% = 16px (performance-capped).',
+            subtitle: '0% = no blur, 50% = BMS radius 60 at 82% opacity, 100% = BMS radius 100 at 100%.',
         });
         const blurScale = new Gtk.Scale({
             orientation: Gtk.Orientation.HORIZONTAL,
@@ -690,46 +690,6 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         }
         themeGroup.add(appBlurStaticRow);
 
-        // Live preview: while dragging, temporarily restyle THIS window
-        // with the would-be blur values (same formulas as render.py,
-        // radius capped at 16px), so the effect is visible immediately
-        // instead of after a full reapply + app restart. The provider
-        // lives on the window's style context and dies with it.
-        let blurPreviewProvider = null;
-        let blurPreviewTimer = 0;
-        let blurPreviewValue = 0;
-        const applyBlurPreview = v => {
-            try {
-                const ctx = window.get_style_context();
-                if (blurPreviewProvider) {
-                    ctx.remove_provider(blurPreviewProvider);
-                    blurPreviewProvider = null;
-                }
-                if (!prefBool(settings, 'theme-blur', false) || v < 0.08)
-                    return;
-                const radius = Math.round(v * 16);
-                const alphaPct = Math.round(Math.max(0.65, 1 - 0.35 * v) * 100);
-                const sat = Math.round(100 + 250 * v);
-                blurPreviewProvider = new Gtk.CssProvider();
-                blurPreviewProvider.load_from_data(
-                    `window.background { background-color: color-mix(in srgb, @window_bg_color ${alphaPct}%, transparent); backdrop-filter: blur(${radius}px) saturate(${sat}%); }`, -1);
-                ctx.add_provider(blurPreviewProvider,
-                    Gtk.STYLE_PROVIDER_PRIORITY_USER + 1);
-            } catch (e) {
-                /* preview is best-effort */
-            }
-        };
-        const queueBlurPreview = v => {
-            blurPreviewValue = v;
-            if (blurPreviewTimer)
-                return;
-            blurPreviewTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 80, () => {
-                blurPreviewTimer = 0;
-                applyBlurPreview(blurPreviewValue);
-                return GLib.SOURCE_REMOVE;
-            });
-        };
-
         let blurTimer = 0;
         let blurSyncing = false;
         blurScale.connect('value-changed', () => {
@@ -737,7 +697,6 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 return;
             const value = Math.round(blurScale.get_value());
             blurValue.set_label(`${value}%`);
-            queueBlurPreview(value / 100);
             if (blurTimer)
                 GLib.source_remove(blurTimer);
             blurTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
@@ -759,7 +718,6 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             const blurOn = prefBool(settings, 'theme-blur', false);
             blurIntensityRow.set_sensitive(blurOn);
             appBlurStaticRow.set_sensitive(blurOn);
-            applyBlurPreview(blurPercent() / 100);
         };
         syncBlurSensitivity();
         const blurModeId = settings.connect(

@@ -532,7 +532,7 @@ configure_blur_my_shell() {
     "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 60)"
   sigma="$(python3 -c 'import sys; print(min(80, max(0, round(10 + 40 * float(sys.argv[1])))))' \
     "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 30)"
-  opacity="$(python3 -c 'import sys; i=float(sys.argv[1]); print(round(min(0.97, max(0.35, 1 - 0.35 * i)) * 255))' \
+  opacity="$(python3 -c 'import sys; i=float(sys.argv[1]); print(round(min(0.97, max(0.35, 0.65 + 0.35 * i)) * 255))' \
     "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 210)"
   local S=org.gnome.shell.extensions.blur-my-shell
   local has_pipes=0
@@ -591,7 +591,7 @@ configure_blur_my_shell() {
   fi
   # Application windows: dynamic (real backdrop) blur behind every
   # window by default, ThemeDeck CSS tint on top; opacity tracks
-  # the window alpha the renderer bakes into GTK (1 - 0.35*i).
+  # the window alpha the renderer bakes into GTK (0.65 + 0.35*i).
   # Static blur only when the application-blur-static pref asks for
   # it: its monitor-sized wallpaper snapshot, inverse-compensated
   # per allocation, visibly swims behind the window during
@@ -1794,7 +1794,7 @@ PY
     fi
     _bi="${BLUR_INTENSITY:-0.5}"
     if [[ "$BLUR" == 1 ]] && awk -v i="$_bi" 'BEGIN { exit !(i >= 0.08) }' 2>/dev/null; then
-      _op="$(awk -v i="$_bi" 'BEGIN { v = 1 - 0.35 * i; if (v < 0.65) v = 0.65; printf "%.2f", v }')"
+      _op="$(awk -v i="$_bi" 'BEGIN { v = 0.65 + 0.35 * i; if (v < 0.65) v = 0.65; printf "%.2f", v }')"
       for uuid in $UUIDS; do
         gsettings set "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
           opacity "$_op" 2>/dev/null || true

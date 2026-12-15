@@ -81,13 +81,13 @@
     <key name="theme-blur" type="b">
       <default>false</default>
       <summary>Coloured blur on theme surfaces</summary>
-      <description>Make Shell/GTK4 surfaces (panel, menus, windows, sidebars, popovers) translucent with a saturated backdrop blur, keeping the palette colours. Needs GTK 4.22+ for real backdrop blur; apps must restart.</description>
+      <description>Make Shell/GTK surfaces (panel, menus, windows, sidebars, popovers) translucent palette tints, keeping our colours, with Blur my Shell doing the actual blur behind them. Apps must restart for the translucency to apply.</description>
     </key>
     <key name="blur-intensity" type="d">
       <default>0.5</default>
       <range min="0.0" max="1.0"/>
       <summary>Blur intensity</summary>
-      <description>Strength of the coloured surface blur (0 = none, 0.5 = 8px CSS backdrop radius at 82% opacity and BMS pipeline radius 60, 1 = 16px at 65% and BMS radius 100). Same radius everywhere, capped for performance. Applied only while theme-blur is on; the actual Shell blur is performed by Blur my Shell.</description>
+      <description>Strength of the Blur my Shell blur behind our translucent palette surfaces (0 = none, 0.5 = BMS pipeline radius 60 at 82% opacity, 1 = BMS radius 100 at 100% opacity). Opacity rises with intensity from the 50% anchor. Same BMS radius everywhere, capped for performance. Applied only while theme-blur is on; the actual blur is performed by Blur my Shell, our colours stay on top.</description>
     </key>
     <key name="application-blur-static" type="b">
       <default>false</default>

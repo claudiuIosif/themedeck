@@ -1821,8 +1821,8 @@ export default class ThemeDeckExtension extends Extension {
                 set(apps, 'dynamic-opacity', false);
                 set(apps, 'blur-menus', true);
                 // Opacity tracks the window alpha the renderer bakes
-                // into GTK (1 - 0.35*i).
-                const a = Math.min(0.97, Math.max(0.35, 1 - 0.35 * i));
+                // into GTK (0.65 + 0.35*i; 82% at the 50% anchor).
+                const a = Math.min(0.97, Math.max(0.35, 0.65 + 0.35 * i));
                 set(apps, 'opacity', Math.round(a * 255));
             }
             // Blur is on: ThemeDeck owns BMS presence from here. If
