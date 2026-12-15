@@ -313,6 +313,18 @@ if applied ptyxis && [[ -f "$STATE/ptyxis-copied.txt" ]]; then
     [[ -n "$p" ]] && rm -f "$HOME/.local/share/org.gnome.Ptyxis/palettes/$p.palette"
   done < "$STATE/ptyxis-copied.txt"
 fi
+if applied ptyxis && [[ -f "$STATE/gnome-terminal-prev.txt" ]]; then
+  while IFS='|' read -r uuid key value; do
+    [[ -n "$uuid" && -n "$key" ]] || continue
+    _schema="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$uuid/"
+    if [[ -n "$value" ]]; then
+      gsettings set "$_schema" "$key" "$value" 2>/dev/null || true
+    else
+      gsettings reset "$_schema" "$key" 2>/dev/null || true
+    fi
+  done < "$STATE/gnome-terminal-prev.txt"
+  unset _schema
+fi
 if [[ -z "$ONLY" || ",$ONLY," == *,extension,* ]]; then
   _ext_was_enabled=0
   if [[ "$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || true)" == *themedeck@local* ]]; then
@@ -502,7 +514,7 @@ if [[ $KEEP_STATE -eq 1 ]]; then
   # enable can re-apply, but drop consumed backups so fresh ones are made.
   [[ ! -s "$MANIFEST" ]] && rm -f "$MANIFEST"
   if [[ -z "$ONLY" ]] || applied ptyxis; then
-    rm -f "$STATE/ptyxis-prev.txt" "$STATE/ptyxis-copied.txt" "$STATE/ptyxis-opacity-prev.txt"
+    rm -f "$STATE/ptyxis-prev.txt" "$STATE/ptyxis-copied.txt" "$STATE/ptyxis-opacity-prev.txt" "$STATE/gnome-terminal-prev.txt"
   fi
   if [[ -z "$ONLY" ]] || applied dhruva; then
     rm -f "$STATE/dhruva-prev.txt"
@@ -528,7 +540,7 @@ elif [[ -z "$ONLY" ]]; then
   echo "Done. Log out/in to apply."
 else
   [[ ! -s "$MANIFEST" ]] && rm -f "$MANIFEST"
-  applied ptyxis && rm -f "$STATE/ptyxis-prev.txt" "$STATE/ptyxis-copied.txt" "$STATE/ptyxis-opacity-prev.txt"
+  applied ptyxis && rm -f "$STATE/ptyxis-prev.txt" "$STATE/ptyxis-copied.txt" "$STATE/ptyxis-opacity-prev.txt" "$STATE/gnome-terminal-prev.txt"
   applied dhruva && rm -f "$STATE/dhruva-prev.txt"
   applied flatpak && rm -f "$STATE/flatpak-override.prev"
   [[ $RESET_VISUAL -eq 1 ]] && rm -f "$STATE/aura-daemon-disabled"

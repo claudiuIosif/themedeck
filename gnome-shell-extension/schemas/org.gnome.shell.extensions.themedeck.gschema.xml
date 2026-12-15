@@ -48,7 +48,7 @@
     </key>
     <key name="apply-ptyxis" type="b">
       <default>true</default>
-      <summary>Theme Ptyxis terminal</summary>
+      <summary>Theme terminal (Ptyxis / GNOME Terminal)</summary>
     </key>
     <key name="apply-flatpak" type="b">
       <default>true</default>

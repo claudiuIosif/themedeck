@@ -156,7 +156,7 @@ def extension_installed(uuid):
 if not user_theme:
     user_theme = extension_installed(_uuid)
 targets = []
-for name, cmd in (("Ptyxis", "ptyxis"), ("btop", "btop"),
+for name, cmd in (("Ptyxis", "ptyxis"), ("GNOME Terminal", "gnome-terminal"), ("btop", "btop"),
                   ("VS Code", "code"), ("qBittorrent", "qbittorrent"),
                   ("Firefox", "firefox")):
     targets.append({"name": name, "ok": shutil.which(cmd) is not None,
@@ -1872,6 +1872,153 @@ PY
         fi
       done < "$STATE/settings-prev.txt"
     fi
+    fi
+  fi
+fi
+
+# GNOME Terminal (Debian's default terminal, where there is no Ptyxis):
+# same generated palette, via its legacy profile dconf keys. Save old
+# values once so uninstall / component-restore can put them back.
+GTERM_BIN="$(command -v gnome-terminal 2>/dev/null || true)"
+if [[ -n "$TERMINAL" && -n "$GTERM_BIN" ]] && \
+   gsettings list-schemas 2>/dev/null | grep -qx org.gnome.Terminal.Legacy.Profile; then
+  if should_apply_component ptyxis "GNOME Terminal ($TERMINAL)"; then
+    log "11/16  GNOME Terminal palette ($TERMINAL)"
+    PSRC="$ROOT/palettes/$TERMINAL.palette"
+    [[ -f "$STAGE/palettes/$TERMINAL.palette" ]] && PSRC="$STAGE/palettes/$TERMINAL.palette"
+    [[ -f "$STATE/palettes/$TERMINAL.palette" ]] && PSRC="$STATE/palettes/$TERMINAL.palette"
+    GTUUIDS="$(gsettings get org.gnome.Terminal.ProfilesList list 2>/dev/null | tr -d "[]'," || true)"
+    if [[ -f "$PSRC" && -n "$GTUUIDS" ]]; then
+      # Colours for the active scheme face (mirrors render.py's
+      # resolved_dark: explicit prefer-* wins, 'default' follows the
+      # portal, unresolved defaults to light), one tab-separated line:
+      # BG, FG, CURSOR_BG, CURSOR_FG, palette as gvariant array text.
+      _gtcols="$(python3 - "$PSRC" "${GS_SCHEME:-}" <<'PY'
+import configparser, re, subprocess, sys
+c = configparser.ConfigParser(); c.optionxform = str; c.read(sys.argv[1])
+scheme = sys.argv[2] if len(sys.argv) > 2 else ""
+if scheme == "prefer-light":
+    light = True
+elif scheme == "prefer-dark":
+    light = False
+else:
+    light = True
+    try:
+        out = subprocess.check_output(
+            ["gdbus", "call", "--session", "--dest",
+             "org.freedesktop.portal.Desktop", "--object-path",
+             "/org/freedesktop/portal/desktop", "--method",
+             "org.freedesktop.portal.Settings.Read",
+             "org.gnome.desktop.interface", "color-scheme"],
+            text=True, timeout=3, stderr=subprocess.DEVNULL)
+        m = re.search(r"uint32\s+(\d+)", out)
+        if m and m.group(1) == "2":
+            light = False
+        elif m and m.group(1) == "1":
+            light = True
+        else:
+            m = re.search(r"'(prefer-dark|prefer-light)'", out)
+            if m:
+                light = m.group(1) == "prefer-light"
+    except Exception:
+        pass
+dual = "Light" in c and "Dark" in c
+if dual:
+    sec = c["Light" if light else "Dark"]
+elif "Palette" in c:
+    sec = c["Palette"]
+elif c.sections():
+    sec = c[c.sections()[0]]
+else:
+    sec = {}
+def get(k, f=""):
+    return sec.get(k, f) or f
+def rgb(hexv):
+    h = (hexv or "").lstrip("#")
+    if len(h) != 6:
+        return "rgb(0,0,0)"
+    try:
+        return "rgb(%d,%d,%d)" % tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return "rgb(0,0,0)"
+bg = get("Background", "#1E2229"); fg = get("Foreground", "#BBBBBB")
+curbg = get("Cursor") or get("CursorBackground") or fg
+pal = [rgb(get(f"Color{i}", fg if i in (7, 15) else bg)) for i in range(16)]
+pal_str = "[" + ",".join("'%s'" % p for p in pal) + "]"
+print("\t".join([bg, fg, curbg, bg, pal_str]))
+PY
+)"
+      IFS=$'\t' read -r _gtbg _gtfg _gtcurbg _gtcurfg _gtpal <<< "$_gtcols"
+      _gtkeys="use-theme-colors foreground-color background-color cursor-foreground-color cursor-background-color cursor-colors-set bold-color-same-as-fg palette use-transparent-background background-transparency-percent"
+      if [[ ! -s "$STATE/gnome-terminal-prev.txt" ]]; then
+        : > "$STATE/gnome-terminal-prev.txt"
+        for uuid in $GTUUIDS; do
+          schema="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$uuid/"
+          for key in $_gtkeys; do
+            schema_has_key "$schema" "$key" || continue
+            printf '%s|%s|%s\n' "$uuid" "$key" "$(gsettings get "$schema" "$key" 2>/dev/null || true)" >> "$STATE/gnome-terminal-prev.txt"
+          done
+        done
+      fi
+      for uuid in $GTUUIDS; do
+        schema="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$uuid/"
+        gsettings set "$schema" use-theme-colors false 2>/dev/null || true
+        gsettings set "$schema" foreground-color "'$_gtfg'" 2>/dev/null || true
+        gsettings set "$schema" background-color "'$_gtbg'" 2>/dev/null || true
+        schema_has_key "$schema" cursor-background-color && \
+          gsettings set "$schema" cursor-background-color "'$_gtcurbg'" 2>/dev/null || true
+        schema_has_key "$schema" cursor-foreground-color && \
+          gsettings set "$schema" cursor-foreground-color "'$_gtcurfg'" 2>/dev/null || true
+        schema_has_key "$schema" cursor-colors-set && \
+          gsettings set "$schema" cursor-colors-set true 2>/dev/null || true
+        schema_has_key "$schema" bold-color-same-as-fg && \
+          gsettings set "$schema" bold-color-same-as-fg true 2>/dev/null || true
+        gsettings set "$schema" palette "$_gtpal" 2>/dev/null || \
+          warn "could not set GNOME Terminal palette for profile $uuid"
+      done
+      # Terminal translucency for blur, mirroring the Ptyxis opacity
+      # above: percent-transparent derived from the window alpha.
+      _bi="${BLUR_INTENSITY:-0.5}"
+      if [[ "$BLUR" == 1 ]] && awk -v i="$_bi" 'BEGIN { exit !(i >= 0.08) }' 2>/dev/null; then
+        _op="$(awk -v i="$_bi" 'BEGIN { v = 0.65 + 0.35 * i; if (v < 0.825) v = 0.825; printf "%.2f", v }')"
+        _tp="$(awk -v o="$_op" 'BEGIN { printf "%d", (1 - o) * 100 + 0.5 }')"
+        for uuid in $GTUUIDS; do
+          schema="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$uuid/"
+          schema_has_key "$schema" use-transparent-background && \
+            gsettings set "$schema" use-transparent-background true 2>/dev/null || true
+          schema_has_key "$schema" background-transparency-percent && \
+            gsettings set "$schema" background-transparency-percent "$_tp" 2>/dev/null || true
+        done
+      elif [[ -f "$STATE/gnome-terminal-prev.txt" ]]; then
+        while IFS='|' read -r uuid key value; do
+          case "$key" in use-transparent-background|background-transparency-percent) ;; *) continue ;; esac
+          [[ -n "$uuid" && -n "$key" ]] || continue
+          schema="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$uuid/"
+          if [[ -n "$value" ]]; then
+            gsettings set "$schema" "$key" "$value" 2>/dev/null || true
+          else
+            gsettings reset "$schema" "$key" 2>/dev/null || true
+          fi
+        done < "$STATE/gnome-terminal-prev.txt"
+      fi
+      unset _gtcols _gtbg _gtfg _gtcurbg _gtcurfg _gtpal _gtkeys _op _tp
+    else
+      warn "palette $TERMINAL is missing for GNOME Terminal ($PSRC)"
+    fi
+    unset GTUUIDS PSRC
+  else
+    log "11/16  GNOME Terminal - skipped"
+    if [[ $RESTORE_SKIPPED -eq 1 ]]; then
+      GTUUIDS="$(gsettings get org.gnome.Terminal.ProfilesList list 2>/dev/null | tr -d "[]'," || true)"
+      for uuid in $GTUUIDS; do
+        schema="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$uuid/"
+        for key in use-theme-colors foreground-color background-color cursor-foreground-color cursor-background-color cursor-colors-set bold-color-same-as-fg palette use-transparent-background background-transparency-percent; do
+          schema_has_key "$schema" "$key" || continue
+          gsettings reset "$schema" "$key" 2>/dev/null || true
+        done
+      done
+      rm -f "$STATE/gnome-terminal-prev.txt"
+      unset GTUUIDS
     fi
   fi
 fi

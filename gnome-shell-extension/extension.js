@@ -76,7 +76,7 @@ const COMPONENTS = [
     ['apply-btop', 'btop'],
     ['apply-vscode', 'VS Code'],
     ['apply-qbittorrent', 'qBittorrent'],
-    ['apply-ptyxis', 'Ptyxis'],
+    ['apply-ptyxis', 'Terminal'],
     ['apply-flatpak', 'Flatpak apps'],
     ['apply-dhruva', 'Dhruva dock'],
     ['apply-extension', 'ThemeDeck extension'],

@@ -56,7 +56,7 @@ const COMPONENTS = [
     ['apply-btop', 'btop', 'btop theme file and color_theme setting.'],
     ['apply-vscode', 'VS Code', 'Workbench colors in settings.json.'],
     ['apply-qbittorrent', 'qBittorrent', 'Custom UI theme and stylesheet.'],
-    ['apply-ptyxis', 'Ptyxis', 'Terminal palette for every profile.'],
+    ['apply-ptyxis', 'Terminal', 'Terminal palette for every profile (Ptyxis / GNOME Terminal).'],
     ['apply-flatpak', 'Flatpak apps', 'User overrides and per-app GTK stylesheets.'],
     ['apply-dhruva', 'Dhruva dock', 'Dock colors when Dhruva is installed.'],
     ['apply-extension', 'ThemeDeck extension', 'Keep the picker extension installed/enabled.'],
