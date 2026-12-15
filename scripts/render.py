@@ -2154,8 +2154,14 @@ def main():
         _bsat = int(round(100 + 150 * _blur_i))
         _alpha = 1.0 - 0.35 * _blur_i
         _alpha_side = min(0.96, _alpha + 0.04)
-        _alpha_pop = min(0.96, _alpha + 0.06)
         _alpha_fg = min(0.97, _alpha + 0.08)
+        # One alpha for every surface that sits in front of a real BMS
+        # blur actor: topbar/popups/Shell menus and GTK4 popovers/
+        # dialogs. Windows keep the more opaque _alpha above for
+        # readability; popups were 0.88 while the topbar was 0.65,
+        # which made the same blur look different across the desktop.
+        _top_a = max(0.45, 1.0 - 0.7 * _blur_i)
+        _alpha_pop = _top_a
         with open(os.path.join(out, "gtk-4.0", "gtk.css"), "a",
                   encoding="utf-8") as handle:
             handle.write(
@@ -2213,7 +2219,12 @@ def main():
             "headerbar,\nheaderbar.titlebar,\n.titlebar,\n"
             "window.csd > headerbar,\nwindow.csd > .titlebar {\n"
             f"  background-color: rgba({_hb_rgb[0]},{_hb_rgb[1]},"
-            f"{_hb_rgb[2]},{_alpha:.2f});\n}}\n")
+            f"{_hb_rgb[2]},{_alpha:.2f});\n}}\n"
+            # GTK3 popups/dialogs match the topbar alpha instead of the
+            # window alpha, like their GTK4 counterparts.
+            "dialog,\nmessagedialog,\nwindow.dialog,\n"
+            "popover,\npopover.background {\n"
+            f"  background-color: rgba({_r},{_g},{_b},{_top_a:.2f});\n}}\n")
         for _rel in (os.path.join(out, "gtk-3.0", "gtk.css"),
                      os.path.join(out, "theme", "gtk-3.0", "gtk.css")):
             with open(_rel, "a", encoding="utf-8") as handle:
@@ -2224,12 +2235,8 @@ def main():
         # stopped taking the theme at all. The terminal keeps its
         # opaque palette colours; blur applies to the window chrome
         # (headerbar/popovers) around it instead.
-        # Every topbar surface uses ONE alpha: panel, quick settings,
-        # popup menus, the date/calendar popover and its boxed rows.
-        # Different values (0.65/0.72/0.62) made the same blur look
-        # inconsistent; at 0.5 intensity this gives 0.65, with BMS's
-        # blur actor clearly visible through the tint.
-        _top_a = max(0.45, 1.0 - 0.7 * _blur_i)
+        # Every topbar surface uses the same _top_a defined above,
+        # shared with GTK4/GTK3 popup surfaces.
         # ONE RULE PER SELECTOR. A single comma list is all-or-nothing:
         # St 17 (GNOME 49.5) rejects the whole rule if any selector in it
         # is unsupported. No backdrop-filter here: St has no such
