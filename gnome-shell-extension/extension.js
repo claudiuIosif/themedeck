@@ -1777,14 +1777,20 @@ export default class ThemeDeckExtension extends Extension {
                 if (pipelines && typeof pipelines === 'object' &&
                     pipelines['pipeline_default']) {
                     usePipelines = true;
-                    const want = {
-                        name: 'ThemeDeck',
-                        effects: [{
-                            type: 'dual_kawase_blur',
-                            id: 'effect_themedeck',
-                            params: { unscaled_radius: radius, brightness: 1.0 },
-                        }],
-                    };
+                    const effects = [{
+                        type: 'dual_kawase_blur',
+                        id: 'effect_themedeck',
+                        params: { unscaled_radius: radius, brightness: 1.0 },
+                    }];
+                    // Preserve the installer's colour effect (palette
+                    // hue/saturation over the blurred backdrop): a
+                    // radius-only drag update must never drop it.
+                    const existing = pipelines[BMS_PIPELINE_ID];
+                    const colorEff = existing?.effects?.find(
+                        e => e?.type === 'color');
+                    if (colorEff)
+                        effects.push(colorEff);
+                    const want = { name: 'ThemeDeck', effects };
                     if (JSON.stringify(pipelines[BMS_PIPELINE_ID]) !==
                         JSON.stringify(want)) {
                         pipelines[BMS_PIPELINE_ID] = want;

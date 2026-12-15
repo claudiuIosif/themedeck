@@ -8,7 +8,12 @@ gnome-shell-extension/extension.js (bmsPackPipelines) so every other
 user pipeline survives untouched, and refuses to rewrite a dict that
 does not unpack with pipeline_default present.
 
-Usage: bms_pipeline.py BMS_SCHEMAS_DIR RADIUS
+Usage: bms_pipeline.py BMS_SCHEMAS_DIR RADIUS [R,G,B]
+The optional colour (0-255 per channel) pins a BMS `color` effect
+(blend_mode COLOR) behind the blur, so the blurred backdrop takes
+its hue/saturation from our palette tint colour instead of from
+whatever is behind the surface (the wallpaper). Without it, an
+existing colour effect is preserved untouched.
 Exit 0 = pipeline present with the requested radius; 1 = not usable
 (missing BMS, no pipelines key, unreadable dict).
 """
@@ -26,6 +31,8 @@ ROOT_SCHEMA = "org.gnome.shell.extensions.blur-my-shell"
 def pack_param(value):
     if isinstance(value, bool):
         return GLib.Variant.new_boolean(value)
+    if isinstance(value, int):
+        return GLib.Variant.new_int32(value)
     if isinstance(value, str):
         return GLib.Variant.new_string(value)
     if isinstance(value, (list, tuple)):
@@ -55,9 +62,17 @@ def pack_pipelines(pipelines):
 
 
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) not in (3, 4):
         return 1
     schemas_dir, radius = argv[1], int(argv[2])
+    rgb = None
+    if len(argv) == 4:
+        try:
+            rgb = tuple(int(c) / 255.0 for c in argv[3].split(","))
+        except ValueError:
+            return 1
+        if len(rgb) != 3:
+            return 1
     source = Gio.SettingsSchemaSource.new_from_directory(
         schemas_dir, Gio.SettingsSchemaSource.get_default(), True)
     schema = source.lookup(ROOT_SCHEMA, True)
@@ -67,14 +82,29 @@ def main(argv):
     pipelines = settings.get_value("pipelines").unpack()
     if not isinstance(pipelines, dict) or "pipeline_default" not in pipelines:
         return 1
-    want = {
-        "name": "ThemeDeck",
-        "effects": [{
-            "type": "dual_kawase_blur",
-            "id": "effect_themedeck",
-            "params": {"unscaled_radius": radius, "brightness": 1.0},
-        }],
-    }
+    effects = [{
+        "type": "dual_kawase_blur",
+        "id": "effect_themedeck",
+        "params": {"unscaled_radius": radius, "brightness": 1.0},
+    }]
+    if rgb is not None:
+        # Blend mode 16 (COLOR): keep the blurred image's luminosity,
+        # take hue+saturation from our palette colour at full strength.
+        effects.append({
+            "type": "color",
+            "id": "effect_themedeck_color",
+            "params": {"color": (rgb[0], rgb[1], rgb[2], 1.0),
+                       "blend_mode": 16, "opacity_factor": 1.0},
+        })
+    else:
+        # No colour given (radius-only updates): preserve any colour
+        # effect a previous full apply pinned.
+        existing = pipelines.get(PIPELINE_ID) or {}
+        for eff in existing.get("effects", []):
+            if eff.get("type") == "color":
+                effects.append(eff)
+                break
+    want = {"name": "ThemeDeck", "effects": effects}
     if pipelines.get(PIPELINE_ID) != want:
         pipelines[PIPELINE_ID] = want
         settings.set_value("pipelines", pack_pipelines(pipelines))

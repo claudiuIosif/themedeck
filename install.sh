@@ -1272,6 +1272,21 @@ if [[ -f "$STAGE/palettes/Wallpaper.palette" ]]; then
   mkdir -p "$STATE/palettes"
   cp -f "$STAGE/palettes/Wallpaper.palette" "$STATE/palettes/Wallpaper.palette"
 fi
+# Pin the BMS pipeline's colour effect to the exact palette tint colour
+# the renderer just used for Shell surfaces (#panel rgba): the blurred
+# backdrop then takes its hue/saturation from our palette (or, in
+# wallpaper mode, from the wallpaper-derived theme colours), never
+# from the raw wallpaper behind the surface.
+if [[ "$BLUR" == 1 ]]; then
+  _bms_dir="$(find_ext_schemas_dir "$BMS_UUID" || true)"
+  _panel_rgb="$(python3 -c 'import re,sys; m=re.search(r"#panel \{ background-color: rgba\((\d+),(\d+),(\d+),", open(sys.argv[1]).read()); print(",".join(m.groups()) if m else "")' "$STAGE/theme/gnome-shell/gnome-shell.css" 2>/dev/null)"
+  if [[ -n "$_bms_dir" && -n "$_panel_rgb" ]] && GSETTINGS_SCHEMA_DIR="$_bms_dir/schemas" gsettings list-keys org.gnome.shell.extensions.blur-my-shell 2>/dev/null | grep -qx pipelines; then
+    _bms_radius="$(python3 -c 'import sys; i=float(sys.argv[1]); print(0 if i < 0.08 else min(200, max(60, round(20 + 80 * i))))' "${BLUR_INTENSITY:-0.5}")"
+    python3 "$ROOT/scripts/bms_pipeline.py" "$_bms_dir/schemas" "$_bms_radius" "$_panel_rgb" \
+      2>/dev/null || warn "could not colour the ThemeDeck BMS pipeline"
+  fi
+  unset _bms_dir _panel_rgb _bms_radius
+fi
 
 mapfile -t META < <(STAGE="$STAGE" python3 -c '
 import json, os
