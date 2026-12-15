@@ -953,7 +953,7 @@ export default class ThemeDeckExtension extends Extension {
                 // drop this accent change instead of re-applying afterwards.
                 if (this._busy || isApplying()) {
                     Main.notify('ThemeDeck',
-                        'Deja este o aplicare în curs — schimbarea de accent a fost ignorată.');
+                        'Apply already in progress — accent change ignored.');
                     return;
                 }
                 // A manual accent choice (GNOME Settings, Preferences, or
