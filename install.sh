@@ -1945,26 +1945,30 @@ bg = get("Background", "#1E2229"); fg = get("Foreground", "#BBBBBB")
 curbg = get("Cursor") or get("CursorBackground") or fg
 pal = [rgb(get(f"Color{i}", fg if i in (7, 15) else bg)) for i in range(16)]
 pal_str = "[" + ",".join("'%s'" % p for p in pal) + "]"
-print("\t".join([bg, fg, curbg, bg, pal_str]))
+print("\t".join(["light" if light else "dark", bg, fg, curbg, bg, pal_str]))
 PY
 )"
-      IFS=$'\t' read -r _gtbg _gtfg _gtcurbg _gtcurfg _gtpal <<< "$_gtcols"
-      # Same theme as the other apps: take the renderer's semantic
-      # colours from the generated GTK CSS (theme_fg_color for text,
-      # window_bg_color for the terminal background, theme_selected_*
-      # for selection) instead of the raw palette Foreground/
-      # Background (muted by palette design, e.g. Everforest Light
-      # #6E6758 on #E9ECED). ANSI palette colours stay the palette's
-      # own; cursor follows the same foreground/background pair.
+      IFS=$'\t' read -r _gtface _gtbg _gtfg _gtcurbg _gtcurfg _gtpal <<< "$_gtcols"
+      # Light face: same theme as the other apps -- take the
+      # renderer's semantic colours from the generated GTK CSS
+      # (theme_fg_color for text, window_bg_color for the terminal
+      # background) instead of the raw palette Foreground/Background
+      # (muted by palette design, e.g. Everforest Light #6E6758 on
+      # #E9ECED). Dark face: palette colours direct, untouched --
+      # the same rule render.py uses for every generated surface.
+      # ANSI palette colours stay the palette's own in both faces;
+      # selection colours are the theme's in both.
       _gtcss="$(python3 -c 'import re,sys; t=open(sys.argv[1]).read(); f=lambda n: (re.search(r"@define-color "+n+r" (#[0-9A-Fa-f]{6});", t) or [None,""])[1]; print("\t".join([f("theme_fg_color"), f("window_bg_color"), f("theme_selected_bg_color"), f("theme_selected_fg_color")]))' "$STAGE/gtk-4.0/gtk.css" 2>/dev/null)"
       IFS=$'\t' read -r _gtcssfg _gtcssbg _gtselsbg _gtselsfg <<< "$_gtcss"
-      if [[ -n "$_gtcssfg" ]]; then
-        _gtfg="$_gtcssfg"
-        _gtcurbg="$_gtcssfg"
-      fi
-      if [[ -n "$_gtcssbg" ]]; then
-        _gtbg="$_gtcssbg"
-        _gtcurfg="$_gtcssbg"
+      if [[ "$_gtface" == "light" ]]; then
+        if [[ -n "$_gtcssfg" ]]; then
+          _gtfg="$_gtcssfg"
+          _gtcurbg="$_gtcssfg"
+        fi
+        if [[ -n "$_gtcssbg" ]]; then
+          _gtbg="$_gtcssbg"
+          _gtcurfg="$_gtcssbg"
+        fi
       fi
       _gtkeys="use-theme-colors foreground-color background-color cursor-foreground-color cursor-background-color cursor-colors-set bold-color-same-as-fg palette highlight-colors-set highlight-foreground-color highlight-background-color use-transparent-background background-transparency-percent"
       if [[ ! -s "$STATE/gnome-terminal-prev.txt" ]]; then
@@ -2028,7 +2032,7 @@ PY
           fi
         done < "$STATE/gnome-terminal-prev.txt"
       fi
-      unset _gtcols _gtbg _gtfg _gtcurbg _gtcurfg _gtpal _gtkeys _op _tp _gtcss _gtcssfg _gtcssbg _gtselsbg _gtselsfg
+      unset _gtcols _gtface _gtbg _gtfg _gtcurbg _gtcurfg _gtpal _gtkeys _op _tp _gtcss _gtcssfg _gtcssbg _gtselsbg _gtselsfg
     else
       warn "palette $TERMINAL is missing for GNOME Terminal ($PSRC)"
     fi
