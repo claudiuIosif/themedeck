@@ -2224,39 +2224,24 @@ def main():
         # stopped taking the theme at all. The terminal keeps its
         # opaque palette colours; blur applies to the window chrome
         # (headerbar/popovers) around it instead.
-        # Panel/menus stay much more transparent than windows: that is
-        # the range where the Shell blur was actually visible when
-        # first shipped (35% at the old maximum). At 82% the backdrop
-        # blur is buried under the tint and the top bar reads solid -
-        # windows/terminal keep the whiter values, these do not.
-        _panel_a = max(0.45, 1.0 - 0.7 * _blur_i)
-        _menu_a = min(0.96, max(0.50, 1.0 - 0.57 * _blur_i))
-        # Quick settings has a real BMS blur actor behind it, but the
-        # generic 72%-opaque menu tint at 50% buries it (confirmed:
-        # blur was present, just not visible). Keep this surface a bit
-        # more transparent so the existing blur shows through.
-        _quick_a = max(0.25, 1.0 - 0.75 * _blur_i)
+        # Every topbar surface uses ONE alpha: panel, quick settings,
+        # popup menus, the date/calendar popover and its boxed rows.
+        # Different values (0.65/0.72/0.62) made the same blur look
+        # inconsistent; at 0.5 intensity this gives 0.65, with BMS's
+        # blur actor clearly visible through the tint.
+        _top_a = max(0.45, 1.0 - 0.7 * _blur_i)
         # ONE RULE PER SELECTOR. A single comma list is all-or-nothing:
         # St 17 (GNOME 49.5) rejects the whole rule if any selector in it
-        # is unsupported, and the QS/panel stayed fully opaque despite
-        # !important. Separate short rules make one bad selector cost
-        # only itself. No backdrop-filter here: St has no such property
-        # (verified in libshell), the native actors provide Shell blur.
-        _panel_rules = (
-            "#panel",
-        )
-        # NOTE: .calendar and .datemenu-today-button are deliberately
-        # NOT in this list. They are inner containers of the datemenu
-        # popover (the date header button and the calendar grid), not
-        # surfaces: giving them a background recreates the card frames
-        # around the date/month selector/calendar that stock GNOME
-        # Shell deliberately keeps transparent (flat on the popover
-        # surface, which .popup-menu-content above already tints).
-        # The boxed rows below the calendar (.events-button,
-        # .world-clocks-button, .weather-button) stay, matching stock.
-        _menu_rules = (
-            ".popup-menu-content", ".quick-settings", ".quick-toggle:not(:checked)",
-            ".message",
+        # is unsupported. No backdrop-filter here: St has no such
+        # property (verified in libshell); BMS supplies the real blur.
+        # .calendar and .datemenu-today-button are deliberately absent:
+        # they are inner containers of the date popover, and tinting
+        # them recreates the card frames stock GNOME keeps flat. The
+        # popover itself (.datemenu-popover) gets the tint instead.
+        _topbar_rules = (
+            "#panel", ".popup-menu-content", ".quick-settings",
+            ".quick-toggle:not(:checked)", ".quick-toggle-menu",
+            ".datemenu-popover", ".message",
             ".weather-button", ".world-clocks-button", ".events-button",
             ".modal-dialog", ".app-folder-dialog", "#overviewGroup",
         )
@@ -2264,17 +2249,9 @@ def main():
                                "gnome-shell.css"), "a",
                   encoding="utf-8") as handle:
             handle.write("\n/* ThemeDeck coloured blur (opt-in) */\n")
-            for sel in _panel_rules:
+            for sel in _topbar_rules:
                 handle.write(f"{sel} {{ background-color: "
-                             f"rgba({_r},{_g},{_b},{_panel_a:.2f}) !important; }}\n")
-            for sel in _menu_rules:
-                handle.write(f"{sel} {{ background-color: "
-                             f"rgba({_r},{_g},{_b},{_menu_a:.2f}) !important; }}\n")
-            # Written after the generic rules: same tint colour, lower
-            # alpha, so BMS's quick-settings blur is actually visible.
-            for sel in (".quick-settings", ".quick-toggle:not(:checked)"):
-                handle.write(f"{sel} {{ background-color: "
-                             f"rgba({_r},{_g},{_b},{_quick_a:.2f}) !important; }}\n")
+                             f"rgba({_r},{_g},{_b},{_top_a:.2f}) !important; }}\n")
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
