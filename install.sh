@@ -1881,7 +1881,7 @@ fi
 # values once so uninstall / component-restore can put them back.
 GTERM_BIN="$(command -v gnome-terminal 2>/dev/null || true)"
 if [[ -n "$TERMINAL" && -n "$GTERM_BIN" ]] && \
-   gsettings list-schemas --include-relocatable 2>/dev/null | grep -qx org.gnome.Terminal.Legacy.Profile; then
+   gsettings list-schemas 2>/dev/null | grep -qx org.gnome.Terminal.ProfilesList; then
   if should_apply_component ptyxis "GNOME Terminal ($TERMINAL)"; then
     log "11/16  GNOME Terminal palette ($TERMINAL)"
     PSRC="$ROOT/palettes/$TERMINAL.palette"
