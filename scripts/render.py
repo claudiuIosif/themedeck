@@ -359,7 +359,6 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 
     # Calendar: flatten default day/header/date buttons (both modes) like the old template.
     rules.append(f"""
-/* Calendar/datemenu flat defaults (ported from old Aura template, both modes) */
 .datemenu-today-button,
 .datemenu-today-button:hover,
 .datemenu-today-button:active,
@@ -462,12 +461,16 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 }}
 """)
 
-    # Panel/popup surfaces in light mode (reinforce)
-    if is_light:
-        rules.append(f"""
+    # Panel/popup surfaces (both modes) - keep top bar on palette bg.
+    rules.append(f"""
 #panel, #panel.unlock-screen, #panel.login-screen, #panel:overview {{
   background-color: {bg}; color: {fg};
 }}
+""")
+
+    # Popup surfaces in light mode (reinforce)
+    if is_light:
+        rules.append(f"""
 .popup-menu-content, .candidate-popup-content, .modal-dialog,
 .calendar, .datemenu-popover, .events-button, .world-clocks-button, .weather-button {{
   background-color: {bg}; color: {fg};
