@@ -36,18 +36,6 @@
    colour contrasts with the swatch. A ring in the theme accent would need
    -st-accent-color, which older Shell CSS parsers reject outright. */
 
-/* Palette identity marker before the theme name: a small square showing
-   the palette background instead of painting the whole row, which used
-   to override the menu's hover/focus/selected states. */
-.themedeck-theme-chip {
-  width: 16px;
-  height: 16px;
-  min-width: 16px;
-  min-height: 16px;
-  border-radius: 4px;
-  margin-right: 8px;
-}
-
 /* Group separator; the colour is a neutral alpha so it works on dark and
    light popup surfaces alike. */
 .themedeck-separator {

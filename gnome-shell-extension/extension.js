@@ -460,6 +460,21 @@ function ensureReadable(fg, bg) {
     return toWhite ? '#FFFFFF' : '#000000';
 }
 
+function mixHex(color, other, pct) {
+    const from = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+    const to = [1, 3, 5].map(i => parseInt(other.slice(i, i + 2), 16));
+    return '#' + from.map((v, i) =>
+        Math.round(v * (1 - pct) + to[i] * pct).toString(16).padStart(2, '0')).join('');
+}
+
+function previewHex(color, fg, pct = 0.07) {
+    // Lightening a near-white light-mode row is invisible; mix toward its
+    // text colour instead so hover/active remain visible in both schemes.
+    if (hexLum(color) > 0.55)
+        return mixHex(color, fg, pct);
+    return lightenHex(color, pct * 100);
+}
+
 function rgbaOf(hex, a) {
     const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
     if (!m)
@@ -848,6 +863,20 @@ export default class ThemeDeckExtension extends Extension {
                         // widgets in sync too, not just BMS/CSS.
                         this._syncBlurWidgets();
                         this._syncBlur();
+                        // Rows carry precomputed solid+translucent styles;
+                        // force one restyle pass so the blur variant flips
+                        // without waiting for the next hover or rebuild.
+                        for (const e of this._themeItems || []) {
+                            if (!e || e._dead)
+                                continue;
+                            e._styleKey = null;
+                            try {
+                                this._styleItem(e, e.item.hover ? 'hover'
+                                    : e.item.active ? 'active' : 'normal');
+                            } catch (err) {
+                                e._dead = true; // disposed row: never touch again
+                            }
+                        }
                         if (this._wallpaperMode)
                             this._applyWallpaper();
                         else if (this._current?.terminal)
@@ -2775,12 +2804,30 @@ export default class ThemeDeckExtension extends Extension {
     // the text colour is identical in every state. Label/ornament colours
     // are therefore set once at creation (see _addThemeItem); the cached
     // _styleKey guard turns redundant notifies into a no-op.
-    // Kept as the single place hover/active handlers call. Rows now use the
-    // stock popup-menu-item hover/active/focus styling instead of per-palette
-    // inline backgrounds, which used to override the theme (and broke light
-    // mode, high contrast and keyboard focus).
-    _styleItem() {
-        /* stock theme states handle the row appearance */
+    _styleItem(entry, state = 'normal') {
+        // The hover crash path: notify::hover/active land here for every
+        // mouse move over the menu, including rows from a previous build
+        // that removeAll() has since destroyed. Dead/disposed entries
+        // are a silent no-op, and a failed style assignment retires the
+        // entry instead of retrying on a corpse.
+        if (!entry || entry._dead || this._disposed || !entry.item || !entry.styles)
+            return;
+        let blurOn = false;
+        try {
+            blurOn = prefBool(this._prefs, 'theme-blur', false) &&
+                prefDouble(this._prefs, 'blur-intensity', 0.5) >= 0.08;
+        } catch (e) {
+            blurOn = false;
+        }
+        const key = state + (blurOn ? 'b' : 's');
+        if (entry._styleKey === key)
+            return;
+        entry._styleKey = key;
+        try {
+            entry.item.style = entry.styles[key];
+        } catch (e) {
+            entry._dead = true;
+        }
     }
 
     _addThemeItem(menu, name, current, light, cache) {
@@ -2790,21 +2837,29 @@ export default class ThemeDeckExtension extends Extension {
             item.label.ellipsize = Pango.EllipsizeMode.END;
         } catch (e) { /* St.Label property missing: leave as-is */ }
         const c = themeColors(name, light, cache);
-        const entry = { item, name, c, _isCurrent: false, _dead: false };
-        // Palette identity as a 16px chip before the name (Adwaita menus
-        // stay uniform; the colour is not painted over the whole row).
-        try {
-            const ring = rgbaOf(c.fg, 0.35) ?? c.fg;
-            const chip = new St.Bin({
-                style_class: 'themedeck-theme-chip',
-                style: `background-color: ${c.bg}; ` +
-                    `box-shadow: inset 0 0 0 1px ${ring};`,
-            });
-            item.insert_child_at_index(chip, 0);
-        } catch (e) { /* chip optional */ }
+        const hoverBg = previewHex(c.bg, c.fg, 0.07);
+        const activeBg = previewHex(c.bg, c.fg, 0.11);
+        // Both solid and translucent (blur-on) variants precomputed once:
+        // with blur on, rows keep their palette hue but go translucent so
+        // the blurred backdrop (BMS) shows through the menu.
+        const styles = {};
+        for (const [state, bg] of [['normal', c.bg],
+                                   ['hover', hoverBg],
+                                   ['active', activeBg]]) {
+            styles[state + 's'] = `background-color:${bg}; color:${c.fg}; margin-left: 6px; margin-right: 6px;`;
+            styles[state + 'b'] = `background-color:${
+                rgbaOf(bg, state === 'normal' ? 0.55 : 0.70) ?? bg}; color:${c.fg}; margin-left: 6px; margin-right: 6px;`;
+        }
+        const entry = { item, name, c, styles, _styleKey: null, _isCurrent: false, _dead: false };
+        // Text colours never vary by state: apply once, here only.
+        try { item.label.style = `color:${c.fg};`; } catch (e) { /* stale */ }
         if (name === current) {
             entry._isCurrent = true;
             try { item.setOrnament(PopupMenu.Ornament.CHECK); } catch (e) { /* stale */ }
+            try {
+                if (item._ornamentIcon)
+                    item._ornamentIcon.style = `color:${c.fg};`;
+            } catch (e) { /* stale */ }
         }
         this._styleItem(entry);
         // Automatic invalidation: when removeAll()/the Shell destroys
