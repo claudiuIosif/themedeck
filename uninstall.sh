@@ -466,11 +466,6 @@ if [[ $RESET_VISUAL -eq 1 ]]; then
     gsettings reset org.gnome.desktop.interface color-scheme 2>/dev/null || true
     gsettings reset org.gnome.desktop.interface accent-color 2>/dev/null || true
   fi
-  # Re-enable that daemon only if ThemeDeck disabled it.
-  if [[ -f "$STATE/aura-daemon-disabled" ]] && \
-     systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
-    systemctl --user enable --now aura-theme-daemon.service >/dev/null 2>&1 || true
-  fi
 fi
 if applied gtk && [[ "$RESTORED_KEYS" != *" gtk-theme "* ]]; then
   gsettings reset org.gnome.desktop.interface gtk-theme 2>/dev/null || true
@@ -608,9 +603,6 @@ if [[ $KEEP_STATE -eq 1 ]]; then
   if [[ -z "$ONLY" ]] || applied flatpak; then
     rm -f "$STATE/flatpak-override.prev"
   fi
-  if [[ $RESET_VISUAL -eq 1 ]]; then
-    rm -f "$STATE/aura-daemon-disabled"
-  fi
   echo "Restored. ThemeDeck settings kept."
 elif [[ -z "$ONLY" ]]; then
   # install.sh links gtk-dark.css -> gtk.css without a backup when the
@@ -633,6 +625,5 @@ else
   applied ptyxis && rm -f "$STATE/ptyxis-prev.txt" "$STATE/ptyxis-copied.txt" "$STATE/ptyxis-opacity-prev.txt" "$STATE/gnome-terminal-prev.txt"
   applied dhruva && rm -f "$STATE/dhruva-prev.txt"
   applied flatpak && rm -f "$STATE/flatpak-override.prev"
-  [[ $RESET_VISUAL -eq 1 ]] && rm -f "$STATE/aura-daemon-disabled"
   echo "Done. Log out/in to apply."
 fi

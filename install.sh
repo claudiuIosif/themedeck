@@ -1429,13 +1429,6 @@ if component_enabled gtk; then
     cp -a "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"
   fi
 
-  # This daemon regenerates the CSS and overwrites the custom accent.
-  if systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
-    if systemctl --user is-enabled --quiet aura-theme-daemon.service 2>/dev/null; then
-      : > "$STATE/aura-daemon-disabled"
-      systemctl --user disable --now aura-theme-daemon.service >/dev/null 2>&1 || true
-    fi
-  fi
 else
   log "3/16  GTK4 / GTK3 CSS - skipped"
 fi
