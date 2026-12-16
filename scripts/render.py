@@ -367,10 +367,17 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 .calendar,
 .calendar:hover,
 .calendar:active,
-.calendar:focus {{
+.calendar:focus,
+.datemenu-calendar-column .calendar,
+.datemenu-displays-box .calendar {{
   border: none !important;
   background-color: transparent !important;
   box-shadow: none !important;
+}}
+.calendar .calendar-month-header {{
+  background-color: transparent !important;
+  box-shadow: none !important;
+  border: none !important;
 }}
 .calendar .calendar-month-header .calendar-month-label,
 .calendar .calendar-month-header .pager-button,
