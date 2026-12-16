@@ -65,6 +65,18 @@ def pack_pipelines(pipelines):
     return GLib.Variant("a{sa{sv}}", packed)
 
 
+def color_blend(intensity):
+    """BMS colour-effect alpha for a blur-intensity slider value.
+
+    Mirrored in gnome-shell-extension/extension.js (_syncBlur). The raw
+    slider value used to be the alpha directly (0.65 at a 65% slider),
+    which read as a purple filter over every blurred surface. The cast
+    now tops out at half strength while the blur radius still follows
+    the slider fully: blurred and palette-tinted, but clear.
+    """
+    return min(0.5, 0.5 * max(0.0, min(1.0, float(intensity))))
+
+
 def main(argv):
     if len(argv) not in (3, 4, 5):
         return 1
@@ -105,7 +117,7 @@ def main(argv):
         # alpha is the blend amount: the blur-intensity slider, so
         # at low intensity the wallpaper still shows through the
         # blur and at high intensity the blur is palette-coloured.
-        alpha = blend if blend is not None else 1.0
+        alpha = color_blend(blend) if blend is not None else 1.0
         effects.append({
             "type": "color",
             "id": "effect_themedeck_color",
@@ -124,7 +136,7 @@ def main(argv):
                     col = list(params.get("color") or [])
                     while len(col) < 3:
                         col.append(1.0)
-                    params["color"] = (col[0], col[1], col[2], blend)
+                    params["color"] = (col[0], col[1], col[2], color_blend(blend))
                     params["blend_mode"] = 16
                     params["opacity_factor"] = 1.0
                     eff = {**eff, "params": params}
