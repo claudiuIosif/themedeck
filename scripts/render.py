@@ -256,6 +256,21 @@ def palette_replacements(term, accent, protect_accent=False):
         "#DEDEE4": raised(0.86),
         "#E8E8E8": raised(0.90),
         "#F6F5F4": raised(0.96),
+        # Adwaita GNOME Shell (46-51) dark palette neutrals, so an
+        # Adwaita-based template recolors to the generated palette.
+        "#1D1D20": to_hex(bg) if not light else raised(0.04),
+        "#222226": to_hex(bg) if not light else raised(0.03),
+        "#2E2E33": raised(0.06) if not light else raised(0.10),
+        "#35353A": raised(0.10) if not light else raised(0.16),
+        "#36363A": raised(0.10) if not light else raised(0.16),
+        "#38383B": raised(0.11) if not light else raised(0.18),
+        "#424247": raised(0.16) if not light else raised(0.24),
+        "#47474C": raised(0.20) if not light else raised(0.28),
+        "#4A4A4F": raised(0.22) if not light else raised(0.30),
+        "#56565C": raised(0.30) if not light else raised(0.38),
+        "#B2B2B4": raised(0.72),
+        "#9B9B9D": raised(0.64),
+        "#FAFAFB": to_hex(fg) if light else to_hex(colors[15]),
     }
     if protect_accent:
         # An explicit accent from Settings must not be rewritten by the
