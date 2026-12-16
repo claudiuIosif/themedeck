@@ -5,13 +5,19 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
-import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+import {
+    ExtensionPreferences,
+    gettext as _,
+} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 const HOME = GLib.get_home_dir();
 const INSTALLED = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'installed.json']);
 const WALLPAPER_STATE = GLib.build_filenamev([HOME, '.local', 'share', 'themedeck', 'wallpaper.json']);
 let _busy = false;
 let _pending = null;
+// Set while the preferences window is closed, so async callbacks never
+// write into disposed GTK widgets (git pull / dependency check).
+let _prefsClosed = false;
 
 const ACCENT_HEX = {
     blue: '#3584E4', teal: '#1ABC9C', green: '#44853A', yellow: '#FDBC4B',
@@ -32,6 +38,12 @@ const ACCENTS = [
 ];
 
 let _accentCssProvider = null;
+let _paletteCssProvider = null;
+
+// GTK CSS needs a stable identifier; palette names contain spaces and dots.
+function paletteSlug(name) {
+    return 'td-pal-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+}
 
 // The checked ring has to stay visible in both light and dark mode.
 function accentCss() {
@@ -39,11 +51,12 @@ function accentCss() {
     const ring = dark ? '#ffffff' : '#1e1e1e';
     return ACCENTS.map(([name, , hex]) =>
         `.themedeck-accent-${name} { background-color: ${hex}; }`).join('\n') +
-        '\n.themedeck-accent { min-width: 26px; min-height: 26px; ' +
-        'border-radius: 999px; padding: 0; border: 2px solid transparent; }\n' +
-        `.themedeck-accent:checked { border-color: ${ring}; }\n` +
-        '.themedeck-dep-ok { color: #2E9E4F; font-weight: bold; font-size: 16px; }\n' +
-        '.themedeck-dep-warn { color: #E67E22; font-weight: bold; font-size: 16px; }\n';
+        // 24px circle (Adwaita control metric) with the ring drawn as an
+        // inset shadow so selecting a swatch never shifts the layout.
+        '\n.themedeck-accent { min-width: 24px; min-height: 24px; ' +
+        'border-radius: 12px; padding: 0; }\n' +
+        `.themedeck-accent:checked { box-shadow: inset 0 0 0 2px ${ring}, ` +
+        'inset 0 0 0 3px rgba(0, 0, 0, 0.30); }\n';
 }
 
 const COMPONENTS = [
@@ -120,6 +133,8 @@ function checkForUpdates(repo, row, button) {
         }
         if (_updateProc === p)
             _updateProc = null;
+        if (_prefsClosed)
+            return;
         _checkingUpdates = false;
         button.sensitive = true;
         let out = '', err = '';
@@ -232,7 +247,7 @@ function ensureReadable(fg, bg) {
     return toWhite ? '#FFFFFF' : '#000000';
 }
 
-// Cached: styleRow used to construct a fresh Gio.Settings per palette row.
+// Cached: every palette row used to construct a fresh Gio.Settings.
 let _lightCache = null;
 function isLightPrefs() {
     if (_lightCache !== null)
@@ -498,7 +513,9 @@ function spawn(argv, env, done) {
     }
     // Watchdog: a hung installer must still reach done() (via the
     // communicate callback after force_exit) so runOrQueue unblocks.
-    const watchdog = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 180, () => {
+    let watchdog = 0;
+    watchdog = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 180, () => {
+        watchdog = 0;
         try {
             proc.force_exit();
         } catch (e) {
@@ -511,7 +528,10 @@ function spawn(argv, env, done) {
         if (finished)
             return;
         finished = true;
-        GLib.source_remove(watchdog);
+        if (watchdog) {
+            GLib.source_remove(watchdog);
+            watchdog = 0;
+        }
         let out = '', err = '';
         try {
             [, out, err] = p.communicate_utf8_finish(res);
@@ -522,11 +542,11 @@ function spawn(argv, env, done) {
     });
 }
 
-function writeSelection(settings) {
+function writeSelection(settings, components = null) {
     try {
         writeJsonAtomic(GLib.build_filenamev([
             HOME, '.local', 'share', 'themedeck', 'apply.json']),
-            { components: selectedComponents(settings) });
+            { components: components ?? selectedComponents(settings) });
     } catch (e) {
         /* best effort */
     }
@@ -536,7 +556,11 @@ function writeSelection(settings) {
 function runInstaller(settings, keys = null, fromPicker = false) {
     runOrQueue(done => {
         const selected = (keys ?? selectedComponents(settings)).map(applyKey);
-        writeSelection(settings);
+        // Record exactly what this run applies; the uninstaller and
+        // install.sh treat apply.json as truth, and writing the whole
+        // enabled set for a one-component apply left the others recorded as
+        // applied when they were not.
+        writeSelection(settings, selected);
         if (!selected.length) {
             // Nothing selected: same outcome as the panel menu's empty
             // selection — restore the default GNOME theme.
@@ -571,8 +595,28 @@ function resetComponent(key) {
 export default class ThemeDeckPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window.set_title('ThemeDeck Preferences');
+        _prefsClosed = false;
+        window.set_title(_('ThemeDeck Preferences'));
         window.set_default_size(640, 720);
+        window.connect('close-request', () => {
+            _prefsClosed = true;
+            // Detach the module-level provider: it is process-global and
+            // would otherwise keep styling (and re-parse) across windows.
+            try {
+                for (const provider of [_accentCssProvider, _paletteCssProvider]) {
+                    if (!provider)
+                        continue;
+                    Gtk.StyleContext.remove_provider_for_display(
+                        Gdk.Display.get_default(), provider);
+                }
+                _accentCssProvider = null;
+                _paletteCssProvider = null;
+            } catch (e) { /* display gone */ }
+            try {
+                _updateProc?.force_exit();
+            } catch (e) { /* already gone */ }
+            return false;
+        });
 
         const page = new Adw.PreferencesPage();
         window.add(page);
@@ -587,6 +631,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             label: 'Check for updates',
             valign: Gtk.Align.CENTER,
         });
+        updatesButton.add_css_class('flat');
         updatesButton.connect('clicked', () =>
             checkForUpdates(detectRepo(), updatesRow, updatesButton));
         updatesRow.add_suffix(updatesButton);
@@ -856,17 +901,41 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         popover.set_child(popBox);
 
         let query = '';
-        const paletteRows = [];
         const light = () => isLightPrefs();
-        const styleRow = (button, name) => {
-            const c = themeColors(name, light());
-            button.set_label(name);
-            button.add_css_class('themedeck-palette');
-            setWidgetCss(button,
-                `button { background-color:${c.bg}; color:${c.fg}; }`);
+        // ONE provider for every palette chip instead of one CssProvider per
+        // row: the old code attached 244 user-priority providers, which also
+        // overrode the buttons' hover/active/focus states. The button keeps
+        // the stock Adwaita styling; only a small colour chip is themed.
+        if (!_paletteCssProvider) {
+            _paletteCssProvider = new Gtk.CssProvider();
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(), _paletteCssProvider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+        const reloadPaletteCss = () => {
+            const isLight = light();
+            const rules = names.map(name => {
+                const c = themeColors(name, isLight);
+                return `.${paletteSlug(name)} { background-color: ${c.bg}; }`;
+            }).join('\n');
+            _paletteCssProvider.load_from_data(
+                '.themedeck-chip { min-width: 16px; min-height: 16px;' +
+                ' border-radius: 4px; }\n' + rules);
         };
+        reloadPaletteCss();
         for (const name of names) {
-            const button = new Gtk.Button({ label: name, hexpand: true });
+            const dot = new Gtk.Box({ valign: Gtk.Align.CENTER });
+            dot.add_css_class('themedeck-chip');
+            dot.add_css_class(paletteSlug(name));
+            const label = new Gtk.Label({ label: name, xalign: 0, hexpand: true });
+            const buttonBox = new Gtk.Box({
+                orientation: Gtk.Orientation.HORIZONTAL,
+                spacing: 8,
+            });
+            buttonBox.append(dot);
+            buttonBox.append(label);
+            const button = new Gtk.Button({ hexpand: true });
+            button.set_child(buttonBox);
             button.connect('clicked', () => {
                 const wasWallpaper = prefBool(settings, 'wallpaper-mode', false);
                 prefSetString(settings, 'last-theme', name);
@@ -895,8 +964,6 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             const row = new Gtk.ListBoxRow({ child: button, activatable: false });
             row._name = name;
             list.append(row);
-            paletteRows.push(row);
-            styleRow(button, name);
         }
         list.set_filter_func(row =>
             !query || row._name.toLowerCase().includes(query));
@@ -1009,10 +1076,14 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         const styleManager = Adw.StyleManager.get_default();
         const darkChangedId = styleManager.connect('notify::dark', () => {
             _lightCache = null;
-            _accentCssProvider.load_from_data(accentCss(), -1);
-            // Legitimate restyle: palette previews depend on the scheme.
-            for (const row of paletteRows)
-                styleRow(row.get_child(), row._name);
+            _accentCssProvider.load_from_data(accentCss());
+            // Legitimate restyle: palette chips depend on the scheme.
+            reloadPaletteCss();
+        });
+        window.connect('close-request', () => {
+            try {
+                styleManager.disconnect(darkChangedId);
+            } catch (e) { /* already gone */ }
         });
         const buttons = [];
         let updating = false;
@@ -1036,6 +1107,12 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 tooltip_text: label,
                 valign: Gtk.Align.CENTER,
             });
+            // tooltip_text is not an accessible name in GTK4; Orca read the
+            // swatches as anonymous buttons.
+            try {
+                button.update_property(
+                    [Gtk.AccessibleProperty.LABEL], [label]);
+            } catch (e) { /* GTK < 4.10 */ }
             // Radio group: clicking the active swatch must not toggle it
             // off into a no-accent-selected state.
             if (firstAccentButton)
@@ -1170,13 +1247,25 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 label: ok ? '✓' : '⚠',
                 valign: Gtk.Align.CENTER,
             });
-            icon.add_css_class(ok ? 'themedeck-dep-ok' : 'themedeck-dep-warn');
+            // Adwaita semantic classes: they follow the theme, dark mode
+            // and high contrast instead of hardcoded green/orange.
+            icon.add_css_class(ok ? 'success' : 'warning');
             row.add_suffix(icon);
             group.add(row);
             depRows.push({ group, row });
         };
         let depsGeneration = 0;
         let depsProc = null;
+        // The dependency check is async: a closed window must not receive
+        // addStatus() calls into disposed rows, and a hung installer must not
+        // outlive the window.
+        window.connect('close-request', () => {
+            depsGeneration++;
+            try {
+                depsProc?.force_exit();
+            } catch (e) { /* already gone */ }
+            depsProc = null;
+        });
         const checkDeps = () => {
             // Ignore callbacks from superseded checks (rapid Re-check clicks
             // used to interleave duplicate rows), and kill the previous
@@ -1199,11 +1288,25 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 proc = Gio.Subprocess.new([script, '--check-deps'],
                     Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
             } catch (e) {
-                addStatus('Dependency check', e.message, false);
+                addStatus(reqGroup, 'Dependency check', e.message, false);
                 return;
             }
             depsProc = proc;
+            let watchdog = 0;
+            watchdog = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 60, () => {
+                watchdog = 0;
+                try {
+                    proc.force_exit();
+                } catch (e) {
+                    /* already gone */
+                }
+                return GLib.SOURCE_REMOVE;
+            });
             proc.communicate_utf8_async(null, null, (p, res) => {
+                if (watchdog) {
+                    GLib.source_remove(watchdog);
+                    watchdog = 0;
+                }
                 if (depsProc === p)
                     depsProc = null;
                 if (generation !== depsGeneration)
@@ -1245,6 +1348,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
 
         const refreshRow = new Adw.ActionRow({ title: 'Re-check requirements and targets' });
         const refreshButton = new Gtk.Button({ label: 'Re-check', valign: Gtk.Align.CENTER });
+        refreshButton.add_css_class('pill');
         refreshButton.connect('clicked', checkDeps);
         refreshRow.add_suffix(refreshButton);
         reqGroup.add(refreshRow);

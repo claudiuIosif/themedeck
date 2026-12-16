@@ -1,12 +1,60 @@
+/* ThemeDeck menu styling.
+ *
+ * Static metrics only: colours that depend on the selected palette are set
+ * inline from JS, everything else comes from the Shell theme so light mode,
+ * high contrast and theme updates keep working. St's CSS engine does not
+ * support vh/vw, so the scroll height cap is computed in pixels in JS.
+ */
+
 .themedeck-heading {
   font-weight: bold;
   color: inherit;
 }
 
-/* The popup submenu only scrolls when the top menu has a max-height, and
-   GNOME Shell's default shows just a handful of rows. */
-.themedeck-menu {
-  max-height: 75vh;
+/* Keep the percentage text from jumping while a slider is dragged.
+   St supports font-feature-settings and min-width; tnum needs a
+   proportional font to matter, but min-width alone fixes the layout. */
+.themedeck-percent {
+  font-feature-settings: "tnum";
+  min-width: 3em;
+}
+
+/* Adwaita-style colour swatch: 24px circle, selection shown by a check
+   icon (added in JS) and a ring in the theme's accent colour. */
+.themedeck-swatch {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 12px;
+  margin: 0 3px;
+  padding: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+
+/* No :checked rule: the selection is drawn in JS with a check icon whose
+   colour contrasts with the swatch. A ring in the theme accent would need
+   -st-accent-color, which older Shell CSS parsers reject outright. */
+
+/* Palette identity marker before the theme name: a small square showing
+   the palette background instead of painting the whole row, which used
+   to override the menu's hover/focus/selected states. */
+.themedeck-theme-chip {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 4px;
+  margin-right: 8px;
+}
+
+/* Group separator; the colour is a neutral alpha so it works on dark and
+   light popup surfaces alike. */
+.themedeck-separator {
+  height: 1px;
+  min-height: 1px;
+  background-color: rgba(128, 128, 128, 0.35);
+  margin: 6px 12px;
 }
 
 /* Wrapper becomes the popup content surface; inner box must be transparent. */
@@ -25,29 +73,4 @@
 }
 .themedeck-scroll {
   background-color: transparent;
-}
-
-/* Hover on the panel button must be instant and cheap. The stock theme
-   animates `box-shadow: inset 0 0 0 100px ...` over 150ms, which
-   re-renders shadow frames on every pointer crossing (visible as lag,
-   worse with blur behind the panel). A flat background-color paints
-   once with no transition. Specificity beats `#panel .panel-button:*`
-   in the shell theme regardless of stylesheet order. */
-#panel .panel-button.themedeck-indicator {
-  transition-duration: 0ms;
-}
-#panel .panel-button.themedeck-indicator:hover,
-#panel .panel-button.themedeck-indicator:focus {
-  box-shadow: none;
-  background-color: rgba(255, 255, 255, 0.17);
-}
-#panel .panel-button.themedeck-indicator:active,
-#panel .panel-button.themedeck-indicator:checked {
-  box-shadow: none;
-  background-color: rgba(255, 255, 255, 0.28);
-}
-#panel .panel-button.themedeck-indicator:active:hover,
-#panel .panel-button.themedeck-indicator:checked:hover {
-  box-shadow: none;
-  background-color: rgba(255, 255, 255, 0.32);
 }
