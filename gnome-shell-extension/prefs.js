@@ -923,15 +923,43 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 Gdk.Display.get_default(), _paletteCssProvider,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
         }
+        const _mixHex = (color, other, pct) => {
+            const from = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+            const to = [1, 3, 5].map(i => parseInt(other.slice(i, i + 2), 16));
+            return '#' + from.map((v, i) =>
+                Math.round(v * (1 - pct) + to[i] * pct).toString(16).padStart(2, '0')).join('');
+        };
+        const _hexLum = (hex) => {
+            const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+            if (!m) return 0;
+            const n = parseInt(m[1], 16);
+            const lin = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+            const r = lin((n >> 16) & 255), g = lin((n >> 8) & 255), b = lin(n & 255);
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const _previewHex = (color, fg, pct = 0.07) => {
+            if (_hexLum(color) > 0.55) return _mixHex(color, fg, pct);
+            // lighten for dark backgrounds
+            const m = /^#?([0-9a-f]{6})$/i.exec(color || '');
+            if (!m) return color;
+            const n = parseInt(m[1], 16);
+            const up = v => Math.min(255, Math.round(v + (255 - v) * pct)).toString(16).padStart(2, '0');
+            return '#' + up((n >> 16) & 255) + up((n >> 8) & 255) + up(n & 255);
+        };
         const reloadPaletteCss = () => {
             const isLight = light();
             const rules = names.map(name => {
                 const c = themeColors(name, isLight);
-                return `.${paletteSlug(name)} { background-color: ${c.bg}; }`;
+                const hover = _previewHex(c.bg, c.fg, 0.07);
+                const active = _previewHex(c.bg, c.fg, 0.11);
+                const cls = `.${paletteSlug(name)}`;
+                return `${cls} { background: ${c.bg}; background-image: none; color: ${c.fg}; border-radius: 8px; margin: 2px 4px; border: none; box-shadow: none; }` +
+                       `${cls}:hover { background: ${hover}; background-image: none; color: ${c.fg}; }` +
+                       `${cls}:active, ${cls}:checked { background: ${active}; background-image: none; color: ${c.fg}; }` +
+                       `${cls} label { color: ${c.fg}; }`;
             }).join('\n');
             const _css =
-                '.themedeck-chip { min-width: 16px; min-height: 16px;' +
-                ' border-radius: 4px; }\n' + rules;
+                '.themedeck-theme-row { min-height: 32px; padding: 4px 10px; font-weight: 500; }\n' + rules;
             try {
                 _paletteCssProvider.load_from_data(_css, -1);
             } catch (_e) {
@@ -940,18 +968,11 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         };
         reloadPaletteCss();
         for (const name of names) {
-            const dot = new Gtk.Box({ valign: Gtk.Align.CENTER });
-            dot.add_css_class('themedeck-chip');
-            dot.add_css_class(paletteSlug(name));
             const label = new Gtk.Label({ label: name, xalign: 0, hexpand: true });
-            const buttonBox = new Gtk.Box({
-                orientation: Gtk.Orientation.HORIZONTAL,
-                spacing: 8,
-            });
-            buttonBox.append(dot);
-            buttonBox.append(label);
             const button = new Gtk.Button({ hexpand: true });
-            button.set_child(buttonBox);
+            button.add_css_class('themedeck-theme-row');
+            button.add_css_class(paletteSlug(name));
+            button.set_child(label);
             button.connect('clicked', () => {
                 const wasWallpaper = prefBool(settings, 'wallpaper-mode', false);
                 prefSetString(settings, 'last-theme', name);
