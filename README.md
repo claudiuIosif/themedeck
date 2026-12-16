@@ -61,7 +61,7 @@ chmod +x install.sh uninstall.sh
 
 The installer reloads GTK/Shell stylesheets. Firefox and OpenCode are **not** restarted by default — add `--restart-apps` if you want that. On Wayland, a logout/login is needed after installing or updating the GNOME Shell extension (Shell caches its JavaScript).
 
-The installer backs up everything it replaces (copies next to the originals as `<file>.bak.<timestamp>`, indexed in `~/.local/share/themedeck/backups.txt`), saves your original accent/scheme for uninstall, and disables the Aura sync daemon so it cannot overwrite the custom accent (uninstall re-enables it if ThemeDeck disabled it).
+The installer backs up everything it replaces (copies next to the originals as `<file>.bak.<timestamp>`, indexed in `~/.local/share/themedeck/backups.txt`), saves your original accent/scheme for uninstall, and (if present) disables the `aura-theme-daemon` user service so it cannot overwrite the custom accent (uninstall re-enables it if ThemeDeck disabled it).
 
 ## Compatibility
 
@@ -237,9 +237,8 @@ scripts/          render.py (accent renderer) and palette utilities
   `brave://extensions`, enable developer mode and use *Load unpacked* on the `whatsapp/`
   directory.
 
-## Credits / License
+## License
 
-- Aura One by Christopher Rissardi - MIT
-- ThemeDeck packaging and overrides - MIT
+- ThemeDeck - MIT
 
 See `NOTICE` and `LICENSE`.

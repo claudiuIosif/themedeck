@@ -1,8 +1,2 @@
-ThemeDeck includes third-party material:
-
-- Aura One theme (https://github.com/christopherrissardi/aura-one-theme)
-  MIT License. Used as the base for theme/gnome-shell/gnome-shell.css and
-  theme/gtk-3.0/, modified with the #ED1515 accent overrides.
-
 The configuration files under Firefox/ and opencode/ are original
 to this project (MIT).

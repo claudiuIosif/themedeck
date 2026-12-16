@@ -466,7 +466,7 @@ if [[ $RESET_VISUAL -eq 1 ]]; then
     gsettings reset org.gnome.desktop.interface color-scheme 2>/dev/null || true
     gsettings reset org.gnome.desktop.interface accent-color 2>/dev/null || true
   fi
-  # Re-enable the Aura daemon only if ThemeDeck disabled it.
+  # Re-enable that daemon only if ThemeDeck disabled it.
   if [[ -f "$STATE/aura-daemon-disabled" ]] && \
      systemctl --user list-unit-files aura-theme-daemon.service >/dev/null 2>&1; then
     systemctl --user enable --now aura-theme-daemon.service >/dev/null 2>&1 || true
