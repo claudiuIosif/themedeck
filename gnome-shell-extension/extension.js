@@ -2539,12 +2539,20 @@ export default class ThemeDeckExtension extends Extension {
                     });
                 } catch (e) { /* no destroy signal: build-start cleanup covers it */ }
             } catch (e) {
-                this._tintRowActor = null;
-                this._tintSlider = null;
-                this._tintSliderPct = null;
+                console.error('ThemeDeck: tint slider row failed:', e);
+                if (this._tintRowActor && !this._tintSlider) {
+                    try { this._tintRowActor.add_child(new St.Label({
+                        text: _('(slider unavailable)'),
+                        style_class: 'themedeck-muted',
+                    })); } catch (_e) { /* best effort */ }
+                } else {
+                    this._tintRowActor = null;
+                    this._tintSlider = null;
+                    this._tintSliderPct = null;
+                }
             }
         }
-        if (menu._themeWrapper && this._tintRowActor && this._tintSlider) {
+        if (menu._themeWrapper && this._tintRowActor) {
             try { this._syncPanelTintSlider(); } catch (e) { /* stale */ }
             this._safeInsert(menu._themeWrapper, this._tintRowActor, 1);
         }
@@ -2631,12 +2639,22 @@ export default class ThemeDeckExtension extends Extension {
                     });
                 } catch (e) { /* no destroy signal: build-start cleanup covers it */ }
             } catch (e) {
-                this._blurRowActor = null;
-                this._blurSlider = null;
-                this._blurSliderPct = null;
+                console.error('ThemeDeck: blur intensity row failed:', e);
+                // Keep the row visible (without slider) rather than hiding it
+                // completely when only the slider widget fails to construct.
+                if (this._blurRowActor && !this._blurSlider) {
+                    try { this._blurRowActor.add_child(new St.Label({
+                        text: _('(slider unavailable)'),
+                        style_class: 'themedeck-muted',
+                    })); } catch (_e) { /* best effort */ }
+                } else {
+                    this._blurRowActor = null;
+                    this._blurSlider = null;
+                    this._blurSliderPct = null;
+                }
             }
         }
-        if (menu._themeWrapper && this._blurRowActor && this._blurSlider) {
+        if (menu._themeWrapper && this._blurRowActor) {
             try { this._syncPanelBlurSlider(); } catch (e) { /* stale */ }
             this._safeInsert(menu._themeWrapper, this._blurRowActor, 1);
         }
@@ -2995,15 +3013,18 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _syncPanelTintSlider() {
-        if (this._disposed || !this._tintSlider)
+        if (this._disposed)
             return;
+        const on = this._wallpaperMode === true;
         const v = this._wallpaperTint();
         this._tintSliderSyncing = true;
         try {
-            try {
-                this._tintSlider.value = v;
-            } catch (e) {
-                this._tintSlider = null; // slider gone: stop touching it
+            if (this._tintSlider) {
+                try {
+                    this._tintSlider.value = v;
+                } catch (e) {
+                    this._tintSlider = null; // slider gone: stop touching it
+                }
             }
             if (this._tintSliderPct) {
                 try {
@@ -3014,7 +3035,6 @@ export default class ThemeDeckExtension extends Extension {
             }
             if (this._tintRowActor) {
                 try {
-                    const on = this._wallpaperMode === true;
                     // Tint only applies to wallpaper-generated colours:
                     // hide the row entirely while wallpaper mode is off.
                     this._tintRowActor.visible = on;
@@ -3060,15 +3080,18 @@ export default class ThemeDeckExtension extends Extension {
     }
 
     _syncPanelBlurSlider() {
-        if (this._disposed || !this._blurSlider)
+        if (this._disposed)
             return;
+        const on = prefBool(this._prefs, 'theme-blur', false);
         const v = prefDouble(this._prefs, 'blur-intensity', 0.5);
         this._blurSliderSyncing = true;
         try {
-            try {
-                this._blurSlider.value = v;
-            } catch (e) {
-                this._blurSlider = null; // slider gone: stop touching it
+            if (this._blurSlider) {
+                try {
+                    this._blurSlider.value = v;
+                } catch (e) {
+                    this._blurSlider = null; // slider gone: stop touching it
+                }
             }
             if (this._blurSliderPct) {
                 try {
@@ -3079,7 +3102,6 @@ export default class ThemeDeckExtension extends Extension {
             }
             if (this._blurRowActor) {
                 try {
-                    const on = prefBool(this._prefs, 'theme-blur', false);
                     // Blur intensity only exists while blur is on: hide the
                     // row outright instead of leaving a dimmed slider that
                     // still renders (and still tabs) in the menu.
