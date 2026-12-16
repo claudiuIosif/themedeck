@@ -929,9 +929,14 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
                 const c = themeColors(name, isLight);
                 return `.${paletteSlug(name)} { background-color: ${c.bg}; }`;
             }).join('\n');
-            _paletteCssProvider.load_from_data(
+            const _css =
                 '.themedeck-chip { min-width: 16px; min-height: 16px;' +
-                ' border-radius: 4px; }\n' + rules);
+                ' border-radius: 4px; }\n' + rules;
+            try {
+                _paletteCssProvider.load_from_data(_css, -1);
+            } catch (_e) {
+                _paletteCssProvider.load_from_data(_css);
+            }
         };
         reloadPaletteCss();
         for (const name of names) {
