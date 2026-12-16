@@ -4,7 +4,15 @@
   "uuid": "themedeck@local",
   "settings-schema": "org.gnome.shell.extensions.themedeck",
   "gettext-domain": "themedeck",
-  "version": 1,
-  "shell-version": ["46", "47", "48", "49", "50", "51"],
-  "url": "https://github.com/claudiuIosif/themedeck"
+  "version": 2,
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "url": "https://github.com/claudiuIosif/themedeck",
+  "version-name": "0.2.0-beta"
 }

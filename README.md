@@ -1,6 +1,6 @@
 # ThemeDeck
 
-> **Work in progress / in development.** This project is still under active development and is **not recommended for daily use for now**. Expect breaking changes, visual bugs, and incomplete GNOME version coverage.
+> **Beta.** ThemeDeck is usable on GNOME 46–51 (verified on GNOME 48 (Debian) and GNOME 51 (Fedora)), but still evolving. Expect occasional visual rough edges and report issues with logs/screenshots.
 
 A modular, accent-aware desktop theme for GNOME (**46–51**; developed and verified on GNOME 48 (Debian) and 51 (Fedora)). It applies the selected palette across GNOME Shell, GTK, Firefox, OpenCode, terminal apps, and optional integrations, following GNOME’s accent and light/dark settings. Built-in presets, custom hex accents, and 244 bundled terminal palettes are supported.
 
@@ -65,7 +65,7 @@ The installer backs up everything it replaces (copies next to the originals as `
 
 ## Compatibility
 
-> Status: **in development / not recommended for daily use yet**.
+> Status: **beta** (verified on GNOME 48 and 51).
 
 The installer checks which schemas and keys exist before writing them, so an older release skips unsupported settings with a warning instead of aborting.
 
