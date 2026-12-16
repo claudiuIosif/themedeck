@@ -2357,6 +2357,8 @@ def main():
     place("btop/themedeck.theme", os.path.join(out, "btop", values["btop"] + ".theme"))
     place("Firefox/userChrome.css", os.path.join(out, "Firefox/userChrome.css"))
     place("Firefox/color.css", os.path.join(out, "Firefox/color.css"))
+    place("thunderbird/userChrome.css", os.path.join(out, "thunderbird/userChrome.css"))
+    place("thunderbird/color.css", os.path.join(out, "thunderbird/color.css"))
     place("qbittorrent/config.json", os.path.join(out, "qbittorrent/config.json"))
     place("qbittorrent/stylesheet.qss", os.path.join(out, "qbittorrent/stylesheet.qss"))
     # Desktop pack: verbatim copy, no accent pairs -- the pairs would

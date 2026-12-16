@@ -987,7 +987,7 @@ if [[ -n "${THEMEDECK_APPLY:-}" && "${THEMEDECK_APPLY:-}" != none ]]; then
     [[ -n "$_c" ]] || continue
     _had_tokens=1
     case "$_c" in
-      shell|gtk|icons|opencode|opencode-desktop|firefox|btop|vscode|\
+      shell|gtk|icons|opencode|opencode-desktop|firefox|thunderbird|btop|vscode|\
       qbittorrent|ptyxis|flatpak|dhruva|extension) APPLY_SET["$_c"]=1 ;;
       *) warn "ignoring unknown component in selection: $_c" ;;
     esac
@@ -1275,6 +1275,11 @@ if component_enabled opencode-desktop && [[ ! -f "$STAGE/opencode/desktop-theme.
 fi
 if component_enabled firefox; then
   for _need in Firefox/userChrome.css Firefox/color.css; do
+    [[ -f "$STAGE/$_need" ]] || { warn "render output missing: $_need"; _stage_ok=0; }
+  done
+fi
+if component_enabled thunderbird; then
+  for _need in thunderbird/userChrome.css thunderbird/color.css; do
     [[ -f "$STAGE/$_need" ]] || { warn "render output missing: $_need"; _stage_ok=0; }
   done
 fi
@@ -1692,6 +1697,44 @@ PY
     fi
     fi
   fi
+fi
+
+###############################################################################
+log "8/16  Thunderbird"
+TB_PROFILES=()
+if component_enabled thunderbird; then
+  for TB in \
+    "$HOME/.thunderbird" \
+    "$HOME/.var/app/org.mozilla.Thunderbird/.thunderbird" \
+    "$HOME/snap/thunderbird/common/.thunderbird"; do
+    [[ -d "$TB" ]] || continue
+    for d in "$TB"/*/; do
+      [[ -f "${d}prefs.js" ]] && TB_PROFILES+=("${d%/}")
+    done
+  done
+fi
+if ! component_enabled thunderbird || ! should_apply "thunderbird"; then
+  log "8/16  Thunderbird - skipped"
+elif [[ ${#TB_PROFILES[@]} -eq 0 ]]; then
+  warn "no Thunderbird profile found; copy thunderbird/*.css into chrome/ manually"
+else
+  for PROFILE in "${TB_PROFILES[@]}"; do
+    mkdir -p "$PROFILE/chrome"
+    backup "$PROFILE/chrome/userChrome.css"
+    backup "$PROFILE/chrome/userContent.css"
+    cp -a "$STAGE/thunderbird/userChrome.css" "$PROFILE/chrome/userChrome.css"
+    cp -a "$STAGE/thunderbird/color.css" "$PROFILE/chrome/color.css"
+    if [[ ! -e "$PROFILE/chrome/userContent.css" ]]; then
+      printf '@import url("color.css");\n' > "$PROFILE/chrome/userContent.css"
+    elif ! grep -q 'color.css' "$PROFILE/chrome/userContent.css"; then
+      printf '\n@import url("color.css");\n' >> "$PROFILE/chrome/userContent.css"
+    fi
+    if [[ -f "$PROFILE/prefs.js" ]] && \
+       ! grep -q 'toolkit.legacyUserProfileCustomizations.stylesheets", true' "$PROFILE/prefs.js"; then
+      backup "$PROFILE/prefs.js"
+      printf '\nuser_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);\n' >> "$PROFILE/prefs.js"
+    fi
+  done
 fi
 
 ###############################################################################

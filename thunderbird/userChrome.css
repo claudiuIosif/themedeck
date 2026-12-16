@@ -1,0 +1,45 @@
+@namespace html url("http://www.w3.org/1999/xhtml");
+/* Thunderbird recolored with the ThemeDeck palette */
+
+@import url("color.css");
+
+:root {
+  --toolbar-bgcolor: #2E3439 !important;
+  --toolbar-non-lwt-bgcolor: #2E3439 !important;
+  --toolbar-color: #BBBBBB !important;
+  --toolbar-non-lwt-textcolor: #BBBBBB !important;
+  --lwt-accent-color: #2E3439 !important;
+  --lwt-text-color: #BBBBBB !important;
+  --lwt-toolbar-field-background-color: #3A4049 !important;
+  --lwt-toolbar-field-color: #BBBBBB !important;
+  --lwt-toolbar-field-border-color: #454C55 !important;
+  --lwt-toolbar-field-focus: #454C55 !important;
+  --panel-background: #3A4049 !important;
+  --panel-color: #BBBBBB !important;
+  --panel-border-color: #454C55 !important;
+  --arrowpanel-background: #3A4049 !important;
+  --arrowpanel-color: #BBBBBB !important;
+  --arrowpanel-border-color: #454C55 !important;
+  --chrome-content-separator-color: #454C55 !important;
+  --splitter-color: #454C55 !important;
+  --sidebar-background-color: #2E3439 !important;
+  --sidebar-text-color: #BBBBBB !important;
+  --tree-view-background: #21252B !important;
+  --tree-view-color: #BBBBBB !important;
+}
+
+#messengerBox, #mail-toolbox, #navigation-toolbox, #tabs-toolbar, #toolbar-menubar,
+#mail-toolbar-menubar2, #unifiedToolbar, .themeable-full, toolbar {
+  background-color: #2E3439 !important;
+  color: #BBBBBB !important;
+}
+
+#folderTree, #threadTree, .tree-table, treechildren, #messagePane {
+  background-color: #21252B !important;
+  color: #BBBBBB !important;
+}
+
+#today-pane-panel, #agenda-panel, #mini-day-box, .today-subpane {
+  background-color: #2E3439 !important;
+  color: #BBBBBB !important;
+}
