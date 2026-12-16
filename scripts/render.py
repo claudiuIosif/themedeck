@@ -360,12 +360,16 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
     # Calendar: flatten default day/header buttons (both modes), keep Adwaita structure.
     # No border/shadow/background on normal state; visible hover/active; accent today/selected.
     rules.append(f"""
-/* Calendar flat defaults (ported, both modes) */
+/* Calendar/datemenu flat defaults (ported, both modes) */
 .calendar .calendar-day,
 .calendar .calendar-day-base,
 .calendar .calendar-day-heading,
+.calendar .calendar-week-number,
 .calendar .calendar-month-header .calendar-month-label,
-.calendar .calendar-month-header .pager-button {{
+.calendar .calendar-month-header .pager-button,
+.datemenu-today-button,
+.datemenu-today-button .day-label,
+.datemenu-today-button .date-label {{
   color: {fg};
   background-color: transparent;
   box-shadow: none;
@@ -381,7 +385,8 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 .calendar .calendar-day:hover,
 .calendar .calendar-day-base:hover,
 .calendar .calendar-month-header .pager-button:hover,
-.calendar .calendar-month-header .calendar-month-label:hover {{
+.calendar .calendar-month-header .calendar-month-label:hover,
+.datemenu-today-button:hover {{
   background-color: {hover(bg, 0.07)};
   color: {fg};
   box-shadow: none;
@@ -390,7 +395,8 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 .calendar .calendar-day:active,
 .calendar .calendar-day-base:active,
 .calendar .calendar-month-header .pager-button:active,
-.calendar .calendar-month-header .calendar-month-label:active {{
+.calendar .calendar-month-header .calendar-month-label:active,
+.datemenu-today-button:active {{
   background-color: {active(bg, 0.11)};
   color: {fg};
   box-shadow: none;
