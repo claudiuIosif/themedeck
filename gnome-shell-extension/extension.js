@@ -2672,6 +2672,7 @@ export default class ThemeDeckExtension extends Extension {
             this._separators.push(sep);
             return sep;
         };
+        const sepWallpaper = makeSeparator();
         const sepBlur = makeSeparator();
         const sepSearch = makeSeparator();
 
@@ -2759,8 +2760,8 @@ export default class ThemeDeckExtension extends Extension {
         // move goes through _safeInsert: no get_parent()/remove/insert
         // on a possibly-disposed actor, which is what used to segfault.
         if (menu._themeWrapper && menu._themeScroll) {
-            const reorder = [this._settingsRowActor, switchActor,
-                this._accentFwSwitch?.actor, this._tintRowActor,
+            const reorder = [this._settingsRowActor, sepWallpaper,
+                switchActor, this._accentFwSwitch?.actor, this._tintRowActor,
                 this._accentRowActor, sepBlur,
                 this._blurSwitch?.actor, this._blurRowActor,
                 sepSearch, searchBox]
@@ -2774,7 +2775,8 @@ export default class ThemeDeckExtension extends Extension {
             for (const row of [sepSearch, searchBox, this._blurRowActor,
                                this._blurSwitch, sepBlur, this._accentRowActor,
                                this._tintRowActor, this._accentFwSwitch,
-                               this._wallpaperSwitch, this._settingsRowActor])
+                               this._wallpaperSwitch, sepWallpaper,
+                               this._settingsRowActor])
                 this._addFallbackRow(row, 0);
         }
 
