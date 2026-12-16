@@ -2503,16 +2503,17 @@ export default class ThemeDeckExtension extends Extension {
                         /* slider/prefs gone */
                     }
                 };
-                // Neither St.Slider() nor the Shell JS Slider() take the
-                // initial value as a constructor argument: assigning
-                // `slider.value` afterwards is the working form on 46-51.
+                // St.Slider (C, GNOME <= 49) takes no ctor arg; the Shell JS
+                // Slider (GNOME 48+/51) extends BarLevel which REQUIRES an
+                // initial value in the constructor on GNOME 48. Pass it.
+                const _tintInit = this._wallpaperTint();
                 if (typeof St.Slider === 'function') {
                     slider = new St.Slider();
-                    slider.value = this._wallpaperTint();
+                    slider.value = _tintInit;
                     slider.connect('value-changed', onTintValue);
                 } else if (this._ShellSliderCtor) {
-                    slider = new this._ShellSliderCtor();
-                    slider.value = this._wallpaperTint();
+                    slider = new this._ShellSliderCtor(_tintInit);
+                    try { slider.value = _tintInit; } catch (_e) { /* ctor set it */ }
                     slider.connect('notify::value', onTintValue);
                 }
                 if (!slider)
@@ -2608,13 +2609,14 @@ export default class ThemeDeckExtension extends Extension {
                         /* slider/prefs gone */
                     }
                 };
+                const _blurInit = prefDouble(this._prefs, 'blur-intensity', 0.5);
                 if (typeof St.Slider === 'function') {
                     slider = new St.Slider();
-                    slider.value = prefDouble(this._prefs, 'blur-intensity', 0.5);
+                    slider.value = _blurInit;
                     slider.connect('value-changed', onBlurValue);
                 } else if (this._ShellSliderCtor) {
-                    slider = new this._ShellSliderCtor();
-                    slider.value = prefDouble(this._prefs, 'blur-intensity', 0.5);
+                    slider = new this._ShellSliderCtor(_blurInit);
+                    try { slider.value = _blurInit; } catch (_e) { /* ctor set it */ }
                     slider.connect('notify::value', onBlurValue);
                 }
                 if (!slider)
