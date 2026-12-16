@@ -2953,6 +2953,9 @@ export default class ThemeDeckExtension extends Extension {
             if (this._tintRowActor) {
                 try {
                     const on = this._wallpaperMode === true;
+                    // Tint only applies to wallpaper-generated colours:
+                    // hide the row entirely while wallpaper mode is off.
+                    this._tintRowActor.visible = on;
                     this._tintRowActor.reactive = on;
                     this._tintRowActor.opacity = on ? 255 : 120;
                     if (this._tintSlider) {

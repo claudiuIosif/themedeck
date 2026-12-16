@@ -988,6 +988,12 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         // brings back the last concrete selection.
         settings.bind('wallpaper-mode', wallpaperRow, 'active',
             Gio.SettingsBindFlags.DEFAULT);
+        // Colour intensity only affects wallpaper-generated colours:
+        // show its row only while wallpaper mode is on.
+        wallpaperRow.connect('notify::active', () => {
+            tintRow.visible = wallpaperRow.active;
+        });
+        tintRow.visible = wallpaperRow.active;
         wallpaperRow.connect('notify::active', () => {
             if (wallpaperRow.active) {
                 paletteButton.set_label('Wallpaper');
