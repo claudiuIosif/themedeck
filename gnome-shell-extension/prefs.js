@@ -683,6 +683,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         tintRow.add_suffix(tintValue);
         themeGroup.add(tintRow);
 
+        const blurGroup = new Adw.PreferencesGroup({ title: 'Blur' });
         // Coloured blur on every surface the theme paints (not the
         // wallpaper itself); independent of wallpaper mode.
         const blurRow = new Adw.SwitchRow({
@@ -691,7 +692,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         });
         settings.bind('theme-blur', blurRow, 'active',
             Gio.SettingsBindFlags.DEFAULT);
-        themeGroup.add(blurRow);
+        blurGroup.add(blurRow);
 
         const blurIntensityRow = new Adw.ActionRow({
             title: 'Blur intensity',
@@ -716,7 +717,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         });
         blurIntensityRow.add_suffix(blurScale);
         blurIntensityRow.add_suffix(blurValue);
-        themeGroup.add(blurIntensityRow);
+        blurGroup.add(blurIntensityRow);
 
         // Static vs dynamic application blur (Blur my Shell applications
         // component). Default off = dynamic: the static wallpaper
@@ -733,7 +734,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             settings.bind('application-blur-static', appBlurStaticRow, 'active',
                 Gio.SettingsBindFlags.DEFAULT);
         }
-        themeGroup.add(appBlurStaticRow);
+        blurGroup.add(appBlurStaticRow);
 
         // Blur intensity and static app blur only mean anything while blur
         // is on: show them only then, instead of always-visible rows whose
@@ -1072,7 +1073,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         if (prefBool(settings, 'wallpaper-mode', false))
             paletteButton.set_label('Wallpaper');
 
-        page.add(themeGroup);
+        // page.add(themeGroup) deferred for ordering
 
         // --- General -------------------------------------------------------
         const general = new Adw.PreferencesGroup({ title: 'General' });
@@ -1095,7 +1096,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         hideRow.connect('notify::active', writeHide);
         writeHide();
         general.add(hideRow);
-        page.add(general);
+        // page.add(general) deferred for ordering
 
         // --- GNOME accent color -------------------------------------------
         const iface = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
@@ -1212,7 +1213,10 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         };
         wallpaperRow.connect('notify::active', syncAccentFwVisibility);
         syncAccentFwVisibility();
+        page.add(themeGroup);
         page.add(accentGroup);
+        page.add(blurGroup);
+        page.add(general);
         syncAccent();
         const accentChangedId = iface.connect('changed::accent-color', syncAccent);
         window.connect('close-request', () => {
