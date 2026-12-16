@@ -1,10 +1,9 @@
 @import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css");
 
-/* ==========================================================================
-   Aura One Theme - GTK 3 Compatibility Layer
-   Guarantees solid, non-transparent tabs, headers, toolbars, and dialogs
-   for legacy apps (Firefox, FileZilla, Free Download Manager, GIMP, etc.)
-   ========================================================================== */
+/* ThemeDeck GTK3 compatibility layer (based on the Aura One theme - see
+   NOTICE). Guarantees solid, non-transparent tabs, headers, toolbars, and
+   dialogs for legacy apps (Firefox, FileZilla, Free Download Manager,
+   GIMP, etc.) */
 
 @define-color theme_bg_color #1E2229;
 @define-color theme_fg_color #ffffff;

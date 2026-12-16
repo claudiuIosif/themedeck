@@ -2,7 +2,7 @@
 
 > **Work in progress / in development.** This project is still under active development and is **not recommended for daily use for now**. Expect breaking changes, visual bugs, and incomplete GNOME version coverage.
 
-A modular, accent-aware desktop theme for GNOME (**49–51**, work in progress). It applies the selected palette across GNOME Shell, GTK, Firefox, OpenCode, terminal apps, and optional integrations, following GNOME’s accent and light/dark settings. Built-in presets, custom hex accents, and 244 bundled terminal palettes are supported.
+A modular, accent-aware desktop theme for GNOME (**46–51**; developed and verified on GNOME 48 (Debian) and 51 (Fedora)). It applies the selected palette across GNOME Shell, GTK, Firefox, OpenCode, terminal apps, and optional integrations, following GNOME’s accent and light/dark settings. Built-in presets, custom hex accents, and 244 bundled terminal palettes are supported.
 
 ## Palette
 
@@ -38,7 +38,7 @@ GNOME settings applied: GTK theme `ThemeDeck`, shell theme `ThemeDeck`, and `acc
 
 ## Requirements
 
-- GNOME **49–51** (primary target; older versions may work partially but are not the focus right now)
+- GNOME **46–51** (verified on 48 and 51; the Shell theme follows the Adwaita 49+ widget set, so 46–48 may miss some quick-settings styling)
 - GTK 4.16+
 - GNOME **User Themes** extension (`gnome-shell-extension-user-theme`) — native (user or system) or Flatpak-installed; ThemeDeck auto-detects the copy with a usable schema. If it is missing, `install.sh` downloads the matching build from extensions.gnome.org into `~/.local/share/gnome-shell/extensions` and enables it (no root needed). Use `--no-install-user-theme` to keep applying fully offline.
 
@@ -71,7 +71,7 @@ The installer checks which schemas and keys exist before writing them, so an old
 
 | Component | Status |
 | --- | --- |
-| GNOME Shell theme | Targeted at **GNOME 49–51** (work in progress; some widgets may still be off on specific versions) |
+| GNOME Shell theme | Targeted at **GNOME 46–51** (verified on 48 (Debian) and 51 (Fedora)) |
 | GTK4 / libadwaita | GTK 4.16+ (best effort) |
 | GTK3 | GTK 3 (best effort) |
 | Icons | Not shipped in this MIT-clean repo; ThemeDeck copies the icon set active for the user and recolours only its folder/place icons (SVG and PNG) to the theme accent |
@@ -120,7 +120,7 @@ Text drawn on top of the accent is chosen by real WCAG contrast (white or dark),
 
 ## GNOME Shell picker extension
 
-Installed by default: `./install.sh` puts `themedeck@local` into `~/.local/share/gnome-shell/extensions/` and enables it. Use `--no-extension` to skip it. With `--system-extension` (run once from a terminal; needs sudo) it is installed into `/usr/share/gnome-shell/extensions/` instead, so the Extensions app files it as a system extension rather than "in development"; the choice is sticky (later applies keep updating the system copy and never shadow it with a per-user one), and a full uninstall removes it again. It adds a panel button with a single scrollable **Theme** menu containing all 244 Ptyxis themes. The menu also has accent swatches and a **Select accent from wallpaper** switch: with the switch off (default) the theme follows the accent you picked — in the swatches, in Preferences, or in **GNOME Settings → Appearance → Accent Color** — and never overwrites `accent-color`; with it on, the wallpaper/palette-derived accent is written back to GNOME. Picking an accent manually unchecks the switch. Selecting a theme runs the installer asynchronously, marks the current choice and reloads GTK/Shell stylesheets, then asks for a logout/login. The source lives in `gnome-shell-extension/`. On Wayland a freshly installed or updated extension is only discovered by GNOME Shell at the next login (there is no live Shell restart).
+Installed by default: `./install.sh` puts `themedeck@local` into `~/.local/share/gnome-shell/extensions/` and enables it. Use `--no-extension` to skip it. With `--system-extension` (run as your user from a terminal; the installer asks for sudo only for that one system-wide copy) it is installed into `/usr/share/gnome-shell/extensions/` instead, so the Extensions app files it as a system extension rather than "in development"; the choice is sticky (later applies keep updating the system copy and never shadow it with a per-user one), and a full uninstall removes it again. It adds a panel button with a single scrollable **Theme** menu containing all 244 Ptyxis themes. The menu also has accent swatches and a **Select accent from wallpaper** switch: with the switch off (default) the theme follows the accent you picked — in the swatches, in Preferences, or in **GNOME Settings → Appearance → Accent Color** — and never overwrites `accent-color`; with it on, the wallpaper/palette-derived accent is written back to GNOME. Picking an accent manually unchecks the switch. Selecting a theme runs the installer asynchronously, marks the current choice and reloads GTK/Shell stylesheets, then asks for a logout/login. The source lives in `gnome-shell-extension/`. On Wayland a freshly installed or updated extension is only discovered by GNOME Shell at the next login (there is no live Shell restart).
 
 
 ### Preferences and the "Apply to" checkboxes

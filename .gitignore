@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+
+# Compiled by install.sh into the destination extension dir
+gnome-shell-extension/schemas/gschemas.compiled
