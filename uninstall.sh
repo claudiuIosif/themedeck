@@ -5,11 +5,31 @@ STATE="$HOME/.local/share/themedeck"
 MANIFEST="$STATE/backups.txt"
 INSTALLED="$STATE/installed.json"
 
+usage() {
+  cat <<'EOF'
+Usage: uninstall.sh [--keep-state] [--only[=]COMPONENT[,COMPONENT...]] [--yes]
+
+Restores the files and GSettings ThemeDeck changed before the first install.
+COMPONENT: shell, gtk, icons, opencode, opencode-desktop, firefox, btop,
+           vscode, qbittorrent, ptyxis, flatpak, dhruva, extension.
+
+  --keep-state   keep ThemeDeck's settings/selection (used when the
+                 extension is disabled; re-enabling re-applies the theme)
+  --only         restore only the listed components (repeatable)
+  -y, --yes      do not ask for confirmation on a full uninstall
+  -h, --help     show this help
+EOF
+}
+
 mkdir -p "$STATE"
 # Serialize with install.sh (same lock file, held on fd 9 until exit).
+# Wait instead of failing: the extension's disable() calls this script while
+# an apply may still be finishing, and bailing out left the theme applied
+# with the extension already disabled.
 exec 9>"$STATE/install.lock"
-if ! flock -n 9; then
-  printf '[!] Another ThemeDeck install/uninstall is already running; exiting.\n' >&2
+if ! flock -w 30 9; then
+  printf '[!] Timed out waiting for another ThemeDeck install/uninstall (lock: %s).\n' \
+    "$STATE/install.lock" >&2
   exit 1
 fi
 
@@ -18,20 +38,36 @@ fi
 # re-enabling the extension can apply the theme again.
 KEEP_STATE=0
 ONLY=""
+ASSUME_YES=0
 _onlyBad=0
-for arg in "$@"; do
-  case "$arg" in
-    --keep-state) KEEP_STATE=1 ;;
-    --only=*)
-      _onlyKey="${arg#--only=}"; _onlyKey="${_onlyKey#apply-}"; _onlyKey="${_onlyKey,,}"
-      if [[ -z "$_onlyKey" ]]; then
-        _onlyBad=1
-        continue
+_add_only() {
+  local key="${1:-}"
+  key="${key#--only=}"; key="${key#apply-}"; key="${key,,}"
+  if [[ -z "$key" ]]; then
+    _onlyBad=1
+    return
+  fi
+  case ",shell,gtk,icons,opencode,opencode-desktop,firefox,btop,vscode,qbittorrent,ptyxis,flatpak,dhruva,extension," in
+    *",${key},"*) ONLY="${ONLY:+${ONLY},}${key}" ;;
+    *) printf '[!] ignoring unknown component in --only: %s\n' "$key" >&2; _onlyBad=1 ;;
+  esac
+}
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --keep-state) KEEP_STATE=1; shift ;;
+    -y|--yes) ASSUME_YES=1; shift ;;
+    --only=*) _add_only "$1"; shift ;;
+    --only)
+      if [[ $# -lt 2 ]]; then
+        printf '[!] --only needs a component name\n' >&2
+        exit 2
       fi
-      case ",shell,gtk,icons,opencode,opencode-desktop,firefox,btop,vscode,qbittorrent,ptyxis,flatpak,dhruva,extension," in
-        *",${_onlyKey},"*) ONLY="${ONLY:+${ONLY},}${_onlyKey}" ;;
-        *) printf '[!] ignoring unknown component in --only: %s\n' "$_onlyKey" >&2; _onlyBad=1 ;;
-      esac ;;
+      _add_only "$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *)
+      printf '[!] unknown option: %s\n' "$1" >&2
+      usage >&2
+      exit 2 ;;
   esac
 done
 # Tokens were given but none named a real component: force an explicit
@@ -40,6 +76,17 @@ if [[ -z "$ONLY" && $_onlyBad -eq 1 ]]; then
   ONLY="__none__"
 fi
 unset _onlyKey _onlyBad
+
+# A full uninstall (no --only, state dropped) removes the theme from the
+# session; ask once instead of doing it silently.
+if [[ -z "$ONLY" && $KEEP_STATE -eq 0 && $ASSUME_YES -eq 0 && -t 0 ]]; then
+  read -rp 'Remove the ThemeDeck theme and restore the pre-install state? [y/N] ' _answer
+  case "${_answer,,}" in
+    y|yes) ;;
+    *) printf 'Aborted.\n'; exit 0 ;;
+  esac
+fi
+unset _answer ASSUME_YES
 
 # Legacy defaults; installed.json overrides them for non-red accents.
 THEME="ThemeDeck"
@@ -153,6 +200,17 @@ _manifest_write() {
   mv "$tmp" "$MANIFEST"
 }
 _RESTORED_PATHS=()
+# Snapshot of the manifest BEFORE restoring. The restore loop prunes entries
+# as it goes, but the legacy-cleanup blocks below must still be able to tell
+# "ThemeDeck created this" (entry present at start) from "orphan from an older
+# installer" (no entry ever). Grepping the live manifest made them delete the
+# files they had just restored.
+_MANIFEST_AT_START=""
+[[ -f "$MANIFEST" ]] && _MANIFEST_AT_START="$(cat "$MANIFEST")"
+_was_ours() {
+  [[ -n "$_MANIFEST_AT_START" ]] || return 1
+  grep -qF -- "$1|" <<<"$_MANIFEST_AT_START"
+}
 if [[ -f "$MANIFEST" ]]; then
   mapfile -t _MREMAIN < "$MANIFEST"
   for _mline in "${_MREMAIN[@]}"; do
@@ -166,6 +224,8 @@ if [[ -f "$MANIFEST" ]]; then
     if [[ "$orig" == "$HOME/.local/share/gnome-shell/extensions/themedeck@local" ]]; then
       if [[ -z "$ONLY" || ",$ONLY," == *,extension,* ]]; then
         [[ -n "$bak" ]] && rm -rf "$bak"
+        # Drop the entry too: leaving orig|bak behind kept the manifest
+        # non-empty forever and produced "backup missing" warnings later.
         _manifest_drop "$_mline"; _manifest_write
       fi
       continue
@@ -236,7 +296,7 @@ for f in "$THEME_DIR" "$ICON_DIR" \
     [[ "$_r" == "$f" ]] && _was_restored=1
   done
   [[ $_was_restored -eq 1 ]] && continue
-  if ! grep -qF -- "$f|" "$MANIFEST" 2>/dev/null; then
+  if ! _was_ours "$f"; then
     # Single-face legacy metatheme: remove only that face, keep the other.
     if [[ "$f" == "$THEME_DIR" && -n "$ONLY" && \
           ",$ONLY," == *,shell,* && ",$ONLY," != *,gtk,* ]]; then
@@ -251,48 +311,51 @@ for f in "$THEME_DIR" "$ICON_DIR" \
 done
 unset _was_restored _r
 if [[ -z "$ONLY" || ",$ONLY," == *,opencode,* || ",$ONLY," == *,opencode-desktop,* ]]; then
-  if [[ -e "$OC" ]] && ! grep -qF -- "$OC|" "$MANIFEST" 2>/dev/null; then
-    python3 - "$OC" <<'PY' 2>/dev/null || true
+  if [[ -e "$OC" ]] && ! _was_ours "$OC"; then
+    # Legacy install (no manifest entry): only drop a ThemeDeck selection,
+    # never rewrite the user's own opencode theme.
+    python3 - "$OC" "$OC_NAME" <<'PY' 2>/dev/null || true
 import json, sys
-p = sys.argv[1]
+p, ours = sys.argv[1], sys.argv[2]
 try:
     d = json.load(open(p))
 except Exception:
     sys.exit(0)
+cur = d.get("theme")
+name = cur.get("name") if isinstance(cur, dict) else None
+if name not in (ours, "themedeck"):
+    sys.exit(0)
 d["theme"] = {"name": "opencode", "mode": "dark"}
-json.dump(d, open(p, "w"), indent=2)
+with open(p, "w", encoding="utf-8") as handle:
+    json.dump(d, handle, indent=2)
 PY
   fi
 fi
 # Reset btop theme if it points to a ThemeDeck artifact.
 BTOP_CONF="$HOME/.config/btop/btop.conf"
 if [[ -z "$ONLY" || ",$ONLY," == *,btop,* ]]; then
-  if [[ -f "$BTOP_CONF" ]] && ! grep -qF -- "$BTOP_CONF|" "$MANIFEST" 2>/dev/null; then
+  if [[ -f "$BTOP_CONF" ]] && ! _was_ours "$BTOP_CONF"; then
     if grep -qE "color_theme *= *\"(${BTOP_NAME}|themedeck)\"" "$BTOP_CONF" 2>/dev/null; then
       sed -i 's/^color_theme *= *.*/color_theme = "Default"/' "$BTOP_CONF" || true
     fi
   fi
   for f in "$HOME/.config/btop/themes/$BTOP_NAME.theme" "$HOME/.config/btop/themes/themedeck.theme"; do
     [[ -e "$f" || -L "$f" ]] || continue
-    grep -qF -- "$f|" "$MANIFEST" 2>/dev/null || rm -f "$f"
+    _was_ours "$f" || rm -f "$f"
   done
 fi
 # Reset qBittorrent theme if it points to a ThemeDeck artifact.
 QB_CONF="$HOME/.config/qBittorrent/qBittorrent.conf"
 if [[ -z "$ONLY" || ",$ONLY," == *,qbittorrent,* ]]; then
-  if [[ -f "$QB_CONF" ]] && ! grep -qF -- "$QB_CONF|" "$MANIFEST" 2>/dev/null; then
+  if [[ -f "$QB_CONF" ]] && ! _was_ours "$QB_CONF"; then
     if grep -qE 'CustomUIThemePath=.*(themedeck)' "$QB_CONF" 2>/dev/null; then
       sed -i '/^General\\CustomUIThemePath=.*\(themedeck\)/d' "$QB_CONF" || true
     fi
   fi
   for f in "$HOME/.config/qBittorrent/themes/themedeck"; do
     [[ -e "$f" || -L "$f" ]] || continue
-    grep -qF -- "$f|" "$MANIFEST" 2>/dev/null || rm -rf "$f"
+    _was_ours "$f" || rm -rf "$f"
   done
-fi
-
-if [[ -d "$ICON_DIR" ]] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
-  gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
 fi
 
 log "2/3  Resetting GNOME settings"
@@ -340,7 +403,8 @@ if [[ -z "$ONLY" || ",$ONLY," == *,extension,* ]]; then
     rm -f "$STATE/skip-restore-once"
   fi
 fi
-if [[ $KEEP_STATE -eq 0 && -z "$ONLY" ]]; then
+if [[ $KEEP_STATE -eq 0 ]] && \
+   { [[ -z "$ONLY" ]] || [[ ",$ONLY," == *,extension,* ]]; }; then
   rm -rf "$HOME/.local/share/gnome-shell/extensions/themedeck@local"
   # System-wide copy (--system-extension install): remove with sudo
   # when possible, otherwise tell the user the exact command.
@@ -372,10 +436,32 @@ if [[ $RESET_VISUAL -eq 1 ]]; then
   if [[ -f "$STATE/gsettings-prev.txt" ]]; then
     while IFS='|' read -r key value; do
       [[ -z "$key" ]] && continue
+      # Only revert keys ThemeDeck actually changed and that still hold
+      # ThemeDeck's value. color-scheme is never written by the installer,
+      # and accent-color/icon-theme may have been changed by the user after
+      # the install: restoring the first-install snapshot over them silently
+      # undid the user's choice.
+      case "$key" in
+        color-scheme) continue ;;
+        accent-color)
+          _written=""
+          [[ -f "$STATE/accent-written.txt" ]] && _written="$(cat "$STATE/accent-written.txt")"
+          _cur="$(gsettings get org.gnome.desktop.interface accent-color 2>/dev/null || true)"
+          if [[ -z "$_written" || "$_cur" != "$_written" ]]; then
+            printf '[i] keeping your current accent-color (%s)\n' "${_cur:-unknown}" >&2
+            continue
+          fi ;;
+        icon-theme)
+          _cur="$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null || true)"
+          if [[ "$_cur" != "'$ICON'" && "$_cur" != *ThemeDeck* ]]; then
+            continue
+          fi ;;
+      esac
       gsettings set org.gnome.desktop.interface "$key" "$value" 2>/dev/null || \
         gsettings reset org.gnome.desktop.interface "$key" 2>/dev/null || true
       RESTORED_KEYS+="$key "
     done < "$STATE/gsettings-prev.txt"
+    unset _written _cur
   else
     gsettings reset org.gnome.desktop.interface color-scheme 2>/dev/null || true
     gsettings reset org.gnome.desktop.interface accent-color 2>/dev/null || true
@@ -536,7 +622,11 @@ elif [[ -z "$ONLY" ]]; then
     rm -f "$_dd"
   fi
   unset _dd
-  rm -rf "$STATE"   # includes wallpaper.json and saved original settings
+  # Delete state contents but keep the lock file we are still holding:
+  # removing it would let a concurrent run create a new lock and bypass
+  # serialization for the rest of this uninstall.
+  find "$STATE" -mindepth 1 -maxdepth 1 ! -name install.lock \
+    -exec rm -rf {} + 2>/dev/null || true
   echo "Done. Log out/in to apply."
 else
   [[ ! -s "$MANIFEST" ]] && rm -f "$MANIFEST"
