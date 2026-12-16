@@ -2673,6 +2673,7 @@ export default class ThemeDeckExtension extends Extension {
             return sep;
         };
         const sepWallpaper = makeSeparator();
+        const sepAccent = makeSeparator();
         const sepBlur = makeSeparator();
         const sepSearch = makeSeparator();
 
@@ -2762,7 +2763,7 @@ export default class ThemeDeckExtension extends Extension {
         if (menu._themeWrapper && menu._themeScroll) {
             const reorder = [this._settingsRowActor, sepWallpaper,
                 switchActor, this._accentFwSwitch?.actor, this._tintRowActor,
-                this._accentRowActor, sepBlur,
+                sepAccent, this._accentRowActor, sepBlur,
                 this._blurSwitch?.actor, this._blurRowActor,
                 sepSearch, searchBox]
                 .filter(Boolean);
@@ -2774,7 +2775,7 @@ export default class ThemeDeckExtension extends Extension {
             // reverse order so the final top-to-bottom order is kept.
             for (const row of [sepSearch, searchBox, this._blurRowActor,
                                this._blurSwitch, sepBlur, this._accentRowActor,
-                               this._tintRowActor, this._accentFwSwitch,
+                               sepAccent, this._tintRowActor, this._accentFwSwitch,
                                this._wallpaperSwitch, sepWallpaper,
                                this._settingsRowActor])
                 this._addFallbackRow(row, 0);
