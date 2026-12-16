@@ -2330,6 +2330,7 @@ export default class ThemeDeckExtension extends Extension {
         safeRemoveFromParent(accentFwActor);
         try { accentFwActor.style = 'margin: 0 6px;'; } catch (e) { /* fresh actor: best effort */ }
         this._safeInsert(menu._themeWrapper, accentFwActor, 1);
+        this._syncPanelAccentFromWallpaperRow();
 
         // Accent swatches: picking one writes GNOME accent-color, which
         // the watcher turns into "accent-from-wallpaper off" + re-apply
@@ -3036,11 +3037,25 @@ export default class ThemeDeckExtension extends Extension {
         if (this._disposed || !this._accentRowActor)
             return;
         try {
-            // Manual swatches only matter while the accent is NOT derived
-            // from the wallpaper/palette (see the changed:: handler above).
-            this._accentRowActor.visible = !accentFromWallpaper(this._prefs);
+            // Accent swatches are always visible: the user can pick a
+            // manual accent at any time (picking one turns off
+            // "Select accent from wallpaper" automatically).
+            this._accentRowActor.visible = true;
         } catch (e) {
             this._accentRowActor = null;
+        }
+    }
+
+    _syncPanelAccentFromWallpaperRow() {
+        if (this._disposed || !this._accentFwSwitch)
+            return;
+        try {
+            // Only meaningful in wallpaper mode (derives accent from the
+            // wallpaper/palette); hide when "Generate from wallpaper" is off.
+            this._accentFwSwitch.actor.visible = this._wallpaperMode === true;
+        } catch (e) {
+            if (!this._accentFwSwitch?.actor)
+                this._accentFwSwitch = null;
         }
     }
 
@@ -3185,6 +3200,7 @@ export default class ThemeDeckExtension extends Extension {
         this._wallpaperMode = on;
         prefSetBool(this._prefs, 'wallpaper-mode', on);
         this._syncPanelTintSlider();
+        this._syncPanelAccentFromWallpaperRow();
         if (on)
             this._applyWallpaper();
         else if (restore && state.lastTheme)
