@@ -279,6 +279,173 @@ def palette_replacements(term, accent, protect_accent=False):
     return mapping
 
 
+def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light):
+    """Ported fixes from the pre-Adwaita template, applied as a safe
+    append-only override block so the Adwaita base stays intact."""
+    if not os.path.isfile(shell_css_path):
+        return
+    css = open(shell_css_path, encoding='utf-8').read()
+    bg_rgb = parse_hex(bg)
+    fg_rgb = parse_hex(fg)
+
+    def mix_hex(a, b, t):
+        return to_hex(mix(parse_hex(a), parse_hex(b), t))
+
+    def lighten_hex(c, pct):
+        # pct like 0.07 means 7% lighter
+        r,g,b=[v/255.0 for v in parse_hex(c)]
+        h,l,s=colorsys.rgb_to_hls(r,g,b)
+        l=min(1.0, l + pct)
+        return to_hex(tuple(int(round(v*255)) for v in colorsys.hls_to_rgb(h,l,s)))
+
+    def darken_hex(c, pct):
+        r,g,b=[v/255.0 for v in parse_hex(c)]
+        h,l,s=colorsys.rgb_to_hls(r,g,b)
+        l=max(0.0, l - pct)
+        return to_hex(tuple(int(round(v*255)) for v in colorsys.hls_to_rgb(h,l,s)))
+
+    # Surface tones
+    surface = mix_hex(fg, bg, 0.06) if not is_light else mix_hex(bg, fg, 0.08)
+    surface_hi = mix_hex(fg, bg, 0.10) if not is_light else mix_hex(bg, fg, 0.14)
+    surface_hi2 = mix_hex(fg, bg, 0.14) if not is_light else mix_hex(bg, fg, 0.18)
+    muted = mix_hex(fg, bg, 0.55)
+    muted2 = mix_hex(fg, bg, 0.65)
+
+    # On light: hover must darken; on dark: lighten.
+    def hover(c, amount=0.07):
+        return darken_hex(c, amount) if is_light else lighten_hex(c, amount)
+    def active(c, amount=0.10):
+        return darken_hex(c, amount) if is_light else lighten_hex(c, amount)
+
+    rules = []
+    rules.append("/* ThemeDeck compat fixes (ported from pre-Adwaita template) */")
+
+    # Dash to Dock / dash (top bar match, no permanent icon bg) - works both modes
+    rules.append(f"""
+#dashtodockContainer .dash-background, #dash .dash-background {{ background-color: {bg}; }}
+#dashtodockContainer .app-well-app .overview-icon,
+#dashtodockContainer .show-apps .overview-icon,
+#dashtodockContainer .dash-item-container .overview-tile .overview-icon,
+#dash .dash-item-container .show-apps .overview-icon,
+#dash .dash-item-container .overview-tile .overview-icon,
+#dash .dash-item-container .grid-search-result .overview-icon {{
+  color: {fg}; background-color: transparent; border-radius: 16px; box-shadow: none;
+}}
+#dashtodockContainer .app-well-app:hover .overview-icon,
+#dashtodockContainer .show-apps:hover .overview-icon,
+#dashtodockContainer .dash-item-container .overview-tile:hover .overview-icon,
+#dash .dash-item-container .show-apps:hover .overview-icon,
+#dash .dash-item-container .overview-tile:hover .overview-icon,
+#dash .dash-item-container .grid-search-result:hover .overview-icon {{
+  color: {fg}; background-color: {hover(bg, 0.07)};
+}}
+#dashtodockContainer .app-well-app:active .overview-icon,
+#dashtodockContainer .show-apps:active .overview-icon,
+#dash .dash-item-container .show-apps:active .overview-icon,
+#dash .dash-item-container .overview-tile:active .overview-icon,
+#dash .dash-item-container .grid-search-result:active .overview-icon {{
+  color: {fg}; background-color: {active(bg, 0.10)};
+}}
+#dashtodockContainer .app-well-app:focus .overview-icon,
+#dashtodockContainer .show-apps:focus .overview-icon,
+#dash .dash-item-container .show-apps:focus .overview-icon,
+#dash .dash-item-container .overview-tile:focus .overview-icon,
+#dash .dash-item-container .grid-search-result:focus .overview-icon {{
+  color: {fg}; background-color: st-mix(-st-accent-color, {bg}, 12%); box-shadow: inset 0 0 0 2px st-transparentize(-st-accent-color, 0.4);
+}}
+#dashtodockContainer .app-well-app.running .overview-icon,
+#dash .dash-item-container .overview-tile.running .overview-icon {{
+  background-color: transparent;
+}}
+.dash-label, #dashtodockContainer .dash-label {{
+  background-color: {surface}; color: {fg}; border-radius: 12px; box-shadow: none;
+}}
+""")
+
+    # Calendar fixes (ported) - flat by default, readable, accent for today/selected
+    rules.append(f"""
+/* Calendar: flat/readable (ported) */
+.calendar .calendar-day,
+.calendar .calendar-day-base,
+.calendar .calendar-day-heading,
+.calendar .calendar-day.calendar-day-heading {{
+  color: {fg}; background-color: transparent; box-shadow: none;
+}}
+.calendar .calendar-month-header .calendar-month-label,
+.calendar .calendar-month-header .pager-button {{
+  color: {fg}; background-color: transparent; box-shadow: none;
+}}
+.calendar .calendar-day-heading,
+.calendar .calendar-week-number,
+.calendar .calendar-day.calendar-day-heading {{
+  color: {muted};
+}}
+.calendar .calendar-other-month-day {{
+  color: {muted2};
+}}
+.calendar .calendar-day:hover,
+.calendar .calendar-day-base:hover,
+.calendar .calendar-month-header .pager-button:hover {{
+  background-color: {hover(surface, 0.05)}; color: {fg};
+}}
+.calendar .calendar-day:active,
+.calendar .calendar-day-base:active,
+.calendar .calendar-month-header .pager-button:active {{
+  background-color: {active(surface, 0.08)}; color: {fg};
+}}
+.calendar .calendar-day:selected,
+.calendar .calendar-day:checked,
+.calendar .calendar-month-header .calendar-month-label:selected,
+.calendar .calendar-today,
+.calendar .calendar-day.calendar-today,
+.calendar .calendar-today:selected,
+.calendar .calendar-today:active,
+.calendar .calendar-today:focus {{
+  background-color: -st-accent-color !important; color: -st-accent-fg-color !important; box-shadow: none !important;
+}}
+""")
+
+    # Notification / message list readability (clear button etc) - both modes
+    rules.append(f"""
+.message .message-header .message-close-button,
+.message-notification-group .message-collapse-button,
+.message-list .button {{
+  color: {fg};
+}}
+.message-list-clear-button,
+.notification-banner .message-header .message-close-button {{
+  color: {fg}; background-color: {surface};
+}}
+.message-list-clear-button:hover,
+.notification-banner .message-header .message-close-button:hover {{
+  background-color: {hover(surface, 0.06)}; color: {fg};
+}}
+""")
+
+    # Panel/popup surfaces in light mode - ensure they match palette bg
+    if is_light:
+        rules.append(f"""
+/* Light mode surfaces (ported) */
+#panel, #panel.unlock-screen, #panel.login-screen, #panel:overview {{
+  background-color: {bg}; color: {fg};
+}}
+#panel .panel-button, #panel .panel-button.clock-display,
+#panel .panel-button .clock {{
+  color: {fg};
+}}
+.popup-menu-content, .candidate-popup-content, .modal-dialog, .dialog-list,
+.calendar, .datemenu-popover, .events-button, .world-clocks-button, .weather-button {{
+  background-color: {bg}; color: {fg};
+}}
+.notification-banner {{
+  background-color: {surface}; color: {fg};
+}}
+""")
+
+    css += "\n" + "\n".join(rules) + "\n"
+    open(shell_css_path, 'w', encoding='utf-8').write(css)
+
+
 def _quick_toggle_override(card_bg, fg, card_bg_hover):
     """Final hard QS override appended at the very end of gnome-shell.css.
 
@@ -2235,6 +2402,9 @@ def main():
                   encoding="utf-8") as handle:
             handle.write(_quick_toggle_override(
                 _dtone(0.10), _dark["fg"], _dtone(0.14)))
+        apply_shell_compat_fixes(
+            os.path.join(out, "theme", "gnome-shell", "gnome-shell.css"),
+            _dark["bg"], _dark["fg"], values["accent"], values["accent_fg"], False)
 
     if is_light:
         # If the selected palette face is already light, preserve its identity.
@@ -2283,6 +2453,9 @@ def main():
                          tint_factor=(2.0 * tint if args.wallpaper else 1.0))
         render_btop_light(os.path.join(out, "btop", values["btop"] + ".theme"),
                           values, colors)
+        apply_shell_compat_fixes(
+            os.path.join(out, "theme", "gnome-shell", "gnome-shell.css"),
+            colors["bg"], colors["fg"], values["accent"], values["accent_fg"], True)
 
     if args.wallpaper:
         os.makedirs(os.path.join(out, "palettes"), exist_ok=True)
