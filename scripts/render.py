@@ -357,63 +357,95 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 }}
 """)
 
-    # Calendar: flatten default day/header buttons (both modes), keep Adwaita structure.
-    # No border/shadow/background on normal state; visible hover/active; accent today/selected.
+    # Calendar: flatten default day/header/date buttons (both modes) like the old template.
     rules.append(f"""
-/* Calendar/datemenu flat defaults (ported, both modes) */
+/* Calendar/datemenu flat defaults (ported from old Aura template, both modes) */
+.datemenu-today-button, .calendar {{
+  border: 1px solid transparent;
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}}
+.calendar .calendar-month-header .calendar-month-label,
+.calendar .calendar-month-header .pager-button,
 .calendar .calendar-day,
 .calendar .calendar-day-base,
 .calendar .calendar-day-heading,
-.calendar .calendar-week-number,
-.calendar .calendar-month-header .calendar-month-label,
-.calendar .calendar-month-header .pager-button,
-.datemenu-today-button,
-.datemenu-today-button .day-label,
-.datemenu-today-button .date-label {{
+.calendar .calendar-week-number {{
   color: {fg};
-  background-color: transparent;
-  box-shadow: none;
-  border-color: transparent;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  border: none !important;
 }}
 .calendar .calendar-day-heading,
 .calendar .calendar-week-number {{
-  color: {muted};
+  color: {muted} !important;
+  background-color: transparent !important;
 }}
-.calendar .calendar-other-month-day {{
-  color: {muted2};
+.calendar .calendar-other-month-day,
+.calendar .calendar-day.calendar-other-month {{
+  color: {muted2} !important;
+}}
+.calendar .calendar-day.calendar-weekend {{
+  color: {muted} !important;
+}}
+.datemenu-today-button .day-label {{
+  color: -st-accent-color;
+  font-weight: bold;
+}}
+.datemenu-today-button .date-label {{
+  color: {fg};
+  font-weight: bold;
+}}
+.calendar .calendar-month-header .calendar-month-label,
+.calendar .calendar-month-header .pager-button,
+.calendar .calendar-day,
+.calendar .calendar-day-heading {{
+  color: {fg} !important;
+}}
+.calendar .calendar-day-heading {{
+  color: {muted} !important;
 }}
 .calendar .calendar-day:hover,
 .calendar .calendar-day-base:hover,
-.calendar .calendar-month-header .pager-button:hover,
+.calendar .calendar-day-heading:hover,
 .calendar .calendar-month-header .calendar-month-label:hover,
+.calendar .calendar-month-header .pager-button:hover,
 .datemenu-today-button:hover {{
-  background-color: {hover(bg, 0.07)};
-  color: {fg};
-  box-shadow: none;
-  border-color: transparent;
+  background-color: {hover(bg, 0.07)} !important;
+  color: {fg} !important;
+  box-shadow: none !important;
+  border: none !important;
 }}
 .calendar .calendar-day:active,
 .calendar .calendar-day-base:active,
-.calendar .calendar-month-header .pager-button:active,
+.calendar .calendar-day-heading:active,
 .calendar .calendar-month-header .calendar-month-label:active,
+.calendar .calendar-month-header .pager-button:active,
 .datemenu-today-button:active {{
-  background-color: {active(bg, 0.11)};
-  color: {fg};
-  box-shadow: none;
-  border-color: transparent;
+  background-color: {active(bg, 0.10)} !important;
+  color: {fg} !important;
+  box-shadow: none !important;
+  border: none !important;
 }}
-.calendar .calendar-day:selected,
+.calendar .calendar-month-header .calendar-month-label:checked,
+.calendar .calendar-month-header .calendar-month-label:selected,
+.calendar .calendar-month-header .calendar-month-label:active,
+.calendar .calendar-day-base:checked,
+.calendar .calendar-day-base:selected,
 .calendar .calendar-day:checked,
-.calendar .calendar-today,
+.calendar .calendar-day:selected,
 .calendar .calendar-day.calendar-today,
+.calendar .calendar-today,
 .calendar .calendar-today:selected,
 .calendar .calendar-today:active,
 .calendar .calendar-today:focus,
-.calendar .calendar-month-header .calendar-month-label:selected {{
+.calendar .calendar-today:hover,
+.calendar .calendar-day.calendar-today:hover {{
   background-color: -st-accent-color !important;
   color: -st-accent-fg-color !important;
   box-shadow: none !important;
-  border-color: transparent !important;
+  border: none !important;
 }}
 """)
 
