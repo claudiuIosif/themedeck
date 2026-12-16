@@ -735,6 +735,17 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
         }
         themeGroup.add(appBlurStaticRow);
 
+        // Blur intensity and static app blur only mean anything while blur
+        // is on: show them only then, instead of always-visible rows whose
+        // switches do nothing until "Blurred surfaces" is enabled.
+        const syncBlurDependentRows = () => {
+            const on = blurRow.active;
+            blurIntensityRow.visible = on;
+            appBlurStaticRow.visible = on;
+        };
+        blurRow.connect('notify::active', syncBlurDependentRows);
+        syncBlurDependentRows();
+
         let blurTimer = 0;
         let blurSyncing = false;
         blurScale.connect('value-changed', () => {

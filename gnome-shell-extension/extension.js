@@ -2989,6 +2989,10 @@ export default class ThemeDeckExtension extends Extension {
             if (this._blurRowActor) {
                 try {
                     const on = prefBool(this._prefs, 'theme-blur', false);
+                    // Blur intensity only exists while blur is on: hide the
+                    // row outright instead of leaving a dimmed slider that
+                    // still renders (and still tabs) in the menu.
+                    this._blurRowActor.visible = on;
                     this._blurRowActor.reactive = on;
                     this._blurRowActor.opacity = on ? 255 : 120;
                     if (this._blurSlider) {
