@@ -357,8 +357,59 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 }}
 """)
 
-    # Calendar: do NOT override Adwaita calendar structure (causes borders/hover artifacts).
-    # Adwaita base already handles today/selected accent and layout.
+    # Calendar: flatten default day/header buttons (both modes), keep Adwaita structure.
+    # No border/shadow/background on normal state; visible hover/active; accent today/selected.
+    rules.append(f"""
+/* Calendar flat defaults (ported, both modes) */
+.calendar .calendar-day,
+.calendar .calendar-day-base,
+.calendar .calendar-day-heading,
+.calendar .calendar-month-header .calendar-month-label,
+.calendar .calendar-month-header .pager-button {{
+  color: {fg};
+  background-color: transparent;
+  box-shadow: none;
+  border-color: transparent;
+}}
+.calendar .calendar-day-heading,
+.calendar .calendar-week-number {{
+  color: {muted};
+}}
+.calendar .calendar-other-month-day {{
+  color: {muted2};
+}}
+.calendar .calendar-day:hover,
+.calendar .calendar-day-base:hover,
+.calendar .calendar-month-header .pager-button:hover,
+.calendar .calendar-month-header .calendar-month-label:hover {{
+  background-color: {hover(bg, 0.07)};
+  color: {fg};
+  box-shadow: none;
+  border-color: transparent;
+}}
+.calendar .calendar-day:active,
+.calendar .calendar-day-base:active,
+.calendar .calendar-month-header .pager-button:active,
+.calendar .calendar-month-header .calendar-month-label:active {{
+  background-color: {active(bg, 0.11)};
+  color: {fg};
+  box-shadow: none;
+  border-color: transparent;
+}}
+.calendar .calendar-day:selected,
+.calendar .calendar-day:checked,
+.calendar .calendar-today,
+.calendar .calendar-day.calendar-today,
+.calendar .calendar-today:selected,
+.calendar .calendar-today:active,
+.calendar .calendar-today:focus,
+.calendar .calendar-month-header .calendar-month-label:selected {{
+  background-color: -st-accent-color !important;
+  color: -st-accent-fg-color !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+}}
+""")
 
     # Panel/popup surfaces in light mode (reinforce)
     if is_light:
