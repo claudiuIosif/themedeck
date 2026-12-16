@@ -3,13 +3,21 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-TS="$(date +%Y%m%d-%H%M%S)"
+TS="$(date +%Y%m%d-%H%M%S 2>/dev/null || printf 'pid-%s' "$$")"
 STATE="$HOME/.local/share/themedeck"
 MANIFEST="$STATE/backups.txt"
 STAGE="$STATE/stage"
 APPLYING_FLAG="$STATE/applying"
 
-mkdir -p "$STATE"
+# Never run as root: it would theme /root (files, dconf, Shell) instead of the
+# invoking user's desktop. --system-extension asks for sudo by itself for the
+# single system-wide copy. THEMEDECK_ALLOW_ROOT exists for container tests.
+if [[ $(id -u) -eq 0 && ${THEMEDECK_ALLOW_ROOT:-0} != 1 ]]; then
+  printf '[!] Do not run this installer with sudo/root.\n' >&2
+  printf '    Run it as your user: ./install.sh %s\n' "$*" >&2
+  printf '    (--system-extension asks for sudo only to copy the extension to /usr/share.)\n' >&2
+  exit 1
+fi
 
 # Informational flags (--help/--list-palettes/--check-deps) must not mutate
 # state: no applying flag, no restore-pending deletion, no gsettings-prev
@@ -24,6 +32,7 @@ for _arg in "$@"; do
 done
 
 if [[ $_INFORMATIONAL -eq 0 ]]; then
+  mkdir -p "$STATE"
   # Serialize installs: concurrent runs share the stage dir and the state
   # files and corrupt each other (extension watcher + manual CLI run...).
   exec 9>"$STATE/install.lock"
@@ -84,7 +93,10 @@ resolve_scheme() {
       --method org.freedesktop.portal.Settings.Read \
       org.gnome.desktop.interface color-scheme 2>/dev/null | \
       sed -n -e 's/.*uint32 \([0-9]*\).*/\1/p' \
-             -e "s/.*'\(prefer-dark\|prefer-light\)'.*/\1/p" | head -1)"
+             -e "s/.*'\(prefer-dark\|prefer-light\)'.*/\1/p" || true)"
+    # First line only; `| head -1` would make this assignment fail under
+    # `set -o pipefail` when the producer gets SIGPIPE.
+    portal="${portal%%$'\n'*}"
   fi
   case "$portal" in
     2|prefer-dark) printf 'prefer-dark' ;;
@@ -107,12 +119,12 @@ import json, os, shutil, subprocess, sys
 root = sys.argv[1]
 def tool(name):
     return {"name": name, "ok": shutil.which(name) is not None}
-required = [tool("python3"), tool("gsettings"), tool("git")]
+required = [tool("python3"), tool("gsettings"), tool("flock")]
 # Tools the installer uses. Applications/extensions are targets, not
 # dependencies: keeping them in separate JSON groups lets Preferences
 # show "Requirements" and "Applied to (detected)" instead of mixing
 # prerequisites with the things ThemeDeck themes.
-optional = [tool(n) for n in ("gnome-extensions", "flatpak",
+optional = [tool(n) for n in ("git", "gnome-extensions", "flatpak",
                              "gtk-update-icon-cache", "glib-compile-schemas")]
 try:
     import gi
@@ -206,6 +218,23 @@ PY
   echo "  Running without options in a terminal defaults to generating from the current wallpaper."
 }
 
+# Informational commands must also work on a minimal system where python3
+# is missing -- exactly the machine --check-deps exists to diagnose.
+if ! command -v python3 >/dev/null 2>&1; then
+  for _arg in "$@"; do
+    case "$_arg" in
+      -h|--help)
+        printf 'Usage: ./install.sh [--accent NAME] [--palette NAME] [--wallpaper PATH|URI]\n'
+        printf '       [--tint 0..1] [--blur|--no-blur] [--system-extension] [--yes-all]\n'
+        printf '[!] python3 is required; install it first (apt/dnf install python3).\n' >&2
+        exit 0 ;;
+      --list-palettes|--check-deps)
+        printf '[!] python3 is required; install it first (apt/dnf install python3).\n' >&2
+        exit 127 ;;
+    esac
+  done
+fi
+
 # Informational flags must not mutate the repo or trigger a pull.
 for _arg in "$@"; do
   case "$_arg" in
@@ -219,6 +248,12 @@ done
 # Preferences → Check for updates. Applying a theme stays offline.
 
 CHANGED=0  # set when any theme/icon/CSS file actually changes
+# Per-face change flags for reload_themes: the Shell/GTK park-and-restore
+# toggle is the expensive part of an apply (each Shell leg is a full
+# stylesheet reload on the Shell main loop), so it must fire only for a
+# face whose CSS actually changed in this run.
+_SHELL_CSS_CHANGED=0
+_GTK_CSS_CHANGED=0
 
 # --- Dependency auto-install -------------------------------------------------
 # A fresh/minimal GNOME install (Debian, Fedora spins, ...) may lack the
@@ -396,13 +431,23 @@ save_gsetting() {
 
 # Only set a gsettings key when this GNOME version actually has it. Older
 # releases simply skip the setting instead of aborting the whole install.
+# Failures are collected instead of aborting (a missing Shell schema must not
+# stop the rest of the install) but they are reported in the final summary so
+# a half-applied session never claims success.
+GSETTINGS_FAILED=()
+_record_gsetting_failure() {
+  GSETTINGS_FAILED+=("$1 $2 = $3")
+}
 gsettings_set() {
   local schema="$1" key="$2" value="$3" try
   for try in 1 2; do
     if schema_has_key "$schema" "$key"; then
       save_gsetting "$schema" "$key"
-      gsettings set "$schema" "$key" "$value" 2>/dev/null && return 0
+      if gsettings set "$schema" "$key" "$value" 2>/dev/null; then
+        return 0
+      fi
       warn "could not set $schema $key"
+      _record_gsetting_failure "$schema" "$key" "$value"
       return 0
     fi
     [[ $try -eq 1 ]] && sleep 0.1
@@ -525,88 +570,12 @@ configure_blur_my_shell() {
   local dir
   dir="$(find_ext_schemas_dir "$BMS_UUID" || true)"
   [[ -n "$dir" ]] || return 0
-  # Intensity -> BMS radius. Current BMS ignores the legacy sigma keys
-  # at runtime ("only read for migration"); the radius lives in our
-  # pipeline's dual_kawase_blur params. Mapping preserves the old
-  # intent: legacy sigma was 10 + 40*i and BMS migrates sigma to
-  # unscaled_radius = sigma * 2, hence radius = 20 + 80*i (0 below 0.08,
-  # which the extension treats as blur off), floored at 60 so the blur
-  # stays strong at low intensity while only the tint transparentizes.
-  local radius sigma opacity
-  radius="$(python3 -c 'import sys; i=float(sys.argv[1]); print(0 if i < 0.08 else min(200, max(60, round(20 + 80 * i))))' \
-    "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 60)"
-  sigma="$(python3 -c 'import sys; i=float(sys.argv[1]); print(0 if i < 0.08 else min(80, max(30, round(10 + 40 * i))))' \
-    "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 30)"
-  opacity="$(python3 -c 'import sys; i=float(sys.argv[1]); print(round(min(0.97, max(0.825, 0.65 + 0.35 * i)) * 255))' \
-    "${BLUR_INTENSITY:-0.5}" 2>/dev/null || echo 210)"
-  local S=org.gnome.shell.extensions.blur-my-shell
-  local has_pipes=0
-  GSETTINGS_SCHEMA_DIR="$dir/schemas" gsettings list-keys "$S" 2>/dev/null \
-    | grep -qx pipelines && has_pipes=1
-  if [[ $has_pipes -eq 1 ]]; then
-    # save_gsetting reads GSETTINGS_SCHEMA_DIR from the environment;
-    # bms_pipeline.py writes the dict directly, so snapshot it here or
-    # uninstall leaves an orphaned pipeline_themedeck entry.
-    GSETTINGS_SCHEMA_DIR="$dir/schemas" save_gsetting "$S" pipelines
-    # brightness 1.0 inside our pipeline: the default pipeline darkens
-    # the backdrop (0.6), which would read black under the theme tint.
-    python3 "$ROOT/scripts/bms_pipeline.py" "$dir/schemas" "$radius" \
-      2>/dev/null || warn "could not write the ThemeDeck BMS pipeline"
-  fi
-  # Record every key's pre-ThemeDeck value once (settings-prev.txt, the
-  # same mechanism uninstall.sh restores from), then set it.
-  # save_gsetting takes the schema dir from GSETTINGS_SCHEMA_DIR only,
-  # so export it for the duration of this function.
-  local _prev_schema="${GSETTINGS_SCHEMA_DIR:-}"
-  export GSETTINGS_SCHEMA_DIR="$dir/schemas"
-  _bms_set() {
-    save_gsetting "$1" "$2"
-    gsettings set "$1" "$2" "$3" 2>/dev/null || true
-  }
-  # BMS pauses popup blur under power-saver when this key is true. ThemeDeck
-  # blur needs popups blurred, so turn it off (settings-prev restores it).
-  _bms_set "$S" power-saver false
-  # Panel/dock: keep the ThemeDeck CSS tint on top of the BMS blur.
-  for _comp in panel dash-to-dock; do
-    _bms_set "$S.$_comp" blur true
-    _bms_set "$S.$_comp" override-background false
-    if [[ $has_pipes -eq 1 ]]; then
-      _bms_set "$S.$_comp" pipeline pipeline_themedeck
-      _bms_set "$S.$_comp" pipeline-auto-mode false
-    else
-      _bms_set "$S.$_comp" sigma "$sigma"
-    fi
-  done
-  # Popups: override OFF. With it on, BMS puts a
-  # bms-popup-background-transparent class on uiGroup whose
-  # background:transparent !important outranks the theme tint
-  # (higher specificity), leaving black popup surfaces; off
-  # keeps the theme background over the BMS blur actor.
-  _bms_set "$S.popup" blur true
-  _bms_set "$S.popup" blur-quick-settings true
-  _bms_set "$S.popup" blur-calendar true
-  _bms_set "$S.popup" blur-menus true
-  _bms_set "$S.popup" blur-notifications true
-  _bms_set "$S.popup" override-background false
-  if [[ $has_pipes -eq 1 ]]; then
-    _bms_set "$S.popup" pipeline pipeline_themedeck
-    _bms_set "$S.popup" pipeline-auto-mode false
-  else
-    _bms_set "$S.popup" sigma "$sigma"
-  fi
-  # Application windows: dynamic (real backdrop) blur behind every
-  # window by default, ThemeDeck CSS tint on top; opacity tracks
-  # the window alpha the renderer bakes into GTK (0.65 + 0.35*i,
-  # floored at the 82% anchor so windows never look unfocused).
-  # Static blur only when the application-blur-static pref asks for
-  # it: its monitor-sized wallpaper snapshot, inverse-compensated
-  # per allocation, visibly swims behind the window during
-  # raise/open/focus animations (the snapshot texture is resampled
-  # at fractional inverse scales and its clip rounds to whole
-  # pixels), while dynamic sizes its actor to the frame itself.
-  # dynamic-opacity off: with it on (BMS default) the focused
-  # window gets no blur actor and opacity 255, so the app in use
-  # always reads opaque.
+  # One batched python process for the whole BMS write set (pipeline
+  # upsert + ~35 keys + blacklist merge) with equality guards, replacing
+  # the per-key gsettings spawns: keys already holding the target value
+  # are not rewritten, and the extension's _syncBlur finds nothing to
+  # redo afterwards. Prev-value snapshot semantics are unchanged (the
+  # helper appends missing entries to settings-prev.txt itself).
   local app_static=false _as=""
   if [[ -n "${THEMEDECK_APP_BLUR_STATIC:-}" ]]; then
     _as="$THEMEDECK_APP_BLUR_STATIC"
@@ -614,62 +583,9 @@ configure_blur_my_shell() {
     _as="$(dconf read /org/gnome/shell/extensions/themedeck/application-blur-static 2>/dev/null || true)"
   fi
   [[ "$_as" == 1 || "$_as" == true ]] && app_static=true
-  _bms_set "$S.applications" enable-all true
-  _bms_set "$S.applications" blur true
-  _bms_set "$S.applications" static-blur "$app_static"
-  _bms_set "$S.applications" dynamic-opacity false
-  # Browsers/web apps stay out of applications blur: they paint opaque
-  # web content, so BMS blur would only fade it via window opacity.
-  # Merged with the user's existing blacklist (_bms_set snapshots the
-  # original to settings-prev.txt before setting).
-  _bms_blacklist="$(python3 - "$dir/schemas" <<'PY'
-import ast, os, subprocess, sys
-extra = ["*brave*", "*chrom*", "*firefox*", "*epiphany*", "*vivaldi*",
-         "*opera*", "*edge*", "*code*", "*codium*", "*discord*",
-         "*slack*", "*spotify*", "*obsidian*", "*notion*", "*teams*",
-         "*zoom*", "*jellyfin*", "*stremio*"]
-env = dict(os.environ, GSETTINGS_SCHEMA_DIR=sys.argv[1])
-try:
-    raw = subprocess.check_output(
-        ["gsettings", "get",
-         "org.gnome.shell.extensions.blur-my-shell.applications",
-         "blacklist"], env=env, text=True).strip()
-    cur = ast.literal_eval(raw) if raw.startswith("[") else []
-except Exception:
-    cur = []
-for _p in extra:
-    if _p not in cur:
-        cur.append(_p)
-print("[" + ", ".join(repr(_x) for _x in cur) + "]")
-PY
-)"
-  _bms_set "$S.applications" blacklist "$_bms_blacklist"
-  _bms_set "$S.applications" blur-menus true
-  _bms_set "$S.applications" opacity "$opacity"
-  if [[ $has_pipes -eq 1 ]]; then
-    _bms_set "$S.applications" pipeline pipeline_themedeck
-    _bms_set "$S.applications" pipeline-auto-mode false
-  else
-    _bms_set "$S.applications" sigma "$sigma"
-  fi
-  # Every other BMS-blurred element gets the same ThemeDeck pipeline
-  # (same radius from the one blur-intensity), mirroring _syncBlur.
-  for _comp in overview appfolder lockscreen window-list coverflow-alt-tab screenshot; do
-    schema_has_key "$S.$_comp" blur || continue
-    _bms_set "$S.$_comp" blur true
-    if [[ $has_pipes -eq 1 ]]; then
-      _bms_set "$S.$_comp" pipeline pipeline_themedeck
-      _bms_set "$S.$_comp" pipeline-auto-mode false
-    elif schema_has_key "$S.$_comp" sigma; then
-      _bms_set "$S.$_comp" sigma "$sigma"
-    fi
-  done
-  unset -f _bms_set
-  if [[ -n "$_prev_schema" ]]; then
-    export GSETTINGS_SCHEMA_DIR="$_prev_schema"
-  else
-    unset GSETTINGS_SCHEMA_DIR
-  fi
+  python3 "$ROOT/scripts/bms_configure.py" "$dir/schemas" \
+    "${BLUR_INTENSITY:-0.5}" "$SETTINGS_PREV" "$app_static" \
+    2>/dev/null || warn "could not configure Blur my Shell"
 }
 
 # Enable an extension by UUID. Freshly installed extensions are only known
@@ -686,7 +602,8 @@ extension_state() {
   local uuid="$1" state=""
   if command -v gnome-extensions >/dev/null 2>&1; then
     state="$(gnome-extensions show "$uuid" 2>/dev/null | \
-      sed -n 's/^State:[[:space:]]*//p' | head -1)"
+      sed -n 's/^State:[[:space:]]*//p' || true)"
+    state="${state%%$'\n'*}"
   fi
   if [[ -n "$state" ]]; then
     printf '%s\n' "$state"
@@ -764,7 +681,10 @@ disable_extension_uuid() {
   local enabled disabled
   enabled="$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || true)"
   disabled="$(gsettings get org.gnome.shell disabled-extensions 2>/dev/null || true)"
-  [[ "$enabled" == *"'$uuid'"* || "$disabled" != *"'$uuid'"* ]] || return 0
+  # Only an enabled extension needs disabling. Writing the uuid into
+  # disabled-extensions when it is in neither list permanently blocks it
+  # (disabled-extensions wins over enabled-extensions).
+  [[ "$enabled" == *"'$uuid'"* ]] || return 0
   if command -v gnome-extensions >/dev/null 2>&1 && \
      gnome-extensions disable "$uuid" >/dev/null 2>&1; then
     return 0
@@ -852,17 +772,29 @@ ut_set() {
 
 # Force GTK3 and the Shell to drop their cached stylesheet. The theme name is
 # always "ThemeDeck", so a plain set() would not fire a change signal - the
-# toggle is required for live reload.
+# toggle is required for live reload. Only faces whose CSS changed in this
+# run are toggled (a gtk-only apply must not reload the Shell stylesheet),
+# and both toggles share one park sleep instead of one per face.
 reload_themes() {
-  local theme="$1"
-  if component_enabled gtk; then
+  local theme="$1" _shell=0 _gtk=0
+  if component_enabled shell && [[ $_SHELL_CSS_CHANGED -eq 1 ]]; then
+    _shell=1
+  fi
+  if component_enabled gtk && [[ $_GTK_CSS_CHANGED -eq 1 ]]; then
+    _gtk=1
+  fi
+  [[ $((_shell + _gtk)) -eq 0 ]] && return 0
+  if [[ $_gtk -eq 1 ]]; then
     gsettings set org.gnome.desktop.interface gtk-theme Adwaita 2>/dev/null || true
-    sleep 0.15
+  fi
+  if [[ $_shell -eq 1 ]]; then
+    ut_set name ''
+  fi
+  sleep 0.15
+  if [[ $_gtk -eq 1 ]]; then
     gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null || true
   fi
-  if component_enabled shell; then
-    ut_set name ''
-    sleep 0.15
+  if [[ $_shell -eq 1 ]]; then
     ut_set name "$theme"
   fi
 }
@@ -922,7 +854,13 @@ restart_apps() {
 
 # Report the environment up front; unsupported parts degrade gracefully.
 SHELL_VER="$(gnome-shell --version 2>/dev/null | awk '{print $NF}' || true)"
-mapfile -t GTK4_INFO < <(python3 - <<'PY' 2>/dev/null || printf 'unknown\nnew\n'
+# Version probe without importing Gtk (the gi import alone costs ~200 ms
+# and its only consumers are this log line + the <4.16 warning):
+# pkg-config first, python gi only as fallback.
+GTK4_VER="$(pkg-config --modversion gtk4 2>/dev/null || pkg-config --modversion gtk+-4.0 2>/dev/null || true)"
+GTK4_OLD=0
+if [[ -z "$GTK4_VER" ]]; then
+  mapfile -t GTK4_INFO < <(python3 - <<'PY' 2>/dev/null || printf 'unknown\nnew\n'
 import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk
@@ -931,12 +869,16 @@ print('%d.%d.%d' % v)
 print('old' if v < (4, 16, 0) else 'new')
 PY
 )
-GTK4_VER="${GTK4_INFO[0]:-unknown}"
+  GTK4_VER="${GTK4_INFO[0]:-unknown}"
+  [[ "${GTK4_INFO[1]:-new}" == "old" ]] && GTK4_OLD=1
+elif awk -v v="$GTK4_VER" 'BEGIN { split(v, a, "."); exit !(a[1] < 4 || (a[1] == 4 && a[2] < 16)) }'; then
+  GTK4_OLD=1
+fi
 log "Environment: GNOME Shell ${SHELL_VER:-unknown}, GTK4 $GTK4_VER"
 if [[ -n "$SHELL_VER" ]] && awk -v v="$SHELL_VER" 'BEGIN { exit !(v < 47) }'; then
   warn "GNOME Shell < 47: some Shell and libadwaita rules will be ignored"
 fi
-if [[ "${GTK4_INFO[1]:-new}" == "old" ]]; then
+if [[ $GTK4_OLD -eq 1 ]]; then
   warn "GTK4 < 4.16: plain-color CSS is used, derived accents may differ"
 fi
 
@@ -1283,6 +1225,27 @@ export THEMEDECK_COLOR_SCHEME="$GS_SCHEME"
 
 log "1/16  Rendering accent"
 python3 "$ROOT/scripts/render.py" "${RENDER_ARGS[@]}"
+mapfile -t META < <(STAGE="$STAGE" python3 -c '
+import json, os
+d = json.load(open(os.path.join(os.environ["STAGE"], "palette.json")))
+for key in ("theme", "icon", "opencode", "btop", "qb",
+            "accent", "gnome_accent", "preset", "id"):
+    print(d[key])')
+[[ ${#META[@]} -eq 9 ]] || { warn "could not read rendered palette"; exit 1; }
+
+THEME="${META[0]}"          ICON="${META[1]}"    OC="${META[2]}" \
+BTOP="${META[3]}"           QBTHEME="${META[4]}" ACCENT="${META[5]}" \
+GNOME_ACCENT="${META[6]}"   PRESET="${META[7]}"  ID="${META[8]}"
+# These end up inside rm -rf paths below. A corrupt or hand-edited
+# palette.json must not be able to aim them outside their parent dirs
+# (same guard uninstall.sh already applies to installed.json).
+for _n in "$THEME" "$ICON" "$OC" "$BTOP" "$QBTHEME"; do
+  [[ "$_n" =~ ^[A-Za-z0-9._-]+$ ]] || {
+    warn "invalid generated name: ${_n@Q} - aborting before touching any file"
+    exit 1
+  }
+done
+unset _n
 # Preflight: fail before mutating anything if the renderer did not produce
 # a file an enabled component needs (partial installs are hard to undo).
 _stage_ok=1
@@ -1292,8 +1255,32 @@ done
 if component_enabled shell && [[ ! -f "$STAGE/theme/gnome-shell/gnome-shell.css" ]]; then
   warn "render output missing: theme/gnome-shell/gnome-shell.css"; _stage_ok=0
 fi
-if component_enabled gtk && [[ ! -d "$STAGE/theme/gtk-3.0" ]]; then
-  warn "render output missing: theme/gtk-3.0/"; _stage_ok=0
+if component_enabled gtk; then
+  for _need in theme/gtk-3.0 gtk-3.0/gtk.css; do
+    [[ -e "$STAGE/$_need" ]] || { warn "render output missing: $_need"; _stage_ok=0; }
+  done
+fi
+if component_enabled icons && [[ ! -d "$STAGE/icons/$ICON" ]]; then
+  warn "render output missing: icons/$ICON"; _stage_ok=0
+fi
+if component_enabled opencode && [[ ! -f "$STAGE/opencode/themes/$OC.json" ]]; then
+  warn "render output missing: opencode/themes/$OC.json"; _stage_ok=0
+fi
+if component_enabled opencode-desktop && [[ ! -f "$STAGE/opencode/desktop-theme.cjs" ]]; then
+  warn "render output missing: opencode/desktop-theme.cjs"; _stage_ok=0
+fi
+if component_enabled firefox; then
+  for _need in Firefox/userChrome.css Firefox/color.css; do
+    [[ -f "$STAGE/$_need" ]] || { warn "render output missing: $_need"; _stage_ok=0; }
+  done
+fi
+if component_enabled btop && [[ ! -f "$STAGE/btop/$BTOP.theme" ]]; then
+  warn "render output missing: btop/$BTOP.theme"; _stage_ok=0
+fi
+if component_enabled qbittorrent; then
+  for _need in qbittorrent/config.json qbittorrent/stylesheet.qss; do
+    [[ -f "$STAGE/$_need" ]] || { warn "render output missing: $_need"; _stage_ok=0; }
+  done
 fi
 [[ $_stage_ok -eq 1 ]] || exit 1
 unset _stage_ok _need
@@ -1311,27 +1298,17 @@ if [[ "$BLUR" == 1 ]]; then
   _bms_dir="$(find_ext_schemas_dir "$BMS_UUID" || true)"
   _panel_rgb="$(python3 -c 'import re,sys; m=re.search(r"#panel \{ background-color: rgba\((\d+),(\d+),(\d+),", open(sys.argv[1]).read()); print(",".join(m.groups()) if m else "")' "$STAGE/theme/gnome-shell/gnome-shell.css" 2>/dev/null)"
   if [[ -n "$_bms_dir" && -n "$_panel_rgb" ]] && GSETTINGS_SCHEMA_DIR="$_bms_dir/schemas" gsettings list-keys org.gnome.shell.extensions.blur-my-shell 2>/dev/null | grep -qx pipelines; then
-    _bms_radius="$(python3 -c 'import sys; i=float(sys.argv[1]); print(0 if i < 0.08 else min(200, max(60, round(20 + 80 * i))))' "${BLUR_INTENSITY:-0.5}")"
-    # Blend = intensity: low slider lets the wallpaper show through
-    # the blur, high slider makes the blur fully palette-coloured.
-    _bms_blend="$(python3 -c 'import sys; i=float(sys.argv[1]); print(round(max(0.0, min(1.0, i)), 3))' "${BLUR_INTENSITY:-0.5}")"
+    _bms_radius="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { r = 20 + 80 * i; print (i < 0.08) ? 0 : (r < 60 ? 60 : (r > 200 ? 200 : int(r + 0.5))) }')"
+    # Intensity in; bms_pipeline.color_blend() maps it to the colour
+    # effect alpha (half-strength cap: the raw intensity as alpha read
+    # as a purple filter over every blurred surface).
+    _bms_blend="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { if (i < 0) i = 0; if (i > 1) i = 1; printf "%.3f", i }')"
     python3 "$ROOT/scripts/bms_pipeline.py" "$_bms_dir/schemas" "$_bms_radius" "$_panel_rgb" "$_bms_blend" \
       2>/dev/null || warn "could not colour the ThemeDeck BMS pipeline"
   fi
   unset _bms_dir _panel_rgb _bms_radius _bms_blend
 fi
 
-mapfile -t META < <(STAGE="$STAGE" python3 -c '
-import json, os
-d = json.load(open(os.path.join(os.environ["STAGE"], "palette.json")))
-for key in ("theme", "icon", "opencode", "btop", "qb",
-            "accent", "gnome_accent", "preset", "id"):
-    print(d[key])')
-[[ ${#META[@]} -eq 9 ]] || { warn "could not read rendered palette"; exit 1; }
-
-THEME="${META[0]}"          ICON="${META[1]}"    OC="${META[2]}" \
-BTOP="${META[3]}"           QBTHEME="${META[4]}" ACCENT="${META[5]}" \
-GNOME_ACCENT="${META[6]}"   PRESET="${META[7]}"  ID="${META[8]}"
 TERMINAL="$(STAGE="$STAGE" python3 -c 'import json,os; print(json.load(open(os.path.join(os.environ["STAGE"],"palette.json"))).get("terminal",""))' 2>/dev/null || true)"
 
 # Remove artifacts of a previously installed accent (only files we created).
@@ -1357,6 +1334,13 @@ PY
   )
   for f in "${STALE[@]}"; do
     [[ -n "$f" ]] || continue
+    # Only ever delete inside the directories we install into.
+    case "$f" in
+      "$HOME/.local/share/themes/"*|"$HOME/.local/share/icons/"*|\
+      "$HOME/.config/opencode/themes/"*|"$HOME/.config/btop/themes/"*|\
+      "$HOME/.config/qBittorrent/themes/"*) ;;
+      *) warn "ignoring unexpected stale path: $f"; continue ;;
+    esac
     if grep -qF -- "$f|" "$MANIFEST" && grep -F -- "$f|" "$MANIFEST" | grep -q '|$'; then
       rm -rf "$f"
     fi
@@ -1384,6 +1368,12 @@ if component_enabled shell || component_enabled gtk; then
     log "2/16  GNOME Shell + GTK3 theme ($THEME) - already up to date"
   else
     CHANGED=1
+    if component_enabled shell; then
+      _SHELL_CSS_CHANGED=1
+    fi
+    if component_enabled gtk; then
+      _GTK_CSS_CHANGED=1
+    fi
     backup "$THEME_DIR"
     mkdir -p "$THEME_DIR"
     if component_enabled shell; then
@@ -1414,16 +1404,23 @@ if component_enabled gtk; then
   mkdir -p "$HOME/.config/gtk-4.0" "$HOME/.config/gtk-3.0"
   if ! cmp -s "$STAGE/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"; then
     CHANGED=1
+    _GTK_CSS_CHANGED=1
     backup "$HOME/.config/gtk-4.0/gtk.css"
     cp -a "$STAGE/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"
   fi
-  if [[ ! -L "$HOME/.config/gtk-4.0/gtk-dark.css" ]]; then
+  # Always back up first: backup() handles an existing symlink (or absence)
+  # and is idempotent, so a link the user created is restored on uninstall
+  # instead of being silently replaced.
+  if [[ ! -L "$HOME/.config/gtk-4.0/gtk-dark.css" || \
+        "$(readlink "$HOME/.config/gtk-4.0/gtk-dark.css")" != "$HOME/.config/gtk-4.0/gtk.css" ]]; then
     CHANGED=1
+    _GTK_CSS_CHANGED=1
     backup "$HOME/.config/gtk-4.0/gtk-dark.css"
   fi
   ln -sfn "$HOME/.config/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk-dark.css"
   if ! cmp -s "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"; then
     CHANGED=1
+    _GTK_CSS_CHANGED=1
     backup "$HOME/.config/gtk-3.0/gtk.css"
     cp -a "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"
   fi
@@ -1467,7 +1464,13 @@ if component_enabled icons; then
       # base tree would break its relative directory symlinks (Papirus-
       # Dark is mostly links into ../Papirus) when relocated to ~/.local.
       mkdir -p "$ICON_DIR"
-      cp -a --remove-destination "$STAGE/icons/$ICON/." "$ICON_DIR/"
+      # Hardlinks first: stage and ICON_DIR live on the same filesystem
+      # (both under $HOME), so linking ~7k small files is near-instant
+      # where a full copy costs hundreds of ms; fall back to a copy when
+      # they are on different devices. The stage tree is replaced next
+      # render, which only unlinks its own paths.
+      cp -al --remove-destination "$STAGE/icons/$ICON/." "$ICON_DIR/" 2>/dev/null || \
+        cp -a --remove-destination "$STAGE/icons/$ICON/." "$ICON_DIR/"
       gtk-update-icon-cache -f "$ICON_DIR" >/dev/null 2>&1 || true
     fi
     unset _icon_broken
@@ -1708,6 +1711,11 @@ if [[ -n "$GNOME_ACCENT" ]]; then
   if [[ "$SET_GNOME_ACCENT" == 1 || \
         (-z "$SET_GNOME_ACCENT" && -n "$WALLPAPER") ]]; then
     gsettings_set org.gnome.desktop.interface accent-color "$GNOME_ACCENT"
+    if [[ "$(gsettings get org.gnome.desktop.interface accent-color 2>/dev/null | tr -d "'")" == "$GNOME_ACCENT" ]]; then
+      # Record what we wrote: uninstall.sh only reverts accent-color while it
+      # still holds this value, so a later user choice is never overwritten.
+      printf '%s\n' "$GNOME_ACCENT" > "$STATE/accent-written.txt" 2>/dev/null || true
+    fi
   else
     log "keeping your GNOME accent-color (not overwritten by the theme)"
   fi
@@ -1846,7 +1854,7 @@ PY
     # the palette file broke palette loading). Save the pre-theme
     # opacity once; set it from the blur intensity while blur is
     # on, restore it when blur is off.
-    if [[ ! -f "$STATE/ptyxis-opacity-prev.txt" ]]; then
+    if [[ ! -s "$STATE/ptyxis-opacity-prev.txt" ]]; then
       : > "$STATE/ptyxis-opacity-prev.txt"
       for uuid in $UUIDS; do
         schema="org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/"
@@ -1874,16 +1882,28 @@ PY
   else
     log "11/16  Ptyxis - skipped"
     if [[ $RESTORE_SKIPPED -eq 1 ]]; then
-    # An unchecked component must not keep the palette from an earlier apply.
-    # Reset every profile to the schema default. A stored "previous" value
-    # may itself be an old ThemeDeck palette from an earlier install.
-    UUIDS="$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null | tr -d "[]'," || true)"
-    for uuid in $UUIDS; do
-      gsettings reset "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
-        palette 2>/dev/null || true
-      gsettings reset "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
-        opacity 2>/dev/null || true
-    done
+    # An unchecked component must not keep the ThemeDeck palette, but the
+    # user's own pre-theme palette/opacity must survive: replay the recorded
+    # originals instead of resetting to the schema default. Values that are
+    # ThemeDeck-generated palettes (listed in ptyxis-copied.txt) are skipped.
+    if [[ -f "$STATE/ptyxis-prev.txt" ]]; then
+      while IFS='|' read -r uuid old; do
+        [[ -n "$uuid" && -n "$old" ]] || continue
+        if [[ -f "$STATE/ptyxis-copied.txt" ]] && \
+           grep -qxF -- "$old" "$STATE/ptyxis-copied.txt"; then
+          continue
+        fi
+        gsettings set "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
+          palette "$old" 2>/dev/null || true
+      done < "$STATE/ptyxis-prev.txt"
+    fi
+    if [[ -f "$STATE/ptyxis-opacity-prev.txt" ]]; then
+      while IFS='|' read -r uuid oldop; do
+        [[ -n "$uuid" && -n "$oldop" ]] || continue
+        gsettings set "org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$uuid/" \
+          opacity "$oldop" 2>/dev/null || true
+      done < "$STATE/ptyxis-opacity-prev.txt"
+    fi
     rm -f "$STATE/ptyxis-prev.txt" "$STATE/ptyxis-opacity-prev.txt"
     PDIR="$HOME/.local/share/org.gnome.Ptyxis/palettes"
     if [[ -f "$STATE/ptyxis-copied.txt" ]]; then
@@ -2070,16 +2090,23 @@ PY
   else
     log "11/16  GNOME Terminal - skipped"
     if [[ $RESTORE_SKIPPED -eq 1 ]]; then
-      GTUUIDS="$(gsettings get org.gnome.Terminal.ProfilesList list 2>/dev/null | tr -d "[]'," || true)"
-      for uuid in $GTUUIDS; do
-        schema="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$uuid/"
-        for key in use-theme-colors foreground-color background-color cursor-foreground-color cursor-background-color cursor-colors-set bold-color-same-as-fg palette use-transparent-background background-transparency-percent; do
+      # Replay the pre-theme values (same records uninstall.sh restores)
+      # rather than resetting: a custom palette must not be lost when the
+      # component is simply unchecked in Preferences.
+      if [[ -f "$STATE/gnome-terminal-prev.txt" ]]; then
+        while IFS='|' read -r uuid key value; do
+          [[ -n "$uuid" && -n "$key" ]] || continue
+          schema="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$uuid/"
           schema_has_key "$schema" "$key" || continue
-          gsettings reset "$schema" "$key" 2>/dev/null || true
-        done
-      done
+          if [[ -n "$value" ]]; then
+            gsettings set "$schema" "$key" "$value" 2>/dev/null || true
+          else
+            gsettings reset "$schema" "$key" 2>/dev/null || true
+          fi
+        done < "$STATE/gnome-terminal-prev.txt"
+      fi
       rm -f "$STATE/gnome-terminal-prev.txt"
-      unset GTUUIDS
+      unset GTUUIDS schema
     fi
   fi
 fi
@@ -2123,30 +2150,129 @@ if command -v code >/dev/null 2>&1 || command -v code-oss >/dev/null 2>&1 || com
       backup "$VS"
       python3 - "$VS" "$STAGE/vscode/colors.json" "$GS_SCHEME" <<'PY' || warn "could not update VS Code settings"
 import json, os, re, sys
-p, colors_path = sys.argv[1], sys.argv[2]
-raw = open(p).read() if os.path.exists(p) else ""
+p, colors_path, scheme = sys.argv[1:4]
+raw = open(p, encoding="utf-8").read() if os.path.exists(p) else ""
+colors = json.load(open(colors_path, encoding="utf-8"))
+light = scheme != "prefer-dark"
+theme = "Default Light Modern" if light else "Dark Modern"
+
 def strip_jsonc(s):
     s = re.sub(r"/\*.*?\*/", "", s, flags=re.S)
     s = re.sub(r"(^|[^:])//.*$", r"\1", s, flags=re.M)
     s = re.sub(r",(\s*[}\]])", r"\1", s)
     return s
-try:
-    d = json.loads(strip_jsonc(raw)) if raw.strip() else {}
-    colors = json.load(open(colors_path))
-except Exception as e:
-    print("settings.json is not valid JSONC:", e, file=sys.stderr)
-    sys.exit(1)
-scheme = sys.argv[3]
-light = scheme != "prefer-dark"
-d["workbench.colorTheme"] = "Default Light Modern" if light else "Dark Modern"
-d["workbench.preferredLightColorTheme"] = "Default Light Modern"
-d["workbench.preferredDarkColorTheme"] = "Dark Modern"
-c = d.setdefault("workbench.colorCustomizations", {})
-# Global customizations apply regardless of the exact theme name reported.
-c.pop("[Default Dark Modern]", None)
-c.pop("[Dark Modern]", None)
-c.update(colors)
-json.dump(d, open(p, "w"), indent=4)
+
+def skip_string(s, i):
+    quote = s[i]
+    i += 1
+    while i < len(s):
+        if s[i] == "\\":
+            i += 2
+            continue
+        if s[i] == quote:
+            return i + 1
+        i += 1
+    return i
+
+def value_end(s, i):
+    while i < len(s) and s[i].isspace():
+        i += 1
+    if i >= len(s):
+        return i
+    if s[i] == '"':
+        return skip_string(s, i)
+    if s[i] in "{[":
+        depth = 0
+        while i < len(s):
+            ch = s[i]
+            if ch == '"':
+                i = skip_string(s, i)
+                continue
+            if ch == "/" and s[i:i+2] == "//":
+                j = s.find("\n", i)
+                i = len(s) if j < 0 else j
+                continue
+            if ch == "/" and s[i:i+2] == "/*":
+                j = s.find("*/", i + 2)
+                i = len(s) if j < 0 else j + 2
+                continue
+            if ch in "{[":
+                depth += 1
+            elif ch in "}]":
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            i += 1
+        return i
+    while i < len(s) and s[i] not in ",}]":
+        if s[i] == '"':
+            i = skip_string(s, i)
+            continue
+        i += 1
+    return i
+
+def replace_key(s, key, value_text):
+    m = re.search(r'"%s"\s*:\s*' % re.escape(key), s)
+    if not m:
+        return s, False
+    start = m.end()
+    return s[:start] + value_text + s[value_end(s, start):], True
+
+def insert_key(s, key, value_text):
+    idx = s.rfind("}")
+    if idx < 0:
+        raise ValueError("settings.json has no top-level object")
+    head = s[:idx].rstrip()
+    sep = "" if head.endswith(("{", ",")) else ","
+    return head + sep + '\n    "%s": %s\n' % (key, value_text) + s[idx:]
+
+# A JSONC file with comments must not be re-serialised: that would delete the
+# user's comments and formatting. Replace only the values we own, textually.
+has_comments = bool(re.search(r"//|/\*", raw))
+if not has_comments:
+    try:
+        d = json.loads(strip_jsonc(raw)) if raw.strip() else {}
+    except Exception as e:
+        print("settings.json is not valid JSONC:", e, file=sys.stderr)
+        sys.exit(1)
+    d["workbench.colorTheme"] = theme
+    d["workbench.preferredLightColorTheme"] = "Default Light Modern"
+    d["workbench.preferredDarkColorTheme"] = "Dark Modern"
+    c = d.setdefault("workbench.colorCustomizations", {})
+    c.pop("[Default Dark Modern]", None)
+    c.pop("[Dark Modern]", None)
+    c.update(colors)
+    with open(p, "w", encoding="utf-8") as handle:
+        json.dump(d, handle, indent=4)
+        handle.write("\n")
+else:
+    s = raw
+    for key, value in (
+            ("workbench.colorTheme", json.dumps(theme)),
+            ("workbench.preferredLightColorTheme", json.dumps("Default Light Modern")),
+            ("workbench.preferredDarkColorTheme", json.dumps("Dark Modern"))):
+        s, found = replace_key(s, key, value)
+        if not found:
+            s = insert_key(s, key, value)
+    merged = dict(colors)
+    m = re.search(r'"workbench\.colorCustomizations"\s*:\s*', s)
+    if m:
+        start = m.end()
+        end = value_end(s, start)
+        try:
+            current = json.loads(s[start:end])
+            if isinstance(current, dict):
+                current.pop("[Default Dark Modern]", None)
+                current.pop("[Dark Modern]", None)
+                current.update(colors)
+                merged = current
+        except Exception:
+            pass
+        s = s[:start] + json.dumps(merged) + s[end:]
+    else:
+        s = insert_key(s, "workbench.colorCustomizations", json.dumps(merged))
+    with open(p, "w", encoding="utf-8") as handle:
+        handle.write(s)
 PY
     else
       warn "VS Code settings.json not found; skipped color update"
@@ -2222,7 +2348,11 @@ if [[ $WITH_EXTENSION -eq 1 ]]; then
   # Always sync files: the running Shell needs the new JS/schema even when
   # the user unchecked "ThemeDeck extension" in the component list.
   _ext_synced=0
-  if [[ -d "$EXT_DST" ]] && diff -qr "$ROOT/gnome-shell-extension" "$EXT_DST" >/dev/null 2>&1; then
+  # Ignore the compiled schema: it is regenerated in the destination below,
+  # so including it made this fast path unreachable and forced an rm+cp (with
+  # sudo on --system-extension runs) on every single apply.
+  if [[ -d "$EXT_DST" ]] && diff -qr --exclude=gschemas.compiled \
+       --exclude=icon-theme.cache "$ROOT/gnome-shell-extension" "$EXT_DST" >/dev/null 2>&1; then
     log "15/16  GNOME Shell picker extension (already up to date)"
     _ext_synced=1
   elif [[ $_ext_sudo -eq 1 ]]; then
@@ -2301,6 +2431,13 @@ fi
 [[ $RESTART_APPS -eq 1 ]] && restart_apps
 
 log "16/16  Done"
+if [[ ${#GSETTINGS_FAILED[@]} -gt 0 ]]; then
+  warn "these GNOME settings could not be written:"
+  for _f in "${GSETTINGS_FAILED[@]}"; do
+    printf '     gsettings set %s\n' "$_f" >&2
+  done
+  unset _f
+fi
 cat <<EOF
 $THEME is installed (accent $ACCENT, preset ${PRESET:-custom}).
 
