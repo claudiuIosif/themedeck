@@ -320,7 +320,8 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     # Main shell surfaces use the exact palette background.
     for sel in (r'#panel', r'#overviewGroup',
                 r'\.popup-menu-content,\.candidate-popup-content',
-                r'\.modal-dialog'):
+                r'\.modal-dialog', r'\.calendar',
+                r'\.datemenu-popover', r'\.message-list'):
         text_css = re.sub(r'(' + sel + r'\s*\{[^}]*background-color:\s*)#[0-9A-Fa-f]{6}',
                           r'\g<1>' + bg, text_css, count=1)
 
