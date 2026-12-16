@@ -285,42 +285,37 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
     if not os.path.isfile(shell_css_path):
         return
     css = open(shell_css_path, encoding='utf-8').read()
-    bg_rgb = parse_hex(bg)
-    fg_rgb = parse_hex(fg)
 
     def mix_hex(a, b, t):
+        # t=0 -> a, t=1 -> b
         return to_hex(mix(parse_hex(a), parse_hex(b), t))
 
     def lighten_hex(c, pct):
-        # pct like 0.07 means 7% lighter
-        r,g,b=[v/255.0 for v in parse_hex(c)]
-        h,l,s=colorsys.rgb_to_hls(r,g,b)
-        l=min(1.0, l + pct)
-        return to_hex(tuple(int(round(v*255)) for v in colorsys.hls_to_rgb(h,l,s)))
+        r, g, b = [v / 255.0 for v in parse_hex(c)]
+        h, l, sat = colorsys.rgb_to_hls(r, g, b)
+        l = min(1.0, l + pct)
+        return to_hex(tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, l, sat)))
 
     def darken_hex(c, pct):
-        r,g,b=[v/255.0 for v in parse_hex(c)]
-        h,l,s=colorsys.rgb_to_hls(r,g,b)
-        l=max(0.0, l - pct)
-        return to_hex(tuple(int(round(v*255)) for v in colorsys.hls_to_rgb(h,l,s)))
+        r, g, b = [v / 255.0 for v in parse_hex(c)]
+        h, l, sat = colorsys.rgb_to_hls(r, g, b)
+        l = max(0.0, l - pct)
+        return to_hex(tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, l, sat)))
 
-    # Surface tones
-    surface = mix_hex(fg, bg, 0.06) if not is_light else mix_hex(bg, fg, 0.08)
-    surface_hi = mix_hex(fg, bg, 0.10) if not is_light else mix_hex(bg, fg, 0.14)
-    surface_hi2 = mix_hex(fg, bg, 0.14) if not is_light else mix_hex(bg, fg, 0.18)
-    muted = mix_hex(fg, bg, 0.55)
-    muted2 = mix_hex(fg, bg, 0.65)
+    # Surfaces: slightly offset from bg.
+    surface = mix_hex(bg, fg, 0.10) if not is_light else mix_hex(bg, fg, 0.08)
+    muted = mix_hex(fg, bg, 0.45)
+    muted2 = mix_hex(fg, bg, 0.35)
 
-    # On light: hover must darken; on dark: lighten.
     def hover(c, amount=0.07):
         return darken_hex(c, amount) if is_light else lighten_hex(c, amount)
     def active(c, amount=0.10):
         return darken_hex(c, amount) if is_light else lighten_hex(c, amount)
 
     rules = []
-    rules.append("/* ThemeDeck compat fixes (ported from pre-Adwaita template) */")
+    rules.append("/* ThemeDeck compat fixes (ported, Adwaita-safe) */")
 
-    # Dash to Dock / dash (top bar match, no permanent icon bg) - works both modes
+    # Dash to Dock / dash: match top bar, no permanent icon bg.
     rules.append(f"""
 #dashtodockContainer .dash-background, #dash .dash-background {{ background-color: {bg}; }}
 #dashtodockContainer .app-well-app .overview-icon,
@@ -329,7 +324,7 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 #dash .dash-item-container .show-apps .overview-icon,
 #dash .dash-item-container .overview-tile .overview-icon,
 #dash .dash-item-container .grid-search-result .overview-icon {{
-  color: {fg}; background-color: transparent; border-radius: 16px; box-shadow: none;
+  color: {fg}; background-color: transparent; box-shadow: none;
 }}
 #dashtodockContainer .app-well-app:hover .overview-icon,
 #dashtodockContainer .show-apps:hover .overview-icon,
@@ -362,22 +357,21 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 }}
 """)
 
-    # Calendar fixes (ported) - flat by default, readable, accent for today/selected
-    rules.append(f"""
-/* Calendar: flat/readable (ported) */
+    # Calendar: keep Adwaita structure; only fix readability on light mode
+    # and ensure today/selected use accent. Avoid stripping borders/shadows.
+    if is_light:
+        rules.append(f"""
+/* Calendar light-mode readability (ported, minimal) */
 .calendar .calendar-day,
-.calendar .calendar-day-base,
-.calendar .calendar-day-heading,
-.calendar .calendar-day.calendar-day-heading {{
-  color: {fg}; background-color: transparent; box-shadow: none;
+.calendar .calendar-day-base {{
+  color: {fg};
 }}
 .calendar .calendar-month-header .calendar-month-label,
 .calendar .calendar-month-header .pager-button {{
-  color: {fg}; background-color: transparent; box-shadow: none;
+  color: {fg};
 }}
 .calendar .calendar-day-heading,
-.calendar .calendar-week-number,
-.calendar .calendar-day.calendar-day-heading {{
+.calendar .calendar-week-number {{
   color: {muted};
 }}
 .calendar .calendar-other-month-day {{
@@ -386,54 +380,43 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 .calendar .calendar-day:hover,
 .calendar .calendar-day-base:hover,
 .calendar .calendar-month-header .pager-button:hover {{
-  background-color: {hover(surface, 0.05)}; color: {fg};
+  background-color: {hover(bg, 0.06)}; color: {fg};
 }}
 .calendar .calendar-day:active,
 .calendar .calendar-day-base:active,
 .calendar .calendar-month-header .pager-button:active {{
-  background-color: {active(surface, 0.08)}; color: {fg};
+  background-color: {active(bg, 0.10)}; color: {fg};
 }}
+""")
+
+    # Today/selected accent (safe on both; Adwaita already uses accent but keep explicit)
+    rules.append(f"""
 .calendar .calendar-day:selected,
 .calendar .calendar-day:checked,
-.calendar .calendar-month-header .calendar-month-label:selected,
 .calendar .calendar-today,
 .calendar .calendar-day.calendar-today,
 .calendar .calendar-today:selected,
 .calendar .calendar-today:active,
 .calendar .calendar-today:focus {{
-  background-color: -st-accent-color !important; color: -st-accent-fg-color !important; box-shadow: none !important;
+  background-color: -st-accent-color !important; color: -st-accent-fg-color !important;
 }}
 """)
 
-    # Notification / message list readability (clear button etc) - both modes
+    # Notification / clear button readability
     rules.append(f"""
-.message .message-header .message-close-button,
-.message-notification-group .message-collapse-button,
-.message-list .button {{
-  color: {fg};
-}}
 .message-list-clear-button,
 .notification-banner .message-header .message-close-button {{
-  color: {fg}; background-color: {surface};
-}}
-.message-list-clear-button:hover,
-.notification-banner .message-header .message-close-button:hover {{
-  background-color: {hover(surface, 0.06)}; color: {fg};
+  color: {fg};
 }}
 """)
 
-    # Panel/popup surfaces in light mode - ensure they match palette bg
+    # Panel/popup surfaces in light mode (reinforce)
     if is_light:
         rules.append(f"""
-/* Light mode surfaces (ported) */
 #panel, #panel.unlock-screen, #panel.login-screen, #panel:overview {{
   background-color: {bg}; color: {fg};
 }}
-#panel .panel-button, #panel .panel-button.clock-display,
-#panel .panel-button .clock {{
-  color: {fg};
-}}
-.popup-menu-content, .candidate-popup-content, .modal-dialog, .dialog-list,
+.popup-menu-content, .candidate-popup-content, .modal-dialog,
 .calendar, .datemenu-popover, .events-button, .world-clocks-button, .weather-button {{
   background-color: {bg}; color: {fg};
 }}
