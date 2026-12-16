@@ -360,11 +360,17 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
     # Calendar: flatten default day/header/date buttons (both modes) like the old template.
     rules.append(f"""
 /* Calendar/datemenu flat defaults (ported from old Aura template, both modes) */
-.datemenu-today-button, .calendar {{
-  border: 1px solid transparent;
-  background-color: transparent;
-  border-color: transparent;
-  box-shadow: none;
+.datemenu-today-button,
+.datemenu-today-button:hover,
+.datemenu-today-button:active,
+.datemenu-today-button:focus,
+.calendar,
+.calendar:hover,
+.calendar:active,
+.calendar:focus {{
+  border: none !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
 }}
 .calendar .calendar-month-header .calendar-month-label,
 .calendar .calendar-month-header .pager-button,
