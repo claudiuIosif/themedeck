@@ -357,58 +357,8 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 }}
 """)
 
-    # Calendar: keep Adwaita structure; only fix readability on light mode
-    # and ensure today/selected use accent. Avoid stripping borders/shadows.
-    if is_light:
-        rules.append(f"""
-/* Calendar light-mode readability (ported, minimal) */
-.calendar .calendar-day,
-.calendar .calendar-day-base {{
-  color: {fg};
-}}
-.calendar .calendar-month-header .calendar-month-label,
-.calendar .calendar-month-header .pager-button {{
-  color: {fg};
-}}
-.calendar .calendar-day-heading,
-.calendar .calendar-week-number {{
-  color: {muted};
-}}
-.calendar .calendar-other-month-day {{
-  color: {muted2};
-}}
-.calendar .calendar-day:hover,
-.calendar .calendar-day-base:hover,
-.calendar .calendar-month-header .pager-button:hover {{
-  background-color: {hover(bg, 0.06)}; color: {fg};
-}}
-.calendar .calendar-day:active,
-.calendar .calendar-day-base:active,
-.calendar .calendar-month-header .pager-button:active {{
-  background-color: {active(bg, 0.10)}; color: {fg};
-}}
-""")
-
-    # Today/selected accent (safe on both; Adwaita already uses accent but keep explicit)
-    rules.append(f"""
-.calendar .calendar-day:selected,
-.calendar .calendar-day:checked,
-.calendar .calendar-today,
-.calendar .calendar-day.calendar-today,
-.calendar .calendar-today:selected,
-.calendar .calendar-today:active,
-.calendar .calendar-today:focus {{
-  background-color: -st-accent-color !important; color: -st-accent-fg-color !important;
-}}
-""")
-
-    # Notification / clear button readability
-    rules.append(f"""
-.message-list-clear-button,
-.notification-banner .message-header .message-close-button {{
-  color: {fg};
-}}
-""")
+    # Calendar: do NOT override Adwaita calendar structure (causes borders/hover artifacts).
+    # Adwaita base already handles today/selected accent and layout.
 
     # Panel/popup surfaces in light mode (reinforce)
     if is_light:
