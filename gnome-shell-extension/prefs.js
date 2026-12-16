@@ -1178,6 +1178,14 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             accentFwRow.set_sensitive(false);
         }
         accentGroup.add(accentFwRow);
+        // The swatches above only matter while the accent is manually
+        // chosen: while "Select accent from wallpaper" is on, the derived
+        // accent wins and the swatch row is inert, so hide it.
+        const syncAccentRowVisibility = () => {
+            accentRow.visible = !accentFwRow.get_active();
+        };
+        accentFwRow.connect('notify::active', syncAccentRowVisibility);
+        syncAccentRowVisibility();
         page.add(accentGroup);
         syncAccent();
         const accentChangedId = iface.connect('changed::accent-color', syncAccent);

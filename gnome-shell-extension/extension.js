@@ -813,6 +813,7 @@ export default class ThemeDeckExtension extends Extension {
                                     this._accentFwSwitch = null;
                             }
                         }
+                        this._syncPanelAccentRow();
                         if (!this._indicator)
                             return;
                         // Suppressed when the toggle comes from a manual
@@ -2693,6 +2694,11 @@ export default class ThemeDeckExtension extends Extension {
         }
         this._fixedSearchItem = searchBox;
 
+        // Accent swatches are inert while the accent is derived from the
+        // wallpaper/palette (picking one would just flip that switch off):
+        // start hidden in that case; the changed:: handler keeps it live.
+        try { this._syncPanelAccentRow(); } catch (e) { /* stale */ }
+
         // Final order inside the wrapper: [settings gear row, wallpaper
         // switch, accent switch, Color intensity, accent swatches, Blur
         // switch, Blur intensity, Static app blur, search, scroll].
@@ -2968,6 +2974,18 @@ export default class ThemeDeckExtension extends Extension {
             }
         } finally {
             this._tintSliderSyncing = false;
+        }
+    }
+
+    _syncPanelAccentRow() {
+        if (this._disposed || !this._accentRowActor)
+            return;
+        try {
+            // Manual swatches only matter while the accent is NOT derived
+            // from the wallpaper/palette (see the changed:: handler above).
+            this._accentRowActor.visible = !accentFromWallpaper(this._prefs);
+        } catch (e) {
+            this._accentRowActor = null;
         }
     }
 
