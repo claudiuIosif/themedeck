@@ -119,7 +119,7 @@ def resolved_dark():
              '--object-path', '/org/freedesktop/portal/desktop',
              '--method', 'org.freedesktop.portal.Settings.Read',
              'org.gnome.desktop.interface', 'color-scheme'],
-            text=True, timeout=3, stderr=subprocess.DEVNULL)
+            text=True, timeout=1, stderr=subprocess.DEVNULL)
         m = re.search(r'uint32\s+(\d+)', out)
         if m and m.group(1) == '2':
             return True
@@ -264,6 +264,38 @@ def palette_replacements(term, accent, protect_accent=False):
     return mapping
 
 
+def _quick_toggle_override(card_bg, fg, card_bg_hover):
+    """Final hard QS override appended at the very end of gnome-shell.css.
+
+    Shared by the light pipeline (apply_shell_light_overrides) and the
+    dark path in main() so the same forced card surface lands on both
+    colour schemes. The blur block is appended after this in main(), and
+    its .quick-toggle:not(:checked) rule out-specifies the plain
+    .quick-toggle selector here, so unchecked toggles stay translucent
+    while blur is on; checked toggles take the accent (with
+    -st-accent-fg-color text).
+    """
+    return (
+        "\n/* ThemeDeck quick-toggle fix */\n"
+        ".quick-toggle, .quick-toggle.button, .quick-menu-toggle .quick-toggle,"
+        ".quick-toggle-has-menu .quick-toggle, .quick-toggle-has-menu .quick-toggle-menu-button,"
+        ".quick-settings-system-item .icon-button, .quick-settings-system-item .background-app-item .icon-button,"
+        ".message, .notification-banner, .events-button, .world-clocks-button, .weather-button, .message-list-clear-button, .message-list-controls .dnd-button{"
+        "background-color:%s !important;color:%s !important;}\n"
+        ".quick-toggle:hover, .quick-toggle.button:hover, .quick-menu-toggle .quick-toggle:hover,"
+        ".quick-toggle-has-menu .quick-toggle-menu-button:hover,"
+        ".quick-settings-system-item .icon-button:hover,"
+        ".message:hover, .events-button:hover, .world-clocks-button:hover, .weather-button:hover, .message-list-clear-button:hover, .message-list-controls .dnd-button:hover{"
+        "background-color:%s !important;}\n"
+        ".quick-toggle:checked, .quick-toggle.button:checked, .quick-toggle-has-menu .quick-toggle:checked,"
+        ".quick-toggle-has-menu .quick-toggle-menu-button:checked{"
+        "background-color:-st-accent-color !important;color:-st-accent-fg-color !important;}\n"
+        ".quick-toggle:checked:hover, .quick-toggle-has-menu .quick-toggle:checked:hover,"
+        ".quick-toggle-has-menu .quick-toggle-menu-button:checked:hover{"
+        "background-color:st-lighten(-st-accent-color,6%%) !important;color:-st-accent-fg-color !important;}\n"
+    ) % (card_bg, fg, card_bg_hover)
+
+
 def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     """Shell-specific light-mode overrides: surfaces, hover and calendar.
 
@@ -370,29 +402,9 @@ def apply_shell_light_overrides(text_css, fg, bg, fg_rgb, bg_rgb):
     # Keep borders stock (no forced border).
 
     # Final hard override appended at end for GNOME 49 quick settings.
-    # Light mode only: in dark mode it paints checked toggles with the
-    # raw accent over the blurred surface, which read as a purple filter.
-    if _l <= 0.5:
-        return text_css
-    text_css += (
-        "\n/* ThemeDeck light quick-toggle fix */\n"
-        ".quick-toggle, .quick-toggle.button, .quick-menu-toggle .quick-toggle,"
-        ".quick-toggle-has-menu .quick-toggle, .quick-toggle-has-menu .quick-toggle-menu-button,"
-        ".quick-settings-system-item .icon-button, .quick-settings-system-item .background-app-item .icon-button,"
-        ".message, .notification-banner, .events-button, .world-clocks-button, .weather-button, .message-list-clear-button, .message-list-controls .dnd-button{"
-        "background-color:%s !important;color:%s !important;}\n"
-        ".quick-toggle:hover, .quick-toggle.button:hover, .quick-menu-toggle .quick-toggle:hover,"
-        ".quick-toggle-has-menu .quick-toggle-menu-button:hover,"
-        ".quick-settings-system-item .icon-button:hover,"
-        ".message:hover, .events-button:hover, .world-clocks-button:hover, .weather-button:hover, .message-list-clear-button:hover, .message-list-controls .dnd-button:hover{"
-        "background-color:%s !important;}\n"
-        ".quick-toggle:checked, .quick-toggle.button:checked, .quick-toggle-has-menu .quick-toggle:checked,"
-        ".quick-toggle-has-menu .quick-toggle-menu-button:checked{"
-        "background-color:-st-accent-color !important;color:-st-accent-fg-color !important;}\n"
-        ".quick-toggle:checked:hover, .quick-toggle-has-menu .quick-toggle:checked:hover,"
-        ".quick-toggle-has-menu .quick-toggle-menu-button:checked:hover{"
-        "background-color:st-lighten(-st-accent-color,6%%) !important;color:-st-accent-fg-color !important;}\n"
-    ) % (card_bg, fg, card_bg_hover)
+    # Both colour schemes share it (the dark path in main() appends the
+    # same block with dark tones); no lightness gate here.
+    text_css += _quick_toggle_override(card_bg, fg, card_bg_hover)
     return text_css
 
 
@@ -402,10 +414,21 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None,
     sentinel = "__GNOME_THEMES_ACCENT_FG__"
     bg_sentinel = "__GNOME_THEMES_BG__"
     fg_sentinel = "__GNOME_THEMES_FG__"
+    # Text/icon colours drawn on coloured surfaces (accent-fg tokens plus
+    # gtk4's active-toggle/overview fg custom props): protect them from
+    # the generic lightening below and restore the accent fg afterwards.
     accent_decl = re.compile(
         r"(-st-accent-fg-color:\s*|@define-color\s+accent_fg_color\s+"
-        r"|--accent-fg-color:\s*|--tab-selected-textcolor:\s*"
+        r"|@define-color\s+theme_selected_fg_color\s+"
+        r"|--accent-fg-color:\s*|--active-toggle-fg-color:\s*"
+        r"|--overview-fg-color:\s*"
+        r"|--tab-selected-textcolor:\s*"
         r"|--autocomplete-popup-highlight-color:\s*)(#[0-9A-Fa-f]{6})")
+    # destructive/success/error fg sit on their own saturated bg: keep the
+    # template pairing (white on red/green) instead of restoring accent_fg.
+    keep_fg_decl = re.compile(
+        r"(@define-color\s+(?:destructive_fg_color|success_fg_color"
+        r"|error_fg_color)\s+)(#[0-9A-Fa-f]{6}|white\b)")
     protected = [c for c in (protect or []) if c]
     bg_rgb = parse_hex(bg) if bg else (250, 250, 250)
     fg_rgb = parse_hex(fg) if fg else (46, 52, 54)
@@ -421,7 +444,9 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None,
     _tf = max(1.0, float(tint_factor))
     _tfs = _tf ** 2
     if _ts < 0.06:
-        theme_tint_s = 0.08 * _tfs
+        # Neutral source: no meaningful hue -- scale with the source
+        # instead of flooring, so grey themes stay grey (hue 0 = red).
+        theme_tint_s = _ts * _tfs
     elif _ts < 0.12:
         theme_tint_s = min(_ts * 1.2, 0.14 * _tfs)
     else:
@@ -495,6 +520,13 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None,
             original = text_css
             # Protect special declarations/values
             text_css = accent_decl.sub(lambda m: m.group(1) + sentinel, text_css)
+            _keep_fg = []
+
+            def _stash_fg(m):
+                _keep_fg.append(m.group(2))
+                return m.group(1) + "__TD_KEEPFG%d__" % (len(_keep_fg) - 1)
+
+            text_css = keep_fg_decl.sub(_stash_fg, text_css)
             if bg:
                 text_css = re.sub(re.escape(bg), bg_sentinel, text_css, flags=re.IGNORECASE)
             # White TEXT in the dark theme must become dark foreground, but a
@@ -526,6 +558,9 @@ def lighten_css_tree(out_dir, fg, accent_fg, bg=None, protect=None,
             text_css = re.sub(r"#[0-9A-Fa-f]{6}", lambda m: transform_hex(m.group(0)), text_css)
             # Restore sentinels
             text_css = text_css.replace(sentinel, accent_fg)
+            for _i, _v in enumerate(_keep_fg):
+                text_css = text_css.replace(
+                    "__TD_KEEPFG%d__" % _i, _v)
             text_css = text_css.replace(light_sentinel, surface)
             if bg:
                 text_css = text_css.replace(bg_sentinel, bg)
@@ -708,7 +743,14 @@ def ensure_firefox_contrast(out_dir, accent_fg):
             handle.write(text)
 
 
-def recolor_tree(out_dir, mapping):
+_ACCENT_FG_DECL = re.compile(
+    r"(-st-accent-fg-color:\s*|@define-color\s+accent_fg_color\s+"
+    r"|@define-color\s+theme_selected_fg_color\s+"
+    r"|--accent-fg-color:\s*|--tab-selected-textcolor:\s*"
+    r"|--autocomplete-popup-highlight-color:\s*)(#[0-9A-Fa-f]{6})")
+
+
+def recolor_tree(out_dir, mapping, accent_fg=None):
     def sub(match):
         return mapping.get(match.group(0).upper(), match.group(0))
 
@@ -733,13 +775,29 @@ def recolor_tree(out_dir, mapping):
             # printers, mimetypes and other non-folder icons as a side effect.
             if os.path.relpath(path, out_dir).startswith('icons' + os.sep):
                 continue
+            # Generated OpenCode themes are already final (render_opencode
+            # built their ramps from this accent/palette): running the
+            # canonical mappings over them collapses raised surfaces onto
+            # the background, flattening the whole theme.
+            _rel = os.path.relpath(path, out_dir)
+            if _rel.startswith(os.path.join('opencode', 'themes') + os.sep):
+                continue
             if os.path.islink(path):
                 continue
             try:
                 text = open(path, encoding="utf-8").read()
             except (UnicodeDecodeError, OSError):
                 continue
+            # Text drawn on the accent must keep the accent's fg: the
+            # canonical map contains #FFFFFF/#1E2229, which would otherwise
+            # rewrite -st-accent-fg-color & friends to palette colours.
+            _fg_sentinel = "__TD_ACCENT_FG__"
+            if accent_fg:
+                text = _ACCENT_FG_DECL.sub(
+                    lambda m: m.group(1) + _fg_sentinel, text)
             new = re.sub(r"#[0-9A-Fa-f]{6}", sub, text)
+            if accent_fg:
+                new = new.replace(_fg_sentinel, accent_fg)
             if new != text:
                 with open(path, "w", encoding="utf-8") as handle:
                     handle.write(new)
@@ -807,6 +865,7 @@ def replacement_map(v):
         ("@define-color accent_fg_color #ffffff", "@define-color accent_fg_color " + v["accent_fg"]),
         ("--tab-selected-textcolor: #FFFFFF", "--tab-selected-textcolor: " + v["accent_fg"]),
         ("--autocomplete-popup-highlight-color: #FFFFFF", "--autocomplete-popup-highlight-color: " + v["accent_fg"]),
+        ("theme_selected_fg_color #ffffff", "theme_selected_fg_color " + v["accent_fg"]),
         ("#C0392B", v["hover"]),
         ("#8E2018", v["pressed"]),
         ("#FF6B6B", v["highlight"]),
@@ -832,7 +891,7 @@ def render_file(src, dst, pairs):
         handle.write(render_text(text, pairs))
 
 
-def render_opencode(src, dst, values):
+def render_opencode(src, dst, values, term=None):
     """Regenerate the OpenCode accent hue with valid 100-900 shade keys.
 
     OpenCode resolves `$hue.accent.NNN` references against these keys. Using
@@ -967,6 +1026,19 @@ def render_opencode(src, dst, values):
     light_neutral = {str((i + 1) * 100): to_hex(mix(_lbg, _lfg, t))
                      for i, t in enumerate(_lsteps)}
     light_neutral["900"] = to_hex(mix(_lfg, (0, 0, 0), 0.15))
+    # Dark neutrals: the same treatment mirrored -- a monotonic fg->bg
+    # ramp built from the palette face. The template ramp after pair
+    # replacement is non-monotonic in wallpaper/palette mode (500 maps
+    # to fg, brighter than 200, so "faint" outshines "base"; 800 raised
+    # collapses onto 900 bg, flattening every raised surface).
+    dark_neutral = None
+    if term and term.get("Background") and term.get("Foreground"):
+        _dbg = parse_hex(term["Background"])
+        _dfg = parse_hex(term["Foreground"])
+        if luminance(_dbg) <= 0.5:
+            _dsteps = [0.0, 0.07, 0.14, 0.24, 0.38, 0.55, 0.70, 0.85, 1.0]
+            dark_neutral = {str((i + 1) * 100): to_hex(mix(_dfg, _dbg, t))
+                            for i, t in enumerate(_dsteps)}
     for mode in ("dark", "light"):
         hue = copy.deepcopy(data.get("dark", {}).get("hue", {}))
         hue["accent"] = ramp
@@ -980,6 +1052,9 @@ def render_opencode(src, dst, values):
             hue["gray"] = light_neutral
             data["light"] = {"hue": hue, **light}
         else:
+            if dark_neutral is not None:
+                hue["neutral"] = dark_neutral
+                hue["gray"] = dark_neutral
             data.setdefault("dark", {})["hue"] = hue
     # Replace only the accent alias; the separate red hue stays for errors.
     text = json.dumps(data, indent=2).replace('"$hue.red"', '"$hue.accent"')
@@ -1086,9 +1161,12 @@ def _accent_pairs_from_texts(texts, accent_hex):
         _h, lightness, sat = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
         if sat < 0.10:  # keep greys/whites/symbolic colours untouched
             continue
+        # Floor only applies to coloured accents: a neutral accent (hue
+        # is meaningless, saturation ~0) must desaturate the folders to
+        # grey instead of forcing 35% saturation at hue 0 (red).
+        _tsat = 0.0 if ash < 0.08 else min(max(ash, 0.35), 0.85)
         target = to_hex(tuple(int(round(c * 255)) for c in
-                              colorsys.hls_to_rgb(ah, lightness,
-                                                  min(max(ash, 0.35), 0.85))))
+                              colorsys.hls_to_rgb(ah, lightness, _tsat)))
         for token, value in ((color, target), (color.lower(), target.lower())):
             if token not in seen and token != value:
                 seen.add(token)
@@ -1213,34 +1291,72 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
                        for c in _color_words)
 
     # Pass 1: collect every folder SVG (through symlinked size dirs, which
-    # is where Papirus keeps most of them) for colour sampling.
+    # is where Papirus keeps most of them) for colour sampling, plus the
+    # raster folder PNGs from places/ in the same walk. Symlinked alias
+    # dirs repeat the same physical files many times over (7104 entries
+    # collapse to ~2.7k unique texts on Papirus-Dark), so each inode is
+    # read once and duplicate texts share the recoloured result below.
     svg_entries = []
+    png_entries = []
+    _text_by_inode = {}
     for folder, files in _walk_follow(base, only_dirs=_icon_dirs):
+        in_places = os.path.basename(folder) == "places"
         for name in files:
+            if name.endswith(".png"):
+                if in_places and _is_folder_name(name, name[:-4]):
+                    src = os.path.join(folder, name)
+                    png_entries.append((os.path.relpath(src, base), src))
+                continue
             if not name.endswith(".svg") or not _is_folder_name(name, name[:-4]):
                 continue
             src = os.path.join(folder, name)
             try:
-                text = open(src, encoding="utf-8").read()
-            except Exception:
-                continue
+                st = os.stat(src)
+                inode = (st.st_dev, st.st_ino)
+            except OSError:
+                inode = None
+            text = _text_by_inode.get(inode) if inode else None
+            if text is None:
+                try:
+                    text = open(src, encoding="utf-8").read()
+                except Exception:
+                    continue
+                if inode:
+                    _text_by_inode[inode] = text
             svg_entries.append((os.path.relpath(src, base), text))
 
-    recolor = _accent_pairs_from_texts([t for _r, t in svg_entries], accent_hex)
+    recolor = _accent_pairs_from_texts(
+        list(dict.fromkeys(t for _r, t in svg_entries)), accent_hex)
+    tokens = recolor + pairs
     written_dirs = set()
     stamp_entries = []
+    _recolored = {}
+    _made_dirs = set()
+
+    def _ensure_parent(out_path):
+        parent = os.path.dirname(out_path)
+        if parent not in _made_dirs:
+            _made_dirs.add(parent)
+            os.makedirs(parent, exist_ok=True)
+
     for rel, text in svg_entries:
-        changed = text
-        for token, value in recolor + pairs:
-            changed = changed.replace(token, value)
-        stamp_entries.append((rel, changed.encode("utf-8")))
+        hit = _recolored.get(text)
+        if hit is None:
+            changed = text
+            for token, value in tokens:
+                if token in changed:
+                    changed = changed.replace(token, value)
+            hit = (changed, changed.encode("utf-8"))
+            _recolored[text] = hit
+        changed, changed_bytes = hit
+        stamp_entries.append((rel, changed_bytes))
         if changed == text:
             continue
         # Papirus ships folder.svg as a symlink to folder-blue.svg in
         # most sizes; reading through the link and writing a regular
         # file at the overlay path leaves the variant untouched.
         out_path = os.path.join(dst, rel)
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        _ensure_parent(out_path)
         with open(out_path, "w", encoding="utf-8") as handle:
             handle.write(changed)
         written_dirs.add(os.path.dirname(rel))
@@ -1249,26 +1365,19 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     # per-size PNGs in Papirus-style sets) must match the recoloured SVGs:
     # shift the hue of saturated pixels to the accent, keeping lightness -
     # the same trade the SVG pairs make. Only folder icons, only in places/.
-    for folder, files in _walk_follow(base, only_dirs=_icon_dirs):
-        if os.path.basename(folder) != "places":
-            continue
-        for name in files:
-            if not name.endswith(".png") or not _is_folder_name(name, name[:-4]):
-                continue
-            src = os.path.join(folder, name)
-            rel = os.path.relpath(src, base)
-            out_path = os.path.join(dst, rel)
-            os.makedirs(os.path.dirname(out_path), exist_ok=True)
-            if _recolor_png(src, accent_hex, out_path):
-                with open(out_path, "rb") as handle:
+    for rel, src in png_entries:
+        out_path = os.path.join(dst, rel)
+        _ensure_parent(out_path)
+        if _recolor_png(src, accent_hex, out_path):
+            with open(out_path, "rb") as handle:
+                stamp_entries.append((rel, handle.read()))
+            written_dirs.add(os.path.dirname(rel))
+        else:
+            try:
+                with open(src, "rb") as handle:
                     stamp_entries.append((rel, handle.read()))
-                written_dirs.add(os.path.dirname(rel))
-            else:
-                try:
-                    with open(src, "rb") as handle:
-                        stamp_entries.append((rel, handle.read()))
-                except Exception:
-                    pass
+            except Exception:
+                pass
 
     # index.theme: base header with our name/inherits, Directories= limited
     # to dirs we actually provide, per-dir sections copied from the base.
@@ -1396,18 +1505,44 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
     (neutral/ink/success/warning/error/interactive/diff) and the syntax
     colours from the dark palette face; per-variant accent/info stay.
     """
-    if not term or not os.path.exists(path):
+    if not os.path.exists(path):
+        return
+
+    def _expand(text, dark_v2=None, light_v2=None):
+        # Placeholders must never survive into a shipped file: expand them
+        # on every path (no palette at all, light-only palette, dark).
+        text = text.replace("__THEMEDECK_V2_DARK__",
+                            json.dumps(dark_v2) if dark_v2 is not None else "{}")
+        text = text.replace("__THEMEDECK_V2_LIGHT__",
+                            json.dumps(light_v2) if light_v2 is not None else "{}")
+        variant_id = "red"
+        variants = re.findall(
+            r'\["(\w+)",\s*"ThemeDeck \([^)]*\)",\s*"(#[0-9A-Fa-f]{6})"', text)
+        if preset and any(vid == preset for vid, _vacc in variants):
+            variant_id = preset
+        elif accent_hex:
+            for vid, vaccent in variants:
+                if vaccent.lower() == accent_hex.lower():
+                    variant_id = vid
+                    break
+        return text.replace("__THEMEDECK_VARIANT__", variant_id)
+
+    if not term:
+        # Plain accent render (no palette/wallpaper): static surfaces stay,
+        # but the placeholders still have to expand to valid JS.
+        with open(path, encoding="utf-8") as handle:
+            _text = handle.read()
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(_expand(_text))
         return
     bg = parse_hex(term.get("Background", "#1E2229"))
     if luminance(bg) > 0.5:
-        # Light-only palette: keep the static surfaces, but still expand the
-        # v2Overrides placeholders so the file stays valid JS.
+        # Light-only palette: keep the static surfaces, but still expand
+        # every placeholder so the file stays valid JS.
         with open(path, encoding="utf-8") as handle:
             _text = handle.read()
-        _text = _text.replace("__THEMEDECK_V2_DARK__", "{}")
-        _text = _text.replace("__THEMEDECK_V2_LIGHT__", "{}")
         with open(path, "w", encoding="utf-8") as handle:
-            handle.write(_text)
+            handle.write(_expand(_text))
         return
     fg = parse_hex(term.get("Foreground", "#BBBBBB"))
     bright = parse_hex(term.get("Color15", "#FFFFFF"))
@@ -1420,7 +1555,11 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
     # Secondary/strong text derives from the palette foreground hue, not
     # from the palette's neutral grey slots (Color8/Color15): with Aci the
     # weak text was neutral #828282 against blue body text.
-    weak_hex = adjust(to_hex(mix(bg, fg, 0.55)), to_hex(bg), 4.5)
+    # 6.5:1, not the 4.5 AA floor: weak text (hints, comments, secondary
+    # labels) at 4.5:1 on a saturated dark palette background reads as
+    # muddy purple-grey -- the "weird text" complaint. 6.5 keeps it
+    # clearly below base text while staying readable at small sizes.
+    weak_hex = adjust(to_hex(mix(bg, fg, 0.55)), to_hex(bg), 6.5)
     strong_hex = to_hex(mix(fg, (255, 255, 255), 0.35))
 
     surfaces = {
@@ -1534,21 +1673,9 @@ def rewrite_desktop_surfaces(path, term, accent_hex=None, preset=None):
     dark_v2 = _ramp(bg, fg, 0.35, 0.35)
     light_base = mix(fg, (255, 255, 255), 0.90)
     light_v2 = _ramp(light_base, bg, 0.18, 0.50)
-    text = text.replace("__THEMEDECK_V2_DARK__", json.dumps(dark_v2))
-    text = text.replace("__THEMEDECK_V2_LIGHT__", json.dumps(light_v2))
     # Auto-select the variant matching the applied accent (the plugin's
     # setup() switches opencode-theme-id to it on startup).
-    variant_id = "red"
-    variants = re.findall(
-        r'\["(\w+)",\s*"ThemeDeck \([^)]*\)",\s*"(#[0-9A-Fa-f]{6})"', text)
-    if preset and any(vid == preset for vid, _vacc in variants):
-        variant_id = preset
-    elif accent_hex:
-        for vid, vaccent in variants:
-            if vaccent.lower() == accent_hex.lower():
-                variant_id = vid
-                break
-    text = text.replace("__THEMEDECK_VARIANT__", variant_id)
+    text = _expand(text, dark_v2, light_v2)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(text)
 
@@ -1631,7 +1758,9 @@ def tweak_headerbar_colors(out_dir, hb_hex, ansi1_hex=None, ansi2_hex=None,
     gtk4_subs = [
         define,
         card_define,
-        (r'(?s)(headerbar,\s*window > headerbar,.*?background-color:\s*)#[0-9A-Fa-f]{6}',
+        # [^}]*? (not (?s).*?) so the match stays inside the headerbar
+        # rule instead of running on into row:hover and friends.
+        (r'(headerbar,\s*window > headerbar,[^}]*?background-color:\s*)#[0-9A-Fa-f]{6}',
          r'\g<1>' + hb_hex),
     ] + shade_subs
     if ansi1_hex:
@@ -1844,6 +1973,23 @@ def render_btop_dark(dst, values, term):
         handle.write("\n".join(lines) + "\n")
 
 
+def _check_out_dir(out):
+    """Refuse --out values that would make the publish step destructive.
+
+    The renderer replaces the whole output tree; pointing it at /, the
+    home directory, the repo root, or a shallow path must fail loudly
+    instead of rmtree-ing something the user did not mean to stage.
+    """
+    real = os.path.realpath(out)
+    home = os.path.realpath(os.path.expanduser("~"))
+    root = os.path.realpath(ROOT)
+    parts = [p for p in real.split(os.sep) if p]
+    if real in (os.sep, home, root, os.path.realpath(os.getcwd())) or \
+            len(parts) < 2 or root == real or root.startswith(real + os.sep):
+        sys.exit("render.py: refusing unsafe --out %r" % out)
+    return real
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--accent", help="preset name from palette.json")
@@ -1898,7 +2044,12 @@ def main():
 
     term = load_ptyxis_palette(args.palette) if args.palette else wallpaper_colors
     if not args.accent and not args.accent_hex and not args.name:
-        if args.palette:
+        if args.palette == "Breath Silverfox":
+            # Canonical palette: keep the hand-tuned red preset selected
+            # below. Its vivid non-red ANSI slots would otherwise win the
+            # palette-accent derivation and retint the default install.
+            pass
+        elif args.palette:
             # Pick the closest GNOME named accent so Shell/GTK4/libadwaita match.
             accent_hex = palette_accent(term) if term else None
             if accent_hex:
@@ -1944,9 +2095,19 @@ def main():
         values["terminal"] = "Wallpaper"
 
     pairs = replacement_map(values)
-    out = os.path.abspath(args.out)
-    if os.path.exists(out):
-        shutil.rmtree(out)
+    out_final = _check_out_dir(os.path.abspath(args.out))
+    # Render into a temp sibling and publish by rename: a failed render
+    # leaves the previously staged tree intact instead of destroying it
+    # up front (install.sh's preflight then never sees a half-stage).
+    _parent = os.path.dirname(out_final) or "."
+    _prefix = os.path.basename(out_final) + ".tmp-"
+    try:
+        for _n in os.listdir(_parent):
+            if _n.startswith(_prefix):
+                shutil.rmtree(os.path.join(_parent, _n), ignore_errors=True)
+    except OSError:
+        pass
+    out = out_final + ".tmp-%d" % os.getpid()
     os.makedirs(out)
     # Wallpaper terminal palette is written after final colors are known.
 
@@ -1974,13 +2135,18 @@ def main():
     # App-specific configs
     os.makedirs(os.path.join(out, "opencode/themes"), exist_ok=True)
     render_opencode(os.path.join(ROOT, "opencode/themes/themedeck.json"),
-                    os.path.join(out, "opencode/themes", values["opencode"] + ".json"), values)
+                    os.path.join(out, "opencode/themes", values["opencode"] + ".json"), values, term)
     place("btop/themedeck.theme", os.path.join(out, "btop", values["btop"] + ".theme"))
     place("Firefox/userChrome.css", os.path.join(out, "Firefox/userChrome.css"))
     place("Firefox/color.css", os.path.join(out, "Firefox/color.css"))
     place("qbittorrent/config.json", os.path.join(out, "qbittorrent/config.json"))
     place("qbittorrent/stylesheet.qss", os.path.join(out, "qbittorrent/stylesheet.qss"))
-    place("opencode/desktop-theme.cjs", os.path.join(out, "opencode/desktop-theme.cjs"))
+    # Desktop pack: verbatim copy, no accent pairs -- the pairs would
+    # rewrite the accents[] array's canonical hexes; rewrite_desktop_surfaces()
+    # below retints surfaces/roles and expands the placeholders instead.
+    _cjs_dst = os.path.join(out, "opencode/desktop-theme.cjs")
+    os.makedirs(os.path.dirname(_cjs_dst), exist_ok=True)
+    shutil.copyfile(os.path.join(ROOT, "opencode/desktop-theme.cjs"), _cjs_dst)
     place("vscode/colors.json", os.path.join(out, "vscode/colors.json"))
 
     with open(os.path.join(out, "palette.json"), "w", encoding="utf-8") as handle:
@@ -1999,11 +2165,15 @@ def main():
         # defaults to light (default = prefer-light).
         is_light = resolved_dark() is not True
     elif resolved_dark() is None:
-        # Unresolved 'default' (no portal answer): prefer-light.
-        is_light = True
+        # Unresolved 'default' (no portal answer): follow the palette
+        # face load_ptyxis_palette() actually picked (its palette-tone
+        # fallback). Forcing light here rendered the light pipeline over
+        # a dark face for dual-scheme palettes.
+        is_light = (luminance(parse_hex(term["Background"])) > 0.5
+                    if term and term.get("Background") else False)
 
+    recolor_term = term
     if term:
-        recolor_term = term
         if is_light and args.palette:
             try:
                 recolor_term = load_ptyxis_palette(args.palette, dark=True)
@@ -2011,10 +2181,13 @@ def main():
                 recolor_term = term
         recolor_tree(out, palette_replacements(
             recolor_term, values["accent"],
-            protect_accent=bool(args.accent or args.accent_hex)))
-        rewrite_desktop_surfaces(
-            os.path.join(out, "opencode", "desktop-theme.cjs"), recolor_term,
-            values["accent"], values.get("preset"))
+            protect_accent=bool(args.accent or args.accent_hex)),
+            accent_fg=values.get("accent_fg"))
+    # Unconditional: without a term it only expands the placeholders, so a
+    # plain --accent render never ships literal __THEMEDECK_*__ tokens.
+    rewrite_desktop_surfaces(
+        os.path.join(out, "opencode", "desktop-theme.cjs"), recolor_term,
+        values["accent"], values.get("preset"))
 
     if args.wallpaper and not is_light:
         ensure_dark_text_contrast(
@@ -2023,6 +2196,29 @@ def main():
     if not is_light and term:
         render_btop_dark(os.path.join(out, "btop", values["btop"] + ".theme"),
                          values, term)
+
+    if not is_light:
+        # Same final QS override as the light pipeline (which never runs
+        # here): dark card tones derived from the palette background the
+        # same way apply_shell_light_overrides' dark branch computes
+        # them (+0.10/+0.14 lightness), so unchecked toggles stay
+        # visibly distinct from the quick-settings surface on dark too.
+        # Appended before the blur block below; its :not(:checked) rule
+        # wins for unchecked toggles while blur is on.
+        _dark = semantic_colors(values, term, False)
+        _dbg_rgb = parse_hex(_dark["bg"])
+        _dh, _dl, _ds = colorsys.rgb_to_hls(*(v / 255 for v in _dbg_rgb))
+
+        def _dtone(dl):
+            return to_hex(tuple(int(round(v * 255)) for v in
+                                colorsys.hls_to_rgb(
+                                    _dh, min(1.0, max(0.0, _dl + dl)), _ds)))
+
+        with open(os.path.join(out, "theme", "gnome-shell",
+                               "gnome-shell.css"), "a",
+                  encoding="utf-8") as handle:
+            handle.write(_quick_toggle_override(
+                _dtone(0.10), _dark["fg"], _dtone(0.14)))
 
     if is_light:
         # If the selected palette face is already light, preserve its identity.
@@ -2149,14 +2345,12 @@ def main():
         # through a thinner tint; the previous increasing formulas
         # inverted that (max intensity = opaque palette wash over
         # everything, min intensity = strongest visible blur).
-        _alpha = 1.0 - 0.35 * _blur_i
-        _alpha_side = min(0.96, _alpha + 0.04)
-        # Every front-of-BMS surface (topbar, its popups, GTK popups/
-        # dialogs) shares this one alpha, adjusted by the same
-        # intensity slider; windows above keep _alpha for readability.
+        # ONE alpha for every blurred surface (panel, popups, windows,
+        # sidebars, cards): the same palette tint at the same opacity
+        # over the same BMS pipeline (one radius, one capped colour
+        # cast), so the blur reads as a single system everywhere. The
+        # slider scales tint transparency together with the radius.
         _top_a = min(0.96, max(0.50, 1.0 - 0.57 * _blur_i))
-        _alpha_pop = _top_a
-        _alpha_fg = min(0.97, _alpha + 0.08)
         with open(os.path.join(out, "gtk-4.0", "gtk.css"), "a",
                   encoding="utf-8") as handle:
             handle.write(
@@ -2169,22 +2363,20 @@ def main():
                 "window.background,\nwindow.background.csd,\n"
                 "window.background.solid-csd,\nwindow.adw-window,\n"
                 ".adw-window,\n.adw-preferences-window {\n"
-                f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_alpha * 100))}%, transparent);\n}}\n"
+                f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
                 # No backdrop-filter anywhere: the real blur comes
                 # from Blur my Shell; these rules are only our palette
                 # tint, translucent so that blur shows through.
                 "headerbar,\n.adw-header-bar {\n"
-                f"  background-color: color-mix(in srgb, @headerbar_bg_color {int(round(_alpha * 100))}%, transparent);\n}}\n"
+                f"  background-color: color-mix(in srgb, @headerbar_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
                 ".navigation-sidebar,\n.sidebar {\n"
-                f"  background-color: color-mix(in srgb, @sidebar_bg_color {int(round(_alpha_side * 100))}%, transparent);\n}}\n"
+                f"  background-color: color-mix(in srgb, @sidebar_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
                 "popover > contents,\ndialog,\nmessagedialog {\n"
-                f"  background-color: color-mix(in srgb, @popover_bg_color {int(round(_alpha_pop * 100))}%, transparent);\n}}\n"
-                # Foreground surfaces inside windows: cards/boxed lists
-                # share the window's translucency (kept a bit more opaque
-                # so rows stay readable) but no filter of their own - the
-                # in-window backdrop behind them is uniform window colour.
+                f"  background-color: color-mix(in srgb, @popover_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
+                # Cards/boxed lists inside windows get the same tint as
+                # every other blurred surface.
                 ".card,\n.boxed-list {\n"
-                f"  background-color: color-mix(in srgb, @card_bg_color {int(round(_alpha_fg * 100))}%, transparent);\n}}\n")
+                f"  background-color: color-mix(in srgb, @card_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n")
         if is_light:
             _blur_rgb = parse_hex(colors["bg"])
         elif term and term.get("Background"):
@@ -2206,12 +2398,12 @@ def main():
             "\n/* ThemeDeck coloured blur (opt-in) */\n"
             "window,\nwindow.background,\n.background,\nwindow.csd,\n"
             "window.solid-csd,\n.hdy-window,\n.adw-window {\n"
-            f"  background-color: rgba({_r},{_g},{_b},{_alpha:.2f});\n}}\n"
+            f"  background-color: rgba({_r},{_g},{_b},{_top_a:.2f});\n}}\n"
             "headerbar,\nheaderbar.titlebar,\n.titlebar,\n"
             "window.csd > headerbar,\nwindow.csd > .titlebar {\n"
             f"  background-color: rgba({_hb_rgb[0]},{_hb_rgb[1]},"
-            f"{_hb_rgb[2]},{_alpha:.2f});\n}}\n"
-            # GTK3 popups/dialogs share the topbar alpha, like GTK4.
+            f"{_hb_rgb[2]},{_top_a:.2f});\n}}\n"
+            # GTK3 popups/dialogs share the same single alpha, like GTK4.
             "dialog,\nmessagedialog,\nwindow.dialog,\n"
             "popover,\npopover.background {\n"
             f"  background-color: rgba({_r},{_g},{_b},{_top_a:.2f});\n}}\n")
@@ -2225,21 +2417,20 @@ def main():
         # stopped taking the theme at all. The terminal keeps its
         # opaque palette colours; blur applies to the window chrome
         # (headerbar/popovers) around it instead.
-        # Topbar and everything that opens from it share _top_a (the
-        # old menu curve, 72% at the 50% anchor), so the panel and its
-        # popups read as one blurred system; the slider scales all of
-        # them together. ONE RULE PER SELECTOR: a single comma list is
-        # all-or-nothing in St, and one unsupported selector would
-        # silently drop the whole rule. No backdrop-filter here: St
-        # has no such property (verified in libshell); BMS provides
-        # the Shell blur. .calendar/.datemenu-today-button stay out:
-        # they are inner containers of the date popover, and tinting
-        # them recreates the card frames stock GNOME keeps flat (the
-        # popover surface itself, .datemenu-popover, IS in the list).
+        # Every Shell surface below shares the same _top_a over the
+        # same BMS pipeline -- one blur, one tint, everywhere. ONE RULE
+        # PER SELECTOR: a single comma list is all-or-nothing in St, and
+        # one unsupported selector would silently drop the whole rule.
+        # No backdrop-filter here: St has no such property (verified in
+        # libshell); BMS provides the Shell blur.
+        # .calendar/.datemenu-today-button are in the list too (same
+        # alpha as #panel): the whole date popover, inner calendar
+        # included, gets the identical blurred tint as the topbar.
         _topbar_rules = (
             "#panel", ".popup-menu-content", ".quick-settings",
             ".quick-toggle:not(:checked)", ".quick-toggle-menu",
-            ".datemenu-popover", ".message",
+            ".datemenu-popover", ".datemenu-today-button", ".calendar",
+            ".message",
             ".weather-button", ".world-clocks-button", ".events-button",
             ".modal-dialog", ".app-folder-dialog", "#overviewGroup",
         )
@@ -2253,8 +2444,15 @@ def main():
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
+    if os.path.exists(out_final):
+        if os.path.isdir(out_final) and not os.path.islink(out_final):
+            shutil.rmtree(out_final)
+        else:
+            os.remove(out_final)
+    os.rename(out, out_final)
+
     print("%s -> %s (accent %s%s)" %
-          (values["preset"] or "custom", out, values["accent"],
+          (values["preset"] or "custom", out_final, values["accent"],
            " / " + args.palette if args.palette else ""))
 
 

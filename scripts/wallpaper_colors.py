@@ -295,13 +295,16 @@ def _tinted_base(hue_rgb, dark, tint=0.5):
     """
     h, _l, s = colorsys.rgb_to_hls(*(v / 255 for v in hue_rgb))
     factor = 2.0 * max(0.0, min(1.0, float(tint)))
+    # A (near-)neutral source has no meaningful hue: scale the saturation
+    # down with the source instead of flooring it, so a grey wallpaper
+    # stays grey instead of getting a red tint from hue 0.
     if dark:
-        base_sat = 0.10 if s < 0.08 else min(max(s * 0.45, 0.10), 0.28)
+        base_sat = s * 0.45 if s < 0.08 else min(max(s * 0.45, 0.10), 0.28)
         sat = min(base_sat * factor, 0.56)
         bg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.08, sat))
         fg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.93, min(sat * 0.25, 0.05 * factor)))
     else:
-        base_sat = 0.06 if s < 0.08 else min(max(s * 0.35, 0.08), 0.18)
+        base_sat = s * 0.35 if s < 0.08 else min(max(s * 0.35, 0.08), 0.18)
         sat = min(base_sat * factor, 0.36)
         bg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.965, sat))
         fg = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, 0.13, min(sat * 0.35, 0.06 * factor)))

@@ -42,6 +42,13 @@ def adjust(color, bg, target=7.0):
     bg_rgb = parse_hex(bg) if isinstance(bg, str) else tuple(bg)
     # Pick whichever endpoint actually gives more contrast on this bg
     # (white wins only below relative luminance ~0.179).
+    # Clamp an unreachable target (e.g. 10:1 on a mid-tone bg) to the best
+    # contrast either endpoint can give, so callers never chase a ratio
+    # the background cannot reach; the loop then stops at the best mix.
+    _best = max(contrast((255, 255, 255), bg_rgb),
+                contrast((0, 0, 0), bg_rgb))
+    if target > _best:
+        target = _best
     toward_white = contrast((255, 255, 255), bg_rgb) >= contrast((0, 0, 0), bg_rgb)
     other = (255, 255, 255) if toward_white else (0, 0, 0)
     for step in range(101):
