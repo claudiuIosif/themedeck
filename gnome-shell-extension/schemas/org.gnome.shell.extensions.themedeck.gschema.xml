@@ -34,6 +34,10 @@
       <default>true</default>
       <summary>Theme Firefox</summary>
     </key>
+    <key name="apply-thunderbird" type="b">
+      <default>true</default>
+      <summary>Theme Thunderbird</summary>
+    </key>
     <key name="apply-btop" type="b">
       <default>true</default>
       <summary>Theme btop</summary>
