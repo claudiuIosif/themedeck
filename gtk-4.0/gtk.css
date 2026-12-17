@@ -76,3 +76,62 @@
   --shade-color: @shade_color;
   --scrollbar-outline-color: @scrollbar_outline_color;
 }
+
+/* ThemeDeck palette surfaces (literal, remapped by render.py).
+   @define-color alone does not affect the compiled-in Adwaita/libadwaita
+   stylesheet; these rules sit after it and win the cascade. */
+window, window.background, .background {
+  background-color: #2E3439;
+  color: #BBBBBB;
+}
+label, .label, textview, textview text, entry, .entry,
+list, .list, treeview, .view, viewport, scrolledwindow,
+.frame, frame, notebook, .notebook, .sidebar, sidebar,
+.content-view, .tree-view {
+  background-color: #2E3439;
+  color: #BBBBBB;
+}
+headerbar, headerbar.background, .titlebar, .titlebar.default {
+  background-color: #3A4049;
+  color: #BBBBBB;
+  border-color: #454C55;
+}
+button, .button, togglebutton, .toggle-button, checkbutton,
+radiobutton, combobox, .combo {
+  background-color: #3A4049;
+  color: #BBBBBB;
+  border-color: #454C55;
+}
+button:hover, .button:hover, togglebutton:hover,
+.toggle-button:hover, combobox:hover {
+  background-color: #454C55;
+  color: #BBBBBB;
+}
+button:active, .button:active, button:checked, .button:checked,
+togglebutton:active, .toggle-button:checked {
+  background-color: #4F5761;
+  color: #FFFFFF;
+}
+:selected, entry selection, textview selection, label selection {
+  background-color: #44853A;
+  color: #FFFFFF;
+}
+popover, .popover, menu, .menu, menuitem, tooltip, .tooltip,
+.app-menu, .context-menu, .combo-menu {
+  background-color: #3A4049;
+  color: #BBBBBB;
+}
+.notebook tab, .notebook tab:checked, tab, .tab, .tab:checked {
+  background-color: #2B2F37;
+  color: #BBBBBB;
+}
+.notebook tab:checked, .tab:checked {
+  background-color: #3A4049;
+  color: #FFFFFF;
+}
+progressbar, .progressbar, scale, .scale, trough, .trough {
+  background-color: #454C55;
+}
+progressbar progress, .progressbar progress, scale fill, .scale fill {
+  background-color: #44853A;
+}
