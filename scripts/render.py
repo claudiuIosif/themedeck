@@ -390,8 +390,10 @@ stage {{ color: {_ov_fg}; }}
 #dash .dash-item-container .overview-tile.running .overview-icon {{
   background-color: transparent;
 }}
-.dash-label, #dashtodockContainer .dash-label {{
-  background-color: {surface}; color: {fg}; border-radius: 12px; box-shadow: none;
+.dash-label, .window-caption, .screenshot-ui-tooltip,
+#dashtodockContainer .dash-label {{
+  background-color: {surface} !important; color: {fg} !important;
+  border: none !important; border-radius: 12px; box-shadow: none;
 }}
 """)
 
