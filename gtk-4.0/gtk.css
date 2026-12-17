@@ -100,3 +100,23 @@ headerbar, .titlebar {
 label, .label {
   color: #BBBBBB;
 }
+
+/* Remove the extra headerbar/ToolbarView separator line (ported fix).
+   Only kills shadows/borders - no backgrounds, no widget fills. */
+window headerbar, window.csd headerbar.titlebar, headerbar.titlebar,
+headerbar, window > headerbar, .adw-header-bar, window.ssd headerbar.titlebar {
+  box-shadow: none;
+  border-bottom: none;
+}
+:root {
+  --headerbar-shade-color: transparent;
+  --headerbar-border-color: transparent;
+  --headerbar-darker-shade-color: transparent;
+}
+toolbarview > .top-bar.raised, toolbarview > .bottom-bar.raised,
+toolbarview.undershoot-top > .top-bar,
+toolbarview.undershoot-bottom > .bottom-bar,
+scrolledwindow > undershoot.top, scrolledwindow > undershoot.bottom {
+  background: none;
+  box-shadow: none;
+}
