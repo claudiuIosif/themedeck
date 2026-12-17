@@ -84,11 +84,7 @@ window, window.background, .background {
   background-color: #2E3439;
   color: #BBBBBB;
 }
-label, .label, textview, textview text, entry, .entry,
-list, .list, treeview, .view, viewport, scrolledwindow,
-.frame, frame, notebook, .notebook, .sidebar, sidebar,
-.content-view, .tree-view {
-  background-color: #2E3439;
+label, .label, textview, textview text {
   color: #BBBBBB;
 }
 headerbar, headerbar.background, .titlebar, .titlebar.default {
