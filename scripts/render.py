@@ -319,10 +319,12 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
     rules = []
     rules.append("/* ThemeDeck compat fixes (ported, Adwaita-safe) */")
 
-    # Overview sits on the (darkened) wallpaper in both light and dark
-    # shell modes, so labels there must stay light for readability.
-    # (These are appended after recolor, so literal values stick.)
+    # Overview sits on the wallpaper in both light and dark shell modes.
+    # Keep a dark scrim and light labels so it's readable on any wallpaper.
+    # (Appended after recolor, so literal values stick. Blur rules appended
+    # later override #overviewGroup when blur is enabled.)
     rules.append("""
+#overviewGroup { background-color: rgba(0,0,0,0.32) !important; }
 stage { color: #f6f5f4; }
 .search-section-content { color: #f6f5f4; }
 .grid-search-result .overview-icon,
