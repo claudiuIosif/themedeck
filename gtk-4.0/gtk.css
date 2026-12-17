@@ -102,11 +102,8 @@ entry selection, textview selection, label selection,
   background-color: #44853A;
   color: #FFFFFF;
 }
-popover, .popover, menu, .menu, menuitem, tooltip, .tooltip,
-.app-menu, .context-menu, .combo-menu {
-  background-color: #3A4049;
-  color: #BBBBBB;
-}
+/* Popovers/menus keep libadwaita's own card styling (setting a background
+   here double-boxes the popover and its inner menu). */
 .notebook tab, .notebook tab:checked, tab, .tab, .tab:checked {
   background-color: #2B2F37;
   color: #BBBBBB;
