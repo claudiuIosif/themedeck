@@ -349,7 +349,9 @@ stage {{ color: {_ov_fg}; }}
 """)
 
     # Dash to Dock / dash: match top bar, no permanent icon bg.
-    # Icon labels sit over wallpaper (overview/desktop) so keep them light.
+    # Symbolic dash icons sit on the dash's own background (= bg), so they
+    # must follow the scheme: dark fg in light mode, light in dark mode.
+    _dash_fg = fg if is_light else "#f6f5f4"
     rules.append(f"""
 #dash .dash-background {{ background-color: {bg} !important; }}
 #dashtodockContainer .dash-background {{ background-color: {bg} !important; }}
@@ -360,7 +362,7 @@ stage {{ color: {_ov_fg}; }}
 #dash .dash-item-container .show-apps .overview-icon,
 #dash .dash-item-container .overview-tile .overview-icon,
 #dash .dash-item-container .grid-search-result .overview-icon {{
-  color: #f6f5f4; background-color: transparent; box-shadow: none;
+  color: {_dash_fg}; background-color: transparent; box-shadow: none;
 }}
 #dashtodockContainer .app-well-app:hover .overview-icon,
 #dashtodockContainer .show-apps:hover .overview-icon,
@@ -368,21 +370,21 @@ stage {{ color: {_ov_fg}; }}
 #dash .dash-item-container .show-apps:hover .overview-icon,
 #dash .dash-item-container .overview-tile:hover .overview-icon,
 #dash .dash-item-container .grid-search-result:hover .overview-icon {{
-  color: #f6f5f4; background-color: {hover(bg, 0.07)};
+  color: {_dash_fg}; background-color: {hover(bg, 0.07)};
 }}
 #dashtodockContainer .app-well-app:active .overview-icon,
 #dashtodockContainer .show-apps:active .overview-icon,
 #dash .dash-item-container .show-apps:active .overview-icon,
 #dash .dash-item-container .overview-tile:active .overview-icon,
 #dash .dash-item-container .grid-search-result:active .overview-icon {{
-  color: #f6f5f4; background-color: {active(bg, 0.10)};
+  color: {_dash_fg}; background-color: {active(bg, 0.10)};
 }}
 #dashtodockContainer .app-well-app:focus .overview-icon,
 #dashtodockContainer .show-apps:focus .overview-icon,
 #dash .dash-item-container .show-apps:focus .overview-icon,
 #dash .dash-item-container .overview-tile:focus .overview-icon,
 #dash .dash-item-container .grid-search-result:focus .overview-icon {{
-  color: #f6f5f4; background-color: st-mix(-st-accent-color, {bg}, 12%); box-shadow: inset 0 0 0 2px st-transparentize(-st-accent-color, 0.4);
+  color: {_dash_fg}; background-color: st-mix(-st-accent-color, {bg}, 12%); box-shadow: inset 0 0 0 2px st-transparentize(-st-accent-color, 0.4);
 }}
 #dashtodockContainer .app-well-app.running .overview-icon,
 #dash .dash-item-container .overview-tile.running .overview-icon {{
