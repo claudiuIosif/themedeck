@@ -468,17 +468,13 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 }}
 """)
 
-    # Quick-settings slider icon buttons (volume/brightness) must use the
-    # same raised surface as the panel, not Adwaita's baked-in accent blue.
+    # Quick-settings slider icons (volume/brightness) stay stock: no
+    # background circle, no accent fill, just the symbolic icon.
     rules.append(f"""
 .quick-slider .icon-button, .quick-slider .slider-bin {{
-  background-color: {surface};
+  background-color: transparent;
   color: {fg};
   box-shadow: none;
-}}
-.quick-slider .icon-button:hover, .quick-slider .slider-bin:hover {{
-  background-color: {hover(surface, 0.07)};
-  color: {fg};
 }}
 """)
 
