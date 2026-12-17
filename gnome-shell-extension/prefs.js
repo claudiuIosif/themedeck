@@ -66,6 +66,7 @@ const COMPONENTS = [
     ['apply-opencode', 'OpenCode CLI', 'CLI theme and cli.json theme selection.'],
     ['apply-opencode-desktop', 'OpenCode Desktop', 'Desktop app theme plugin.'],
     ['apply-firefox', 'Firefox', 'userChrome.css / color.css in every profile.'],
+    ['apply-thunderbird', 'Thunderbird', 'userChrome.css / color.css in every profile.'],
     ['apply-btop', 'btop', 'btop theme file and color_theme setting.'],
     ['apply-vscode', 'VS Code', 'Workbench colors in settings.json.'],
     ['apply-qbittorrent', 'qBittorrent', 'Custom UI theme and stylesheet.'],

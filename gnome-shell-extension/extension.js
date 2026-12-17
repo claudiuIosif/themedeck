@@ -88,6 +88,7 @@ const COMPONENTS = [
     ['apply-opencode', 'OpenCode CLI'],
     ['apply-opencode-desktop', 'OpenCode Desktop'],
     ['apply-firefox', 'Firefox'],
+    ['apply-thunderbird', 'Thunderbird'],
     ['apply-btop', 'btop'],
     ['apply-vscode', 'VS Code'],
     ['apply-qbittorrent', 'qBittorrent'],

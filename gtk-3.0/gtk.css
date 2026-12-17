@@ -38,3 +38,69 @@
 @define-color error_bg_color #c01c28;
 @define-color error_fg_color #ffffff;
 @define-color error_color #ff7b63;
+
+/* ThemeDeck palette surfaces.
+   Named-colour (@define-color) overrides do not affect the imported Adwaita
+   stylesheet because its colour references are resolved when it is parsed.
+   These literal rules (remapped by render.py) sit after the import and win
+   the cascade, so GTK3 apps actually show the palette. */
+window, window.background, window.background.csd, .background {
+  background-color: #2E3439;
+  color: #BBBBBB;
+}
+label, .label {
+  color: #BBBBBB;
+}
+.view, textview, treeview, iconview, list, .list, scrolledwindow, viewport,
+.frame, frame, notebook, .notebook, entry, .entry, .sidebar, sidebar,
+.content-view, .tree-view {
+  background-color: #2E3439;
+  color: #BBBBBB;
+}
+headerbar, headerbar.background, .titlebar, .titlebar.default,
+headerbar:backdrop, .titlebar:backdrop {
+  background-color: #3A4049;
+  color: #BBBBBB;
+  border-color: #454C55;
+}
+button, .button, button.flat, .button.flat, .toggle-button,
+.checkbutton, .radiobutton, .combo, combobox {
+  background-color: #3A4049;
+  color: #BBBBBB;
+  border-color: #454C55;
+}
+button:hover, .button:hover, button.flat:hover, .button.flat:hover,
+.toggle-button:hover, combobox:hover {
+  background-color: #454C55;
+  color: #BBBBBB;
+}
+button:active, .button:active, button:checked, .button:checked,
+.toggle-button:active, .toggle-button:checked {
+  background-color: #4F5761;
+  color: #FFFFFF;
+}
+entry selection, textview selection, label selection, .selection,
+:selected {
+  background-color: #44853A;
+  color: #FFFFFF;
+}
+popover, .popover, menu, .menu, .menuitem, tooltip, .tooltip,
+.tooltip-window, .app-menu, .context-menu, .combo-menu {
+  background-color: #3A4049;
+  color: #BBBBBB;
+}
+.notebook tab, .notebook tab:checked, tab, .tab, .tab:checked {
+  background-color: #2B2F37;
+  color: #BBBBBB;
+}
+.notebook tab:checked, .tab:checked {
+  background-color: #3A4049;
+  color: #FFFFFF;
+}
+progressbar, .progressbar, scale, .scale, trough, .trough {
+  background-color: #454C55;
+}
+progressbar progress, .progressbar progress, scale fill, .scale fill,
+.progress, progress {
+  background-color: #44853A;
+}
