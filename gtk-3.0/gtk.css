@@ -80,8 +80,12 @@ button:active, .button:active, button:checked, .button:checked,
   color: #FFFFFF;
 }
 entry selection, textview selection, label selection, .selection,
-:selected {
+:selected, treeview.view:selected, treeview:selected, row:selected,
+list row:selected, .view:selected {
   background-color: #44853A;
+  color: #FFFFFF;
+}
+label:insensitive, .dim-label {
   color: #FFFFFF;
 }
 popover, .popover, menu, .menu, .menuitem, tooltip, .tooltip,
