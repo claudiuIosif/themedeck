@@ -321,10 +321,9 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 
     # Dash to Dock / dash: match top bar, no permanent icon bg.
     rules.append(f"""
-#dashtodockContainer .dash-background,
-#dashtodockContainer #dash .dash-background,
-#overview #dash .dash-background,
 #dash .dash-background {{ background-color: {bg} !important; }}
+#dashtodockContainer .dash-background {{ background-color: {bg} !important; }}
+#dashtodockContainer #dash .dash-background {{ background-color: {bg} !important; }}
 #dashtodockContainer .app-well-app .overview-icon,
 #dashtodockContainer .show-apps .overview-icon,
 #dashtodockContainer .dash-item-container .overview-tile .overview-icon,
