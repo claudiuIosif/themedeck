@@ -2669,9 +2669,22 @@ export default class ThemeDeckExtension extends Extension {
             this._safeInsert(menu._themeWrapper, this._blurRowActor, 1);
         }
 
-        // "Static app blur" (a BMS implementation detail) now lives only in
-        // Preferences: the panel menu keeps the three controls people flip
-        // daily. Group separators do the visual grouping instead.
+        // Static app blur (BMS) - same key as Preferences. Shown while Blur is on.
+        if (this._prefs?.settings_schema.has_key('application-blur-static')) {
+            this._staticBlurSwitch = new PopupMenu.PopupSwitchMenuItem(
+                _('Static app blur'),
+                prefBool(this._prefs, 'application-blur-static', false),
+                { style_class: 'themedeck-blur-switch' });
+            this._staticBlurSwitch.connect('toggled', (_item, on) => {
+                prefSetBool(this._prefs, 'application-blur-static', on);
+            });
+            const staticActor = this._staticBlurSwitch.actor;
+            safeRemoveFromParent(staticActor);
+            try { staticActor.style = 'margin: 0 6px;'; } catch (e) { /* fresh */ }
+            this._safeInsert(menu._themeWrapper, staticActor, 1);
+        }
+
+        // Group separators do the visual grouping.
         const makeSeparator = () => {
             const sep = new St.Bin({
                 x_expand: true,
@@ -2773,6 +2786,7 @@ export default class ThemeDeckExtension extends Extension {
                 switchActor, this._accentFwSwitch?.actor, this._tintRowActor,
                 sepAccent, this._accentRowActor, sepBlur,
                 this._blurSwitch?.actor, this._blurRowActor,
+                this._staticBlurSwitch?.actor,
                 sepSearch, searchBox]
                 .filter(Boolean);
             reorder.reverse().forEach(actor =>
@@ -2782,7 +2796,7 @@ export default class ThemeDeckExtension extends Extension {
             // inserted (no wrapper). Re-add them to the plain menu, in
             // reverse order so the final top-to-bottom order is kept.
             for (const row of [sepSearch, searchBox, this._blurRowActor,
-                               this._blurSwitch, sepBlur, this._accentRowActor,
+                               this._staticBlurSwitch, this._blurSwitch, sepBlur, this._accentRowActor,
                                sepAccent, this._tintRowActor, this._accentFwSwitch,
                                this._wallpaperSwitch, sepWallpaper,
                                this._settingsRowActor])
@@ -3153,6 +3167,14 @@ export default class ThemeDeckExtension extends Extension {
                     this._blurSliderPct.text = Math.round(v * 100) + '%';
                 } catch (e) {
                     this._blurSliderPct = null;
+                }
+            }
+            if (this._staticBlurSwitch) {
+                try {
+                    this._staticBlurSwitch.actor.visible = on;
+                    this._staticBlurSwitch.actor.reactive = on;
+                } catch (e) {
+                    this._staticBlurSwitch = null;
                 }
             }
             if (this._blurRowActor) {
