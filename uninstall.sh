@@ -140,7 +140,7 @@ path_matches_only() {
     *,shell,*)   [[ "$p" == "$THEME_DIR" || "$p" == *"/themes/"*"/gnome-shell/"* || "$p" == *"/themes/"*"/index.theme" ]] && return 0 ;;
   esac
   case ",$ONLY," in
-    *,gtk,*)     [[ "$p" == "$THEME_DIR" || "$p" == *"/gtk-4.0/"* || "$p" == *"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-4.0/"* ]] && return 0 ;;
+    *,gtk,*)     [[ "$p" == "$THEME_DIR" || "$p" == *"/gtk-4.0/"* || "$p" == *"/gtk-3.0/"* || "$p" == *"/gtk-2.0/"* || "$p" == *"/themes/"*"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-4.0/"* || "$p" == *"/themes/"*"/gtk-2.0/"* ]] && return 0 ;;
   esac
   case ",$ONLY," in
     *,icons,*)   [[ "$p" == *"/icons/"* ]] && return 0 ;;
@@ -245,7 +245,7 @@ if [[ -f "$MANIFEST" ]]; then
       if [[ $_shellSel -ne $_gtkSel ]]; then
         _faces=()
         [[ $_shellSel -eq 1 ]] && _faces+=(gnome-shell)
-        [[ $_gtkSel -eq 1 ]] && _faces+=(gtk-3.0 gtk-4.0)
+        [[ $_gtkSel -eq 1 ]] && _faces+=(gtk-3.0 gtk-4.0 gtk-2.0)
         if [[ -n "$bak" && ! -e "$bak" && ! -L "$bak" ]]; then
           printf '[!] Backup missing for %s; keeping current files\n' "$orig" >&2
         else
@@ -303,7 +303,7 @@ for f in "$THEME_DIR" "$ICON_DIR" \
       rm -rf "$f/gnome-shell"
     elif [[ "$f" == "$THEME_DIR" && -n "$ONLY" && \
           ",$ONLY," == *,gtk,* && ",$ONLY," != *,shell,* ]]; then
-      rm -rf "$f/gtk-3.0" "$f/gtk-4.0"
+      rm -rf "$f/gtk-3.0" "$f/gtk-4.0" "$f/gtk-2.0"
     else
       rm -rf "$f"
     fi

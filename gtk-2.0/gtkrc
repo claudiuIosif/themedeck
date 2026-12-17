@@ -1,0 +1,58 @@
+# ThemeDeck GTK2 theme - palette colours, rendered by scripts/render.py.
+# Self-contained (does not include a system theme), so it works on Debian
+# where the Adwaita GTK2 theme is not installed by default.
+style "themedeck-default" {
+  bg[NORMAL]        = "#2E3439"
+  fg[NORMAL]        = "#BBBBBB"
+  base[NORMAL]      = "#21252B"
+  text[NORMAL]      = "#BBBBBB"
+  bg[PRELIGHT]      = "#3A4049"
+  fg[PRELIGHT]      = "#BBBBBB"
+  bg[SELECTED]      = "#44853A"
+  fg[SELECTED]      = "#FFFFFF"
+  base[SELECTED]    = "#44853A"
+  text[SELECTED]    = "#FFFFFF"
+  bg[ACTIVE]        = "#454C55"
+  fg[ACTIVE]        = "#FFFFFF"
+  base[ACTIVE]      = "#3A4049"
+  text[ACTIVE]      = "#BBBBBB"
+  bg[INSENSITIVE]   = "#2E3439"
+  fg[INSENSITIVE]   = "#7F8C8D"
+  base[INSENSITIVE] = "#2E3439"
+  text[INSENSITIVE] = "#7F8C8D"
+}
+
+style "themedeck-tree" {
+  base[NORMAL]      = "#21252B"
+  text[NORMAL]      = "#BBBBBB"
+  base[SELECTED]    = "#44853A"
+  text[SELECTED]    = "#FFFFFF"
+  bg[NORMAL]        = "#2E3439"
+  fg[NORMAL]        = "#BBBBBB"
+}
+
+style "themedeck-menu" {
+  bg[NORMAL]        = "#3A4049"
+  fg[NORMAL]        = "#BBBBBB"
+  bg[SELECTED]      = "#44853A"
+  fg[SELECTED]      = "#FFFFFF"
+  bg[INSENSITIVE]   = "#2E3439"
+  fg[INSENSITIVE]   = "#7F8C8D"
+}
+
+style "themedeck-entry" {
+  base[NORMAL]      = "#21252B"
+  text[NORMAL]      = "#BBBBBB"
+  base[SELECTED]    = "#44853A"
+  text[SELECTED]    = "#FFFFFF"
+}
+
+widget_class "*"                 style "themedeck-default"
+class "GtkWidget"                style "themedeck-default"
+class "GtkTreeView"              style "themedeck-tree"
+class "GtkTreeView*"             style "themedeck-tree"
+widget_class "*GtkTreeView*"     style "themedeck-tree"
+class "GtkMenu"                  style "themedeck-menu"
+class "GtkMenuItem"              style "themedeck-menu"
+class "GtkEntry"                 style "themedeck-entry"
+widget_class "*GtkEntry*"        style "themedeck-entry"

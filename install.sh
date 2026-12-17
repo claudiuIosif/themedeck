@@ -1260,7 +1260,7 @@ if component_enabled shell && [[ ! -f "$STAGE/theme/gnome-shell/gnome-shell.css"
   warn "render output missing: theme/gnome-shell/gnome-shell.css"; _stage_ok=0
 fi
 if component_enabled gtk; then
-  for _need in theme/gtk-3.0 gtk-3.0/gtk.css; do
+  for _need in theme/gtk-3.0 gtk-3.0/gtk.css gtk-2.0/gtkrc; do
     [[ -e "$STAGE/$_need" ]] || { warn "render output missing: $_need"; _stage_ok=0; }
   done
 fi
@@ -1372,6 +1372,7 @@ if component_enabled shell || component_enabled gtk; then
   if [[ $_theme_current -eq 1 ]] && component_enabled gtk; then
     diff -qr "$STAGE/theme/gtk-3.0" "$THEME_DIR/gtk-3.0" >/dev/null 2>&1 || _theme_current=0
     cmp -s "$STAGE/gtk-4.0/gtk.css" "$THEME_DIR/gtk-4.0/gtk.css" 2>/dev/null || _theme_current=0
+    cmp -s "$STAGE/gtk-2.0/gtkrc" "$THEME_DIR/gtk-2.0/gtkrc" 2>/dev/null || _theme_current=0
   fi
   if [[ $_theme_current -eq 1 && -d "$THEME_DIR" ]]; then
     log "2/16  GNOME Shell + GTK3 theme ($THEME) - already up to date"
@@ -1397,6 +1398,8 @@ if component_enabled shell || component_enabled gtk; then
       # falls back to the default Adwaita grey gradient.
       mkdir -p "$THEME_DIR/gtk-4.0"
       cp -a "$STAGE/gtk-4.0/gtk.css" "$THEME_DIR/gtk-4.0/gtk.css"
+      mkdir -p "$THEME_DIR/gtk-2.0"
+      cp -a "$STAGE/gtk-2.0/gtkrc" "$THEME_DIR/gtk-2.0/gtkrc"
     fi
     # index.theme belongs to the metatheme as a whole: refresh it whenever
     # either face is applied.
@@ -1433,6 +1436,16 @@ if component_enabled gtk; then
     backup "$HOME/.config/gtk-3.0/gtk.css"
     cp -a "$STAGE/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"
   fi
+  # GTK2 apps (old Debian/RHEL-era apps) read ~/.gtkrc-2.0, not gsettings.
+  _gtkrc2="gtk-theme-name=\"$THEME\"\n"
+  if [[ ! -f "$HOME/.gtkrc-2.0" ]] || \
+     ! grep -qF "gtk-theme-name=\"$THEME\"" "$HOME/.gtkrc-2.0"; then
+    CHANGED=1
+    _GTK_CSS_CHANGED=1
+    backup "$HOME/.gtkrc-2.0"
+    printf '%b' "$_gtkrc2" > "$HOME/.gtkrc-2.0"
+  fi
+  unset _gtkrc2
 
 else
   log "3/16  GTK4 / GTK3 CSS - skipped"

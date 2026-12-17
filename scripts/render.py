@@ -2342,6 +2342,7 @@ def main():
     place("theme/gtk-3.0/gtk.css", os.path.join(out, "theme/gtk-3.0/gtk.css"))
     place("gtk-4.0/gtk.css", os.path.join(out, "gtk-4.0/gtk.css"))
     place("gtk-3.0/gtk.css", os.path.join(out, "gtk-3.0/gtk.css"))
+    place("gtk-2.0/gtkrc", os.path.join(out, "gtk-2.0/gtkrc"))
 
     # Icons (recolor every SVG, keep the @2x symlinks)
     icon_src = os.path.join(ROOT, "icons/Papirus-ThemeDeck")

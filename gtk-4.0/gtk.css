@@ -96,23 +96,13 @@ headerbar, headerbar.background, .titlebar, .titlebar.default {
   color: #BBBBBB;
   border-color: #454C55;
 }
-button, .button, togglebutton, .toggle-button, checkbutton,
+.button, togglebutton, .toggle-button, checkbutton,
 radiobutton, combobox, .combo {
-  background-color: #3A4049;
   color: #BBBBBB;
   border-color: #454C55;
 }
-button:hover, .button:hover, togglebutton:hover,
-.toggle-button:hover, combobox:hover {
-  background-color: #454C55;
-  color: #BBBBBB;
-}
-button:active, .button:active, button:checked, .button:checked,
-togglebutton:active, .toggle-button:checked {
-  background-color: #4F5761;
-  color: #FFFFFF;
-}
-:selected, entry selection, textview selection, label selection {
+entry selection, textview selection, label selection,
+.view:selected, row:selected, list row:selected {
   background-color: #44853A;
   color: #FFFFFF;
 }
@@ -134,4 +124,71 @@ progressbar, .progressbar, scale, .scale, trough, .trough {
 }
 progressbar progress, .progressbar progress, scale fill, .scale fill {
   background-color: #44853A;
+}
+
+/* ---- Ported pre-migration fixes (legacy GTK names / libadwaita) ---- */
+/* Chromium/Brave query these legacy GTK colour names from the GTK4 theme. */
+@define-color theme_bg_color #1E2229;
+@define-color theme_fg_color #BBBBBB;
+@define-color theme_text_color #BBBBBB;
+@define-color theme_base_color #21252B;
+@define-color theme_selected_bg_color #44853A;
+@define-color theme_selected_fg_color #FFFFFF;
+@define-color borders shade(#1E2229, 0.7);
+@define-color insensitive_fg_color alpha(#BBBBBB, 0.55);
+@define-color insensitive_bg_color shade(#1E2229, 1.25);
+@define-color insensitive_base_color shade(#21252B, 1.15);
+@define-color menu_color #21252B;
+@define-color link_color #1D99F3;
+
+:root {
+  --window-bg-color: @window_bg_color;
+  --view-bg-color: @view_bg_color;
+  --headerbar-bg-color: @headerbar_bg_color;
+  --sidebar-bg-color: @headerbar_bg_color;
+  --secondary-sidebar-bg-color: @headerbar_bg_color;
+  --headerbar-backdrop-color: @headerbar_backdrop_color;
+  --sidebar-backdrop-color: @headerbar_backdrop_color;
+  --secondary-sidebar-backdrop-color: @headerbar_backdrop_color;
+  --headerbar-shade-color: transparent;
+  --headerbar-border-color: transparent;
+  --headerbar-darker-shade-color: transparent;
+}
+
+/* No separator band under headerbars / toolbarviews. */
+window headerbar, window.csd headerbar.titlebar, headerbar.titlebar {
+  box-shadow: none;
+  border-bottom: none;
+}
+toolbarview > .top-bar.raised, toolbarview > .bottom-bar.raised,
+toolbarview.undershoot-top > .top-bar,
+toolbarview.undershoot-bottom > .bottom-bar,
+scrolledwindow > undershoot.top, scrolledwindow > undershoot.bottom {
+  background: none;
+  box-shadow: none;
+}
+decoration { border-color: transparent; }
+
+/* Libadwaita surfaces by specific selector. */
+.adw-preferences-page, window.background, window.background.csd,
+window.background.solid-csd, window.adw-window, .adw-window,
+.adw-preferences-window { color: #BBBBBB; }
+headerbar, window > headerbar, .adw-header-bar,
+.navigation-sidebar, window > .navigation-sidebar {
+  background-color: #3A4049;
+  color: #FFFFFF;
+  box-shadow: none;
+  background-image: none;
+}
+
+/* Headerbar buttons stay transparent (after the generic button fill). */
+headerbar button, .titlebar button, button.flat, button.titlebutton {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+headerbar button:hover, .titlebar button:hover,
+button.flat:hover, button.titlebutton:hover {
+  background-color: #454C55;
 }

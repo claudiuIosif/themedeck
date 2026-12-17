@@ -104,3 +104,49 @@ progressbar progress, .progressbar progress, scale fill, .scale fill,
 .progress, progress {
   background-color: #44853A;
 }
+
+/* ---- Ported pre-migration fixes (Adwaita literals / Disks / buttons) ---- */
+headerbar, .titlebar, headerbar.background { background-image: none; }
+list, treeview.view, .view {
+  background-color: #21252B;
+  background-image: none;
+}
+/* GNOME Disks names its widgets; ID selectors are needed. */
+#disks-side-headerbar, #disks-main-headerbar,
+#disks-window headerbar, #disks-window .titlebar {
+  background-color: #3A4049;
+  background-image: none;
+  box-shadow: none;
+  color: #FFFFFF;
+}
+#device-tree-treeview, #device-tree-treeview.view,
+#device-tree-treeview > viewport, #device-tree-scrolledwindow,
+#device-tree-scrolledwindow > viewport, #main-leaflet > box:first-child {
+  background-color: #2E3439;
+  background-image: none;
+  color: #BBBBBB;
+}
+.gnome-disk-utility-grid.gnome-disk-utility-grid,
+#devtab-grid-toolbar, .inline-toolbar {
+  background-color: #454C55;
+  background-image: none;
+}
+/* Headerbar buttons stay transparent (without .flat in many apps). */
+window.csd headerbar button, headerbar button, .titlebar button {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+window.csd headerbar button:hover, headerbar button:hover, .titlebar button:hover {
+  background-color: #454C55;
+}
+button.flat, button.titlebutton {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+button.flat:hover, button.titlebutton:hover {
+  background-color: #454C55;
+}
