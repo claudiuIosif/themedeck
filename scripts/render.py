@@ -1068,25 +1068,26 @@ def recolor_tree(out_dir, mapping, accent_fg=None):
               '.bmp', '.tiff', '.tif', '.pdf', '.zip', '.gz', '.xz', '.bz2',
               '.7z', '.ttf', '.otf', '.woff', '.woff2', '.eot', '.mp3', '.mp4',
               '.wav', '.ogg')
-    for folder, _dirs, files in os.walk(out_dir):
+    _oc_themes = os.path.join('opencode', 'themes') + os.sep
+    for folder, dirs, files in os.walk(out_dir):
+        # Per-directory checks: the icon overlay is ~7k files that would
+        # otherwise each pay a relpath round-trip just to be skipped.
+        folder_rel = os.path.relpath(folder, out_dir)
+        if folder_rel == 'icons' or folder_rel.startswith('icons' + os.sep):
+            dirs[:] = []
+            continue
+        # Generated OpenCode themes are already final (render_opencode built
+        # their ramps from this accent/palette): running the canonical
+        # mappings over them collapses raised surfaces onto the background,
+        # flattening the whole theme.
+        if folder_rel == _oc_themes.rstrip(os.sep) or \
+                folder_rel.startswith(_oc_themes):
+            continue
         for name in files:
             if name in skip or name.endswith('.palette') or \
                     name.lower().endswith(binary):
                 continue
             path = os.path.join(folder, name)
-            # The generated icon theme manages its own colours (only folder
-            # icons are tinted, inside generate_icon_theme_from_system).
-            # Running the palette replacements over it used to recolour
-            # printers, mimetypes and other non-folder icons as a side effect.
-            if os.path.relpath(path, out_dir).startswith('icons' + os.sep):
-                continue
-            # Generated OpenCode themes are already final (render_opencode
-            # built their ramps from this accent/palette): running the
-            # canonical mappings over them collapses raised surfaces onto
-            # the background, flattening the whole theme.
-            _rel = os.path.relpath(path, out_dir)
-            if _rel.startswith(os.path.join('opencode', 'themes') + os.sep):
-                continue
             if os.path.islink(path):
                 continue
             try:
@@ -1496,6 +1497,13 @@ def _walk_follow(base, only_dirs=None):
     that can actually contain folder icons - without their file lists,
     colours, or the resulting overlay changing at all.
     """
+    # The same physical directory is reached through many alias paths
+    # (symlinked size dirs); scanning it once per inode instead of once per
+    # path turns tens of thousands of scandir/is_dir syscalls into a few
+    # hundred. The pruning decision depends on depth, so it is part of the
+    # cache key.
+    scan_cache = {}
+
     def rec(folder, ancestors, depth):
         try:
             st = os.stat(folder)
@@ -1505,26 +1513,32 @@ def _walk_follow(base, only_dirs=None):
         if key in ancestors:
             return
         ancestors = ancestors | {key}
-        try:
-            entries = list(os.scandir(folder))
-        except OSError:
-            return
-        files = []
-        dirs = []
-        for entry in entries:
+        prune = only_dirs is not None and depth >= 1
+        cache_key = (key, prune)
+        cached = scan_cache.get(cache_key)
+        if cached is None:
             try:
-                if entry.is_dir(follow_symlinks=True):
-                    if only_dirs is not None and depth >= 1 \
-                            and entry.name not in only_dirs:
-                        continue
-                    dirs.append(entry.path)
-                elif entry.is_file(follow_symlinks=True):
-                    files.append(entry.name)
+                entries = list(os.scandir(folder))
             except OSError:
-                continue
+                return
+            files = []
+            dirs = []
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=True):
+                        if prune and entry.name not in only_dirs:
+                            continue
+                        dirs.append(entry.name)
+                    elif entry.is_file(follow_symlinks=True):
+                        files.append(entry.name)
+                except OSError:
+                    continue
+            cached = (files, dirs)
+            scan_cache[cache_key] = cached
+        files, dirs = cached
         yield folder, files
-        for d in dirs:
-            yield from rec(d, ancestors, depth + 1)
+        for name in dirs:
+            yield from rec(os.path.join(folder, name), ancestors, depth + 1)
 
     yield from rec(base, frozenset(), 0)
 
@@ -1576,24 +1590,35 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     # folder-videos, ...). Recolour all of them except the deliberate colour
     # variants (folder-blue, folder-red-projects, ...), which keep the colour
     # the user picked.
-    _color_words = (
+    _color_words = frozenset((
         "blue", "red", "green", "yellow", "orange", "pink", "purple", "black",
         "white", "brown", "gray", "grey", "cyan", "magenta", "teal", "lime",
         "silver", "gold", "indigo", "violet", "crimson", "navy", "maroon",
         "olive", "aqua", "fuchsia", "beige", "ivory", "coral", "salmon",
         "khaki", "lavender", "turquoise", "azure", "scarlet", "amber",
         "carmine", "deeporange", "darkcyan", "bluegrey",
-    )
+    ))
+    # The same file names repeat for every size dir and every symlink alias
+    # (tens of thousands of calls for a few hundred unique names), so the
+    # verdict is memoised.
+    _folder_name_cache = {}
 
     def _is_folder_name(name, stem):
+        cached = _folder_name_cache.get(name)
+        if cached is not None:
+            return cached
         if name in folder_icons or name == "inode-directory.svg" or stem in (
                 "inode-directory", "folder-bookmarks"):
-            return True
-        if not name.startswith("folder-"):
-            return False
-        suffix = stem[len("folder-"):]
-        return not any(suffix == c or suffix.startswith(c + "-")
-                       for c in _color_words)
+            result = True
+        elif not name.startswith("folder-"):
+            result = False
+        else:
+            # "folder-blue-projects" is a deliberate colour variant and is
+            # kept; the check is just the first suffix token in the set.
+            suffix = stem[len("folder-"):]
+            result = suffix.split("-", 1)[0] not in _color_words
+        _folder_name_cache[name] = result
+        return result
 
     # Pass 1: collect every folder SVG (through symlinked size dirs, which
     # is where Papirus keeps most of them) for colour sampling, plus the
@@ -1601,6 +1626,13 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     # dirs repeat the same physical files many times over (7104 entries
     # collapse to ~2.7k unique texts on Papirus-Dark), so each inode is
     # read once and duplicate texts share the recoloured result below.
+    _base_prefix = base.rstrip(os.sep) + os.sep
+
+    def _rel(p):
+        if p.startswith(_base_prefix):
+            return p[len(_base_prefix):]
+        return os.path.relpath(p, base)
+
     svg_entries = []
     png_entries = []
     _text_by_inode = {}
@@ -1610,7 +1642,7 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
             if name.endswith(".png"):
                 if in_places and _is_folder_name(name, name[:-4]):
                     src = os.path.join(folder, name)
-                    png_entries.append((os.path.relpath(src, base), src))
+                    png_entries.append((_rel(src), src))
                 continue
             if not name.endswith(".svg") or not _is_folder_name(name, name[:-4]):
                 continue
@@ -1628,7 +1660,7 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
                     continue
                 if inode:
                     _text_by_inode[inode] = text
-            svg_entries.append((os.path.relpath(src, base), text))
+            svg_entries.append((_rel(src), text))
 
     recolor = _accent_pairs_from_texts(
         list(dict.fromkeys(t for _r, t in svg_entries)), accent_hex)
