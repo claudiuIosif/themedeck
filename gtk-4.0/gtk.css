@@ -184,7 +184,4 @@ headerbar button, .titlebar button, button.flat, button.titlebutton {
   border-color: transparent;
   box-shadow: none;
 }
-headerbar button:hover, .titlebar button:hover,
-button.flat:hover, button.titlebutton:hover {
-  background-color: #454C55;
-}
+/* No custom hover fill: keep libadwaita's stock subtle circular hover. */
