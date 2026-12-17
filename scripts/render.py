@@ -271,6 +271,10 @@ def palette_replacements(term, accent, protect_accent=False):
         "#B2B2B4": raised(0.72),
         "#9B9B9D": raised(0.64),
         "#FAFAFB": to_hex(fg) if light else to_hex(colors[15]),
+        # Overview search-result descriptions sit directly on the wallpaper;
+        # Adwaita's #afafb1 is unreadable on light wallpapers. Use a tone
+        # between fg and bg so it stays legible in both schemes.
+        "#AFAFB1": to_hex(mix(fg, bg, 0.40)),
     }
     if protect_accent:
         # An explicit accent from Settings must not be rewritten by the
@@ -2399,12 +2403,11 @@ def main():
         # defaults to light (default = prefer-light).
         is_light = resolved_dark() is not True
     elif resolved_dark() is None:
-        # Unresolved 'default' (no portal answer): follow the palette
-        # face load_ptyxis_palette() actually picked (its palette-tone
-        # fallback). Forcing light here rendered the light pipeline over
-        # a dark face for dual-scheme palettes.
-        is_light = (luminance(parse_hex(term["Background"])) > 0.5
-                    if term and term.get("Background") else False)
+        # Unresolved 'default' (no portal answer): GNOME's default is
+        # prefer-light, and the extension's isLightMode() defaults light
+        # too. A dark bundled palette (e.g. Aci) must not force the whole
+        # desktop into dark mode when the user picked white mode.
+        is_light = True
 
     recolor_term = term
     if term:

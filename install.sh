@@ -103,7 +103,10 @@ resolve_scheme() {
     1|prefer-light) printf 'prefer-light' ;;
     *) case "$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null | tr -d "'")" in
          *[Dd]ark*) printf 'prefer-dark' ;;
-         *) printf '%s' "$s" ;;
+         # Unresolved 'default': GNOME's default is light. Returning an
+         # explicit prefer-light keeps a dark palette from forcing the
+         # desktop into dark mode when the user is in white mode.
+         *) printf 'prefer-light' ;;
        esac ;;
   esac
 }
