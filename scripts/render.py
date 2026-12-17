@@ -327,7 +327,7 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
     _ov_r, _ov_g, _ov_b = parse_hex(bg)
     _ov_bg = f"rgba({_ov_r},{_ov_g},{_ov_b},0.72) !important"
     _ov_fg = fg if is_light else "#f6f5f4"
-    _ov_desc = muted
+    _ov_desc = fg if is_light else "rgba(246,245,244,0.72)"
     rules.append(f"""
 #overviewGroup {{ background-color: {_ov_bg}; }}
 stage {{ color: {_ov_fg}; }}
@@ -520,6 +520,24 @@ stage {{ color: {_ov_fg}; }}
   box-shadow: none !important;
   background-color: transparent !important;
   background-image: none !important;
+}}
+""")
+
+    # Window close buttons: Adwaita bakes a near-black circle. Use the
+    # palette surface so they follow the scheme (light on light theme).
+    rules.append(f"""
+.window-close, .screenshot-ui-close-button {{
+  background-color: {surface} !important;
+  color: {fg} !important;
+  box-shadow: none;
+}}
+.window-close:hover, .screenshot-ui-close-button:hover {{
+  background-color: {hover(surface, 0.07)} !important;
+  color: {fg} !important;
+}}
+.window-close:active, .screenshot-ui-close-button:active {{
+  background-color: {active(surface, 0.10)} !important;
+  color: {fg} !important;
 }}
 """)
 
