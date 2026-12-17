@@ -338,7 +338,6 @@ stage {{ color: {_ov_fg}; }}
 .app-folder .overview-icon,
 .list-search-result,
 .list-search-result .list-search-result-title,
-.list-search-result .list-search-result-description,
 .search-provider-icon,
 .search-provider-icon .list-search-provider-content,
 .search-provider-icon .list-search-provider-details {{
