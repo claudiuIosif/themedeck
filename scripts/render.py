@@ -393,7 +393,7 @@ stage {{ color: {_ov_fg}; }}
 .dash-label, .window-caption, .screenshot-ui-tooltip,
 #dashtodockContainer .dash-label {{
   background-color: {surface} !important; color: {fg} !important;
-  border: none !important; border-radius: 12px; box-shadow: none;
+  border: none !important; border-radius: 999px; box-shadow: none;
 }}
 """)
 
