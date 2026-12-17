@@ -319,14 +319,18 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
     rules = []
     rules.append("/* ThemeDeck compat fixes (ported, Adwaita-safe) */")
 
-    # Overview sits on the wallpaper in both light and dark shell modes.
-    # Keep a dark scrim and light labels so it's readable on any wallpaper.
-    # (Appended after recolor, so literal values stick. Blur rules appended
-    # later override #overviewGroup when blur is enabled.)
-    rules.append("""
-#overviewGroup { background-color: rgba(0,0,0,0.32) !important; }
-stage { color: #f6f5f4; }
-.search-section-content { color: #f6f5f4; }
+    # Overview sits on the wallpaper. No veil: transparent background in
+    # light mode so text stays dark/readable; dark scrim in dark mode so
+    # labels stay light/readable. Text colour follows the scheme instead of
+    # being forced light like before (which caused the "white veil + white
+    # text" look on light wallpapers).
+    _ov_bg = "transparent !important" if is_light else "rgba(0,0,0,0.32) !important"
+    _ov_fg = "#222226" if is_light else "#f6f5f4"
+    _ov_desc = "rgba(34,34,38,0.72)" if is_light else "rgba(246,245,244,0.72)"
+    rules.append(f"""
+#overviewGroup {{ background-color: {_ov_bg}; }}
+stage {{ color: {_ov_fg}; }}
+.search-section-content {{ color: {_ov_fg}; }}
 .grid-search-result .overview-icon,
 .grid-search-result,
 .overview-tile .overview-icon,
@@ -336,12 +340,12 @@ stage { color: #f6f5f4; }
 .list-search-result .list-search-result-description,
 .search-provider-icon,
 .search-provider-icon .list-search-provider-content,
-.search-provider-icon .list-search-provider-details {
-  color: #f6f5f4;
-}
-.list-search-result .list-search-result-description {
-  color: rgba(246,245,244,0.72);
-}
+.search-provider-icon .list-search-provider-details {{
+  color: {_ov_fg};
+}}
+.list-search-result .list-search-result-description {{
+  color: {_ov_desc};
+}}
 """)
 
     # Dash to Dock / dash: match top bar, no permanent icon bg.
@@ -497,6 +501,8 @@ stage { color: #f6f5f4; }
     rules.append(f"""
 #panel, #panel.unlock-screen, #panel.login-screen, #panel:overview {{
   background-color: {bg}; color: {fg};
+  border: none !important;
+  border-bottom: none !important;
 }}
 """)
 
@@ -2715,12 +2721,13 @@ def main():
                 handle.write(f"{sel} {{ background-color: "
                              f"rgba({_r},{_g},{_b},{_top_a:.2f}) !important; }}\n")
             # The overview must NOT get the (light) surface tint: in light
-            # mode that tint over the wallpaper is the "white veil" that
-            # makes the light overview labels unreadable. It keeps the
-            # dark scrim from apply_shell_compat_fixes instead (BMS still
-            # blurs the wallpaper natively).
+            # mode that tint over the wallpaper is the "white veil". Keep
+            # the scheme-aware value from apply_shell_compat_fixes
+            # (transparent + dark text in light mode, dark scrim + light
+            # text in dark mode); BMS still blurs the wallpaper natively.
             handle.write("#overviewGroup { background-color: "
-                         "rgba(0,0,0,0.32) !important; }\n")
+                         + ("transparent !important;\n" if is_light
+                            else "rgba(0,0,0,0.32) !important;\n"))
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
