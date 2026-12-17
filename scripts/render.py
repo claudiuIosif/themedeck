@@ -2703,7 +2703,7 @@ def main():
             ".datemenu-popover", ".datemenu-today-button", ".calendar",
             ".message",
             ".weather-button", ".world-clocks-button", ".events-button",
-            ".modal-dialog", ".app-folder-dialog", "#overviewGroup",
+            ".modal-dialog", ".app-folder-dialog",
             "#dash .dash-background",
             "#dashtodockContainer .dash-background",
         )
@@ -2714,6 +2714,13 @@ def main():
             for sel in _topbar_rules:
                 handle.write(f"{sel} {{ background-color: "
                              f"rgba({_r},{_g},{_b},{_top_a:.2f}) !important; }}\n")
+            # The overview must NOT get the (light) surface tint: in light
+            # mode that tint over the wallpaper is the "white veil" that
+            # makes the light overview labels unreadable. It keeps the
+            # dark scrim from apply_shell_compat_fixes instead (BMS still
+            # blurs the wallpaper natively).
+            handle.write("#overviewGroup { background-color: "
+                         "rgba(0,0,0,0.32) !important; }\n")
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
