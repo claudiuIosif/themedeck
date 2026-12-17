@@ -2678,6 +2678,8 @@ def main():
             ".message",
             ".weather-button", ".world-clocks-button", ".events-button",
             ".modal-dialog", ".app-folder-dialog", "#overviewGroup",
+            "#dash .dash-background",
+            "#dashtodockContainer .dash-background",
         )
         with open(os.path.join(out, "theme", "gnome-shell",
                                "gnome-shell.css"), "a",
