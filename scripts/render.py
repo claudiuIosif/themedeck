@@ -319,14 +319,15 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
     rules = []
     rules.append("/* ThemeDeck compat fixes (ported, Adwaita-safe) */")
 
-    # Overview sits on the wallpaper. No veil: transparent background in
-    # light mode so text stays dark/readable; dark scrim in dark mode so
-    # labels stay light/readable. Text colour follows the scheme instead of
-    # being forced light like before (which caused the "white veil + white
-    # text" look on light wallpapers).
-    _ov_bg = "transparent !important" if is_light else "rgba(0,0,0,0.32) !important"
-    _ov_fg = "#222226" if is_light else "#f6f5f4"
-    _ov_desc = "rgba(34,34,38,0.72)" if is_light else "rgba(246,245,244,0.72)"
+    # Overview: same treatment as the top bar - the palette background at
+    # the blur alpha over the wallpaper, with scheme-matched text. A fully
+    # transparent group showed the black stage behind the overview, and
+    # forcing light text on a light background made the search results
+    # unreadable (the old "white veil + white text" look).
+    _ov_r, _ov_g, _ov_b = parse_hex(bg)
+    _ov_bg = f"rgba({_ov_r},{_ov_g},{_ov_b},0.72) !important"
+    _ov_fg = fg if is_light else "#f6f5f4"
+    _ov_desc = muted
     rules.append(f"""
 #overviewGroup {{ background-color: {_ov_bg}; }}
 stage {{ color: {_ov_fg}; }}
@@ -2737,14 +2738,9 @@ def main():
             for sel in _topbar_rules:
                 handle.write(f"{sel} {{ background-color: "
                              f"rgba({_r},{_g},{_b},{_top_a:.2f}) !important; }}\n")
-            # The overview must NOT get the (light) surface tint: in light
-            # mode that tint over the wallpaper is the "white veil". Keep
-            # the scheme-aware value from apply_shell_compat_fixes
-            # (transparent + dark text in light mode, dark scrim + light
-            # text in dark mode); BMS still blurs the wallpaper natively.
-            handle.write("#overviewGroup { background-color: "
-                         + ("transparent !important;\n" if is_light
-                            else "rgba(0,0,0,0.32) !important;\n"))
+            # #overviewGroup is deliberately not in the tint list: the
+            # compat block already gives it the same panel-alpha surface,
+            # and appending the tint here only duplicated it.
 
     ensure_firefox_contrast(out, values["accent_fg"])
 
