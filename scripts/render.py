@@ -319,13 +319,12 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
     rules = []
     rules.append("/* ThemeDeck compat fixes (ported, Adwaita-safe) */")
 
-    # Overview: same treatment as the top bar - the palette background at
-    # the blur alpha over the wallpaper, with scheme-matched text. A fully
-    # transparent group showed the black stage behind the overview, and
-    # forcing light text on a light background made the search results
-    # unreadable (the old "white veil + white text" look).
-    _ov_r, _ov_g, _ov_b = parse_hex(bg)
-    _ov_bg = f"rgba({_ov_r},{_ov_g},{_ov_b},0.72) !important"
+    # Overview: opaque palette background with scheme-matched text. Any
+    # translucency let the windows behind bleed through the app grid and
+    # looked dirty while the pointer repainted hover states; a fully
+    # transparent group even showed the black stage. Solid bg + matching
+    # text is the only combination that stayed readable in both schemes.
+    _ov_bg = f"{bg} !important"
     _ov_fg = fg if is_light else "#f6f5f4"
     _ov_desc = fg if is_light else "rgba(246,245,244,0.72)"
     rules.append(f"""
