@@ -319,7 +319,31 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
     rules = []
     rules.append("/* ThemeDeck compat fixes (ported, Adwaita-safe) */")
 
+    # Overview sits on the (darkened) wallpaper in both light and dark
+    # shell modes, so labels there must stay light for readability.
+    # (These are appended after recolor, so literal values stick.)
+    rules.append("""
+stage { color: #f6f5f4; }
+.search-section-content { color: #f6f5f4; }
+.grid-search-result .overview-icon,
+.grid-search-result,
+.overview-tile .overview-icon,
+.app-folder .overview-icon,
+.list-search-result,
+.list-search-result .list-search-result-title,
+.list-search-result .list-search-result-description,
+.search-provider-icon,
+.search-provider-icon .list-search-provider-content,
+.search-provider-icon .list-search-provider-details {
+  color: #f6f5f4;
+}
+.list-search-result .list-search-result-description {
+  color: rgba(246,245,244,0.72);
+}
+""")
+
     # Dash to Dock / dash: match top bar, no permanent icon bg.
+    # Icon labels sit over wallpaper (overview/desktop) so keep them light.
     rules.append(f"""
 #dash .dash-background {{ background-color: {bg} !important; }}
 #dashtodockContainer .dash-background {{ background-color: {bg} !important; }}
@@ -330,7 +354,7 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 #dash .dash-item-container .show-apps .overview-icon,
 #dash .dash-item-container .overview-tile .overview-icon,
 #dash .dash-item-container .grid-search-result .overview-icon {{
-  color: {fg}; background-color: transparent; box-shadow: none;
+  color: #f6f5f4; background-color: transparent; box-shadow: none;
 }}
 #dashtodockContainer .app-well-app:hover .overview-icon,
 #dashtodockContainer .show-apps:hover .overview-icon,
@@ -338,21 +362,21 @@ def apply_shell_compat_fixes(shell_css_path, bg, fg, accent, accent_fg, is_light
 #dash .dash-item-container .show-apps:hover .overview-icon,
 #dash .dash-item-container .overview-tile:hover .overview-icon,
 #dash .dash-item-container .grid-search-result:hover .overview-icon {{
-  color: {fg}; background-color: {hover(bg, 0.07)};
+  color: #f6f5f4; background-color: {hover(bg, 0.07)};
 }}
 #dashtodockContainer .app-well-app:active .overview-icon,
 #dashtodockContainer .show-apps:active .overview-icon,
 #dash .dash-item-container .show-apps:active .overview-icon,
 #dash .dash-item-container .overview-tile:active .overview-icon,
 #dash .dash-item-container .grid-search-result:active .overview-icon {{
-  color: {fg}; background-color: {active(bg, 0.10)};
+  color: #f6f5f4; background-color: {active(bg, 0.10)};
 }}
 #dashtodockContainer .app-well-app:focus .overview-icon,
 #dashtodockContainer .show-apps:focus .overview-icon,
 #dash .dash-item-container .show-apps:focus .overview-icon,
 #dash .dash-item-container .overview-tile:focus .overview-icon,
 #dash .dash-item-container .grid-search-result:focus .overview-icon {{
-  color: {fg}; background-color: st-mix(-st-accent-color, {bg}, 12%); box-shadow: inset 0 0 0 2px st-transparentize(-st-accent-color, 0.4);
+  color: #f6f5f4; background-color: st-mix(-st-accent-color, {bg}, 12%); box-shadow: inset 0 0 0 2px st-transparentize(-st-accent-color, 0.4);
 }}
 #dashtodockContainer .app-well-app.running .overview-icon,
 #dash .dash-item-container .overview-tile.running .overview-icon {{
