@@ -995,8 +995,10 @@ export default class ThemeDeckExtension extends Extension {
                 const accent = this._accentSettings.get_string('accent-color');
                 if (accent === this._expectedAccent)
                     return;
-                // Manual change: refresh the panel swatch highlight on
-                // the next menu open (rebuild is otherwise scheme-driven).
+                // Manual change: refresh the swatch check now (not just on
+                // the next rebuild) so the tick follows the chosen accent,
+                // including changes made from GNOME Settings.
+                this._syncAccentSwatches();
                 this._themeColorsDirty = true;
                 // Queue the change instead of dropping it: the handler is
                 // silent during an apply, so the user's pick used to vanish.
@@ -2376,11 +2378,12 @@ export default class ThemeDeckExtension extends Extension {
             if (active) {
                 try {
                     const fg = hexLum(hex) > 0.55 ? '#000000' : '#ffffff';
-                    dot.add_child(new St.Icon({
+                    dot._checkIcon = new St.Icon({
                         icon_name: 'object-select-symbolic',
                         icon_size: 12,
                         style: `color: ${fg};`,
-                    }));
+                    });
+                    dot.add_child(dot._checkIcon);
                 } catch (e) { /* icon optional */ }
             }
             dot.connect('clicked', () => {
@@ -2388,8 +2391,12 @@ export default class ThemeDeckExtension extends Extension {
                     this._accentSettings?.set_string('accent-color', name);
                 } catch (e) { /* older schema */ }
             });
+            if (!this._accentSwatches)
+                this._accentSwatches = {};
+            this._accentSwatches[name] = dot;
             this._accentRowActor.add_child(dot);
         }
+        this._syncAccentSwatches();
         this._safeInsert(menu._themeWrapper, this._accentRowActor, 2);
 
         // First row of the menu: flat gear icon on the left, a gap, then
@@ -3056,6 +3063,48 @@ export default class ThemeDeckExtension extends Extension {
             }
         } finally {
             this._tintSliderSyncing = false;
+        }
+    }
+
+    _syncAccentSwatches() {
+        let current = 'blue';
+        try {
+            current = this._accentSettings?.get_string('accent-color') || 'blue';
+            if (current === 'default')
+                current = 'blue';
+        } catch (e) { /* keep blue */ }
+        if (!this._accentSwatches)
+            return;
+        for (const [name, dot] of Object.entries(this._accentSwatches)) {
+            if (!dot || dot._dead)
+                continue;
+            const active = name === current;
+            try {
+                dot.checked = active;
+            } catch (e) { /* stale actor */ }
+            try {
+                if (active)
+                    dot.add_accessible_state(Atk.StateType.CHECKED);
+                else
+                    dot.remove_accessible_state(Atk.StateType.CHECKED);
+            } catch (e) { /* Atk unavailable */ }
+            if (active && !dot._checkIcon) {
+                try {
+                    const hex = ACCENT_HEX[name];
+                    const fg = hexLum(hex) > 0.55 ? '#000000' : '#ffffff';
+                    dot._checkIcon = new St.Icon({
+                        icon_name: 'object-select-symbolic',
+                        icon_size: 12,
+                        style: `color: ${fg};`,
+                    });
+                    dot.add_child(dot._checkIcon);
+                } catch (e) { /* icon optional */ }
+            } else if (!active && dot._checkIcon) {
+                try {
+                    dot._checkIcon.destroy();
+                } catch (e) { /* already gone */ }
+                dot._checkIcon = null;
+            }
         }
     }
 
