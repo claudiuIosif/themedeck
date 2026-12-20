@@ -758,6 +758,9 @@ def cmd_apply_wallpaper(enabled, path="", tint=""):
             if tint != "":
                 wp["tint"] = _clamp01(tint, wp.get("tint", 0.5))
             wp["enabled"] = True
+            # The accent now follows the wallpaper palette; an explicit
+            # preset/hex accent picked later overrides it again.
+            ui["accent"] = {"mode": "auto", "value": ""}
         else:
             wp["enabled"] = False
             if tint != "":

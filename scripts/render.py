@@ -2671,10 +2671,9 @@ def main():
             gnome = current_gnome_accent_name()
             if gnome in GNOME_ACCENTS:
                 args.accent_hex = GNOME_ACCENTS[gnome]
-        if not args.accent_hex:
+        if not args.accent_hex and not args.accent:
             args.accent_hex = wallpaper_colors['accent']
         args.name = 'Wallpaper'
-        args.accent = None
         want_light = resolved_dark() is False
         # In dark mode the terminal face is the dark extract we already have;
         # only light mode needs the second (light) face.
