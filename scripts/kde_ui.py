@@ -1,0 +1,889 @@
+#!/usr/bin/env python3
+"""Backend for the ThemeDeck KDE Plasma widget / settings window.
+
+The QML plasmoid has no direct access to the filesystem, so it invokes this
+helper through Plasma5Support's executable data engine (a thin wrapper is
+installed at ``~/.local/share/themedeck/kde-ui``). Every subcommand prints a
+single JSON object on stdout:
+
+    state
+    apply-palette NAME
+    apply-accent MODE [VALUE]        MODE: preset | hex | auto
+    apply-wallpaper 0|1 [PATH] [TINT]
+    apply-tint VALUE
+    apply-blur 0|1 [INTENSITY]
+    toggle-component KEY 0|1
+    select-all 0|1
+    reset
+    check-updates
+
+Actions that change the theme run the normal ``install.sh``/``uninstall.sh``
+pipeline with ``THEMEDECK_PLATFORM=kde`` so the widget, the CLI and the
+uninstaller all share one code path and one backup manifest.
+"""
+import colorsys
+import fcntl
+import functools
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from color_utils import adjust, contrast, luminance, parse_hex  # noqa: E402
+import kde_wallpaper  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HOME = os.path.expanduser("~")
+STATE = os.environ.get("THEMEDECK_STATE_DIR") or os.path.join(
+    HOME, ".local", "share", "themedeck")
+PALETTES_DIR = os.path.join(ROOT, "palettes")
+UI_PATH = os.path.join(STATE, "kde-ui.json")
+INSTALLED_PATH = os.path.join(STATE, "installed.json")
+APPLY_PATH = os.path.join(STATE, "apply.json")
+WALLPAPER_PATH = os.path.join(STATE, "wallpaper.json")
+THEME_PATH = os.path.join(STATE, "theme.json")
+LOCK_PATH = os.path.join(STATE, "kde-ui.lock")
+
+DEFAULT_PALETTE = "Breath Silverfox"
+
+# (key, title, subtitle) — the KDE equivalents of the GNOME preferences rows.
+COMPONENTS = [
+    ("kde", "KDE Plasma theme",
+     "Colour scheme for panels, popups, Qt windows and the accent colour."),
+    ("gtk", "GTK applications",
+     "GTK3/GTK4 stylesheets and the GTK theme setting."),
+    ("icons", "Icons",
+     "Generated icon theme (Papirus-ThemeDeck) and icon setting."),
+    ("konsole", "Konsole",
+     "Terminal colour scheme and ThemeDeck profile."),
+    ("opencode", "OpenCode CLI",
+     "CLI theme and cli.json theme selection."),
+    ("opencode-desktop", "OpenCode Desktop",
+     "Desktop app theme plugin."),
+    ("firefox", "Firefox",
+     "userChrome.css / color.css in every profile."),
+    ("thunderbird", "Thunderbird",
+     "userChrome.css / color.css in every profile."),
+    ("btop", "btop",
+     "btop theme file and color_theme setting."),
+    ("vscode", "VS Code",
+     "Workbench colours in settings.json."),
+    ("qbittorrent", "qBittorrent",
+     "Custom UI theme and stylesheet."),
+    ("flatpak", "Flatpak apps",
+     "User overrides and per-app GTK stylesheets."),
+]
+COMPONENT_KEYS = [c[0] for c in COMPONENTS]
+ALWAYS_DETECTED = {"kde", "gtk", "icons"}
+
+
+def _atomic_write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp.%d" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+
+
+def _read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except Exception:
+        return default
+
+
+def _write_json(path, value):
+    _atomic_write(path, json.dumps(value, indent=2))
+
+
+def _kread(file, *groups):
+    if not shutil.which("kreadconfig6"):
+        return ""
+    argv = ["kreadconfig6", "--file", file]
+    for group in groups[:-1]:
+        argv += ["--group", group]
+    argv += ["--key", groups[-1]]
+    try:
+        return subprocess.check_output(argv, text=True, timeout=3,
+                                       stderr=subprocess.DEVNULL).strip()
+    except Exception:
+        return ""
+
+
+# --------------------------------------------------------------------------
+# Colour scheme (light/dark) and palette previews
+# --------------------------------------------------------------------------
+def kde_is_light():
+    scheme = _kread("kdeglobals", "General", "ColorScheme")
+    if scheme:
+        files = [
+            os.path.join(HOME, ".local", "share", "color-schemes", scheme + ".colors"),
+            os.path.join("/usr/share/color-schemes", scheme + ".colors"),
+        ]
+        for path in files:
+            if not os.path.isfile(path):
+                continue
+            section, seen = None, None
+            try:
+                with open(path, encoding="utf-8", errors="replace") as handle:
+                    for line in handle:
+                        text = line.strip()
+                        if text.startswith("[") and text.endswith("]"):
+                            section = text
+                        elif section == "[Colors:Window]" and text.startswith("BackgroundNormal="):
+                            try:
+                                seen = [int(v) for v in text.split("=", 1)[1].split(",")][:3]
+                            except ValueError:
+                                seen = None
+                if seen and len(seen) == 3:
+                    return luminance(seen) > 0.5
+            except OSError:
+                pass
+    look = _kread("kdeglobals", "KDE", "LookAndFeelPackage").lower()
+    if "light" in look and "dark" not in look:
+        return True
+    return False
+
+
+def _parse_palette(name):
+    sections = {}
+    current = sections.setdefault("Palette", {})
+    path = os.path.join(PALETTES_DIR, name + ".palette")
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            text = line.strip()
+            if text.startswith("[") and text.endswith("]"):
+                current = sections.setdefault(text[1:-1], {})
+            elif "=" in text and not text.startswith("#"):
+                key, value = text.split("=", 1)
+                current[key.strip()] = value.strip()
+    return sections
+
+
+def _ensure_readable(fg, bg):
+    try:
+        if contrast(fg, bg) >= 4.5:
+            return fg
+        return adjust(fg, bg, 4.6)
+    except Exception:
+        return fg
+
+
+def _palette_accent(data, fallback="#ED1515"):
+    best, best_score = None, -1.0
+    for idx in range(2, 7):
+        value = data.get("Color%d" % idx)
+        if not value:
+            continue
+        try:
+            rgb = parse_hex(value)
+        except Exception:
+            continue
+        _h, s, v = colorsys.rgb_to_hsv(*(c / 255.0 for c in rgb))
+        degrees = _h * 360
+        if degrees < 15 or degrees > 345:
+            continue
+        score = s * v
+        if score > best_score:
+            best, best_score = value, score
+    return best or fallback
+
+
+@functools.lru_cache(maxsize=1024)
+def palette_preview(name, light):
+    fallback = {"bg": "#1E2229", "fg": "#BBBBBB", "accent": "#ED1515"}
+    try:
+        sections = _parse_palette(name)
+        dual = sections.get("Light") and sections.get("Dark")
+        if dual and light:
+            data = sections["Light"]
+        else:
+            data = sections.get("Dark") or sections.get("Palette") or {}
+        bg = data.get("Background") or fallback["bg"]
+        fg = data.get("Foreground") or fallback["fg"]
+        if light:
+            try:
+                src = parse_hex(data.get("Background") or fallback["bg"])
+                src_lightness = (max(src) + min(src)) / 2.0 / 255.0
+            except Exception:
+                src_lightness = 1.0
+            if src_lightness <= 0.6:
+                dark_bg = (sections.get("Dark") or sections.get("Palette") or {}).get("Background")
+                if dark_bg:
+                    try:
+                        rgb = [c / 255.0 for c in parse_hex(dark_bg)]
+                        mx, mn = max(rgb), min(rgb)
+                        h = s = 0.0
+                        l = (mx + mn) / 2.0
+                        if mx != mn:
+                            d = mx - mn
+                            s = d / (2.0 - mx - mn) if l > 0.5 else d / (mx + mn)
+                            if mx == rgb[0]:
+                                h = (rgb[1] - rgb[2]) / d + (6 if rgb[1] < rgb[2] else 0)
+                            elif mx == rgb[1]:
+                                h = (rgb[2] - rgb[0]) / d + 2
+                            else:
+                                h = (rgb[0] - rgb[1]) / d + 4
+                            h /= 6.0
+                        if s >= 0.04:
+                            sat = min(max(s * 1.8, 0.18), 0.40)
+                            nl = 0.955
+
+                            def hue2rgb(p, q, t):
+                                if t < 0:
+                                    t += 1
+                                if t > 1:
+                                    t -= 1
+                                if t < 1 / 6:
+                                    return p + (q - p) * 6 * t
+                                if t < 1 / 2:
+                                    return q
+                                if t < 2 / 3:
+                                    return p + (q - p) * (2 / 3 - t) * 6
+                                return p
+
+                            q = nl * (1 + sat) if nl < 0.5 else nl + sat - nl * sat
+                            p = 2 * nl - q
+                            bg = "#" + "".join(
+                                "%02x" % max(0, min(255, round(v * 255)))
+                                for v in (hue2rgb(p, q, h + 1 / 3),
+                                          hue2rgb(p, q, h),
+                                          hue2rgb(p, q, h - 1 / 3)))
+                        else:
+                            bg = "#FAFAFA"
+                        fg = "#1e2229"
+                    except Exception:
+                        pass
+        fg = _ensure_readable(fg, bg)
+        accent = _palette_accent(data)
+        return {"bg": bg, "fg": fg, "accent": accent}
+    except Exception:
+        return fallback
+
+
+def all_palettes(light):
+    try:
+        names = sorted(p[:-8] for p in os.listdir(PALETTES_DIR)
+                       if p.endswith(".palette"))
+    except OSError:
+        names = []
+    out = []
+    for name in names:
+        p = palette_preview(name, light)
+        out.append({"name": name, "bg": p["bg"], "fg": p["fg"],
+                    "accent": p["accent"]})
+    return out
+
+
+def load_presets():
+    data = _read_json(os.path.join(ROOT, "palette.json"), {}) or {}
+    out = []
+    for key, value in (data.get("presets") or {}).items():
+        if isinstance(value, dict) and value.get("accent"):
+            out.append({"name": key, "hex": value["accent"],
+                        "label": value.get("label", key.capitalize())})
+    return out
+
+
+# --------------------------------------------------------------------------
+# State
+# --------------------------------------------------------------------------
+def check_deps():
+    env = os.environ.copy()
+    env["THEMEDECK_PLATFORM"] = "kde"
+    try:
+        out = subprocess.check_output(
+            [os.path.join(ROOT, "install.sh"), "--check-deps"],
+            env=env, text=True, timeout=20, stderr=subprocess.DEVNULL, cwd=ROOT)
+        return json.loads(out)
+    except Exception:
+        return {"ok": False, "required": [], "optional": [], "targets": [], "files": {}}
+
+
+def _accent_from_installed(installed):
+    if not isinstance(installed, dict):
+        return {"mode": "preset", "value": "red"}
+    presets = {p["name"] for p in load_presets()}
+    preset = (installed.get("preset") or "").strip()
+    accent = (installed.get("accent") or "").strip()
+    if preset in presets:
+        return {"mode": "preset", "value": preset}
+    if preset == "custom" and accent:
+        return {"mode": "hex", "value": accent}
+    if preset.startswith("ptyxis:") or preset == "wallpaper":
+        return {"mode": "auto", "value": ""}
+    if accent:
+        # Unknown preset name: keep the concrete colour.
+        return {"mode": "hex", "value": accent}
+    return {"mode": "preset", "value": "red"}
+
+
+def _default_blur():
+    # KWin enables its blur effect by default: only an explicit "false"
+    # (written when it was turned off) means off. Treating an absent key
+    # as off made the widget show blur disabled and the next Apply pass
+    # --no-blur, turning the user's blur off.
+    raw = _kread("kwinrc", "Plugins", "blurEnabled").strip().lower()
+    enabled = raw != "false"
+    strength = _kread("kwinrc", "Effect-blur", "blurStrength")
+    try:
+        intensity = max(0.0, min(1.0, (float(strength) - 1.0) / 9.0))
+    except Exception:
+        intensity = 0.5
+    return {"enabled": enabled, "intensity": round(intensity, 2)}
+
+
+def _components_from_apply(value):
+    if not value or value == "all":
+        return list(COMPONENT_KEYS)
+    parts = []
+    for item in str(value).split(","):
+        item = item.strip().lower()
+        if item.startswith("apply-"):
+            item = item[len("apply-"):]
+        parts.append(item)
+    existing = [p for p in parts if p in COMPONENT_KEYS]
+    return existing if parts else list(COMPONENT_KEYS)
+
+
+def load_ui():
+    """Load the widget state, syncing changes made through the CLI."""
+    ui = _read_json(UI_PATH)
+    installed = _read_json(INSTALLED_PATH)
+    built = not isinstance(ui, dict) or not ui
+    if built:
+        palette = (installed or {}).get("terminal") or DEFAULT_PALETTE
+        if palette == "Wallpaper":
+            palette = DEFAULT_PALETTE
+        wp_prev = _read_json(WALLPAPER_PATH, {}) or {}
+        ui = {
+            "palette": palette,
+            "accent": _accent_from_installed(installed),
+            "blur": _default_blur(),
+            "wallpaper": {
+                "enabled": bool((installed or {}).get("terminal") == "Wallpaper"
+                                or wp_prev.get("enabled")),
+                "path": "",
+                "tint": float(wp_prev.get("tint", 0.5)),
+            },
+            "components": _components_from_apply((installed or {}).get("apply")),
+        }
+    else:
+        # External CLI run: installed.json is newer than our state file.
+        try:
+            if (installed is not None and os.path.exists(INSTALLED_PATH)
+                    and os.path.exists(UI_PATH)
+                    and os.path.getmtime(INSTALLED_PATH) > os.path.getmtime(UI_PATH)):
+                terminal = installed.get("terminal") or ui.get("palette") or DEFAULT_PALETTE
+                if terminal == "Wallpaper":
+                    ui.setdefault("wallpaper", {})["enabled"] = True
+                else:
+                    ui["palette"] = terminal
+                    ui.setdefault("wallpaper", {})["enabled"] = False
+                ui["accent"] = _accent_from_installed(installed)
+                ui["components"] = _components_from_apply(installed.get("apply"))
+        except OSError:
+            pass
+    # Fill in missing keys from older/partial state.
+    ui.setdefault("palette", DEFAULT_PALETTE)
+    ui.setdefault("accent", {"mode": "preset", "value": "red"})
+    blur = ui.setdefault("blur", {"enabled": False, "intensity": 0.5})
+    blur.setdefault("enabled", False)
+    blur.setdefault("intensity", 0.5)
+    wp = ui.setdefault("wallpaper", {"enabled": False, "path": "", "tint": 0.5})
+    wp.setdefault("enabled", False)
+    wp.setdefault("path", "")
+    wp.setdefault("tint", 0.5)
+    comps = ui.get("components")
+    if not isinstance(comps, list):
+        comps = list(COMPONENT_KEYS)
+    ui["components"] = [c for c in COMPONENT_KEYS if c in comps]
+    if built:
+        # Respect an explicit "none" selection saved by an older tool.
+        apply_data = _read_json(APPLY_PATH)
+        if isinstance(apply_data, dict) and isinstance(apply_data.get("components"), list):
+            saved = [str(c).replace("apply-", "") for c in apply_data["components"]]
+            ui["components"] = [c for c in COMPONENT_KEYS if c in saved]
+    return ui
+
+
+def persist_ui(ui, extra_files=None):
+    """Write kde-ui.json plus the shared apply/theme/wallpaper state files."""
+    _write_json(UI_PATH, ui)
+    components = [c for c in COMPONENT_KEYS if c in (ui.get("components") or [])]
+    _write_json(APPLY_PATH, {"components": components})
+    wp = ui.get("wallpaper") or {}
+    _write_json(WALLPAPER_PATH, {
+        "enabled": bool(wp.get("enabled")),
+        "lastTheme": ui.get("palette") or DEFAULT_PALETTE,
+        "tint": float(wp.get("tint", 0.5)),
+        "path": wp.get("path") or "",
+    })
+    _write_json(THEME_PATH, {
+        "theme": "Wallpaper" if wp.get("enabled") else (ui.get("palette") or DEFAULT_PALETTE),
+    })
+    for path, text in (extra_files or {}).items():
+        if text is None:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        else:
+            _atomic_write(path, text)
+
+
+def _snapshot_state_files():
+    snap = {}
+    for path in (UI_PATH, APPLY_PATH, WALLPAPER_PATH, THEME_PATH):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                snap[path] = handle.read()
+        except OSError:
+            snap[path] = None
+    return snap
+
+
+def _restore_state_files(snap):
+    for path, text in snap.items():
+        if text is None:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        else:
+            _atomic_write(path, text)
+
+
+def build_state(ui=None, deps=None):
+    ui = ui or load_ui()
+    deps = deps if deps is not None else check_deps()
+    installed = _read_json(INSTALLED_PATH) or {}
+    light = kde_is_light()
+    targets = {}
+    for item in deps.get("targets") or []:
+        if isinstance(item, dict) and item.get("target"):
+            targets[item["target"]] = bool(item.get("ok"))
+    current_wall = kde_wallpaper.current_wallpaper()
+    enabled_components = set(ui.get("components") or [])
+    comp_list = []
+    for key, title, subtitle in COMPONENTS:
+        detected = ALWAYS_DETECTED.__contains__(key) or targets.get(key, False)
+        comp_list.append({
+            "key": key, "title": title, "subtitle": subtitle,
+            "enabled": key in enabled_components,
+            "detected": bool(detected),
+        })
+    presets = load_presets()
+    accent = ui.get("accent") or {"mode": "preset", "value": "red"}
+    acc_value = accent.get("value") or ""
+    if accent.get("mode") == "preset":
+        for p in presets:
+            if p["name"] == acc_value:
+                acc_value = p["hex"]
+                break
+    if accent.get("mode") == "auto":
+        acc_value = installed.get("accent") or acc_value
+    repo_files = []
+    files = deps.get("files") if isinstance(deps, dict) else None
+    if isinstance(files, dict):
+        for name in sorted(files):
+            entry = files.get(name) or {}
+            repo_files.append({"name": name, "ok": bool(entry.get("ok")),
+                               "path": entry.get("path", "")})
+    return {
+        "ok": True,
+        "repo": ROOT,
+        "repoFiles": repo_files,
+        "stateDir": STATE,
+        "is_light": light,
+        "palette": ui.get("palette") or DEFAULT_PALETTE,
+        "palettes": all_palettes(light),
+        "presets": presets,
+        "accent": {
+            "mode": accent.get("mode", "preset"),
+            "value": accent.get("value", ""),
+            "hex": acc_value,
+        },
+        "blur": {
+            "enabled": bool((ui.get("blur") or {}).get("enabled")),
+            "intensity": float((ui.get("blur") or {}).get("intensity", 0.5)),
+        },
+        "wallpaper": {
+            "enabled": bool((ui.get("wallpaper") or {}).get("enabled")),
+            "path": (ui.get("wallpaper") or {}).get("path") or "",
+            "current": current_wall,
+            "tint": float((ui.get("wallpaper") or {}).get("tint", 0.5)),
+        },
+        "components": comp_list,
+        "allEnabled": all(c["enabled"] for c in comp_list),
+        "installed": {
+            "applied": bool(installed),
+            "theme": installed.get("theme", ""),
+            "terminal": installed.get("terminal", ""),
+            "accent": installed.get("accent", ""),
+            "preset": installed.get("preset", ""),
+            "platform": installed.get("platform", ""),
+            "apply": installed.get("apply", ""),
+        },
+        "deps": deps,
+        "checkDepsOk": bool(deps.get("ok")),
+    }
+
+
+# --------------------------------------------------------------------------
+# Running the installer
+# --------------------------------------------------------------------------
+def _python_ok_hex(value):
+    return bool(re.fullmatch(r"#[0-9A-Fa-f]{6}", value or ""))
+
+
+def theme_args(ui):
+    args = []
+    wp = ui.get("wallpaper") or {}
+    if wp.get("enabled"):
+        path = wp.get("path") or ""
+        if not path:
+            path = kde_wallpaper.current_wallpaper()
+        if path:
+            args += ["--wallpaper", path, "--tint", str(float(wp.get("tint", 0.5)))]
+        else:
+            args += ["--palette", ui.get("palette") or DEFAULT_PALETTE]
+    else:
+        args += ["--palette", ui.get("palette") or DEFAULT_PALETTE]
+    accent = ui.get("accent") or {}
+    mode = accent.get("mode")
+    value = accent.get("value") or ""
+    if mode == "preset" and value:
+        args += ["--accent", value]
+    elif mode == "hex" and _python_ok_hex(value):
+        args += ["--accent-hex", value, "--name", "ThemeDeck"]
+    # auto: omit accent flags so KDE derives it from the palette/wallpaper.
+    blur = ui.get("blur") or {}
+    if blur.get("enabled"):
+        args += ["--blur-intensity", str(float(blur.get("intensity", 0.5)))]
+    else:
+        args += ["--no-blur"]
+    return args
+
+
+def _run(argv, env_apply=None, timeout=300):
+    env = os.environ.copy()
+    env["THEMEDECK_PLATFORM"] = "kde"
+    for key in ("THEMEDECK_BLUR", "THEMEDECK_BLUR_INTENSITY",
+                "THEMEDECK_APP_BLUR_STATIC", "THEMEDECK_COLOR_SCHEME"):
+        env.pop(key, None)
+    if env_apply is None:
+        env.pop("THEMEDECK_APPLY", None)
+    else:
+        env["THEMEDECK_APPLY"] = env_apply
+    try:
+        proc = subprocess.run(
+            argv, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=timeout)
+        output = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", proc.stdout or "")
+        return proc.returncode == 0, output[-4000:]
+    except subprocess.TimeoutExpired as exc:
+        text = exc.stdout if isinstance(exc.stdout, str) else ""
+        return False, "Timed out after %ss\n%s" % (timeout, (text or "")[-3000:])
+    except Exception as exc:
+        return False, "Could not run %s: %s" % (argv[0], exc)
+
+
+def _install_script():
+    return os.path.join(ROOT, "install.sh")
+
+
+def _uninstall_script():
+    return os.path.join(ROOT, "uninstall.sh")
+
+
+def run_full_apply(ui, only=None, no_restore=False):
+    if only is None:
+        selected = [c for c in COMPONENT_KEYS if c in ui["components"]]
+        if not selected:
+            return _run([_uninstall_script(), "--yes", "--keep-state"])
+        env_apply = ",".join(selected)
+    else:
+        env_apply = only
+    argv = [_install_script(), "-y", "--no-restore-skipped"]
+    if not no_restore and only is not None:
+        argv = [_install_script(), "-y"]
+    argv += theme_args(ui)
+    if only is None:
+        # Full apply: restore components that are switched off.
+        argv = [_install_script(), "-y"] + theme_args(ui)
+    return _run(argv, env_apply=env_apply)
+
+
+def with_ui_action(mutate):
+    """Load state under a lock, run mutate(ui) -> (ok, output), roll back on error."""
+    os.makedirs(STATE, exist_ok=True)
+    lock = open(LOCK_PATH, "a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ui = load_ui()
+        snapshot = _snapshot_state_files()
+        try:
+            result = mutate(ui)
+        except Exception as exc:
+            result = (False, "Error: %s" % exc)
+        if isinstance(result, tuple):
+            ok, output = result[0], result[1]
+        else:
+            ok, output = bool(result), ""
+        if ok:
+            persist_ui(ui)
+        else:
+            _restore_state_files(snapshot)
+        return {"ok": bool(ok), "output": output or "", "state": build_state()}
+    finally:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        finally:
+            lock.close()
+
+
+# --------------------------------------------------------------------------
+# Commands
+# --------------------------------------------------------------------------
+def cmd_state():
+    return build_state()
+
+
+def cmd_apply():
+    def mutate(ui):
+        persist_ui(ui)
+        ok, out = run_full_apply(ui)
+        return ok, out
+    return with_ui_action(mutate)
+
+
+def cmd_apply_palette(name):
+    if not name or "/" in name or not os.path.isfile(
+            os.path.join(PALETTES_DIR, name + ".palette")):
+        return {"ok": False, "output": "Unknown palette: %r" % name}
+    def mutate(ui):
+        ui["palette"] = name
+        ui["wallpaper"]["enabled"] = False
+        persist_ui(ui)
+        ok, out = run_full_apply(ui)
+        return ok, out
+    return with_ui_action(mutate)
+
+
+def cmd_apply_accent(mode, value=""):
+    if mode not in ("preset", "hex", "auto"):
+        return {"ok": False, "output": "Unknown accent mode: %s" % mode}
+    if mode == "preset":
+        if value not in {p["name"] for p in load_presets()}:
+            return {"ok": False, "output": "Unknown accent preset: %s" % value}
+    elif mode == "hex":
+        if not _python_ok_hex(value):
+            return {"ok": False, "output": "Accent must be #RRGGBB"}
+        value = value.upper()
+    def mutate(ui):
+        ui["accent"] = {"mode": mode, "value": value}
+        persist_ui(ui)
+        ok, out = run_full_apply(ui)
+        return ok, out
+    return with_ui_action(mutate)
+
+
+def _clamp01(value, fallback=0.5):
+    try:
+        return max(0.0, min(1.0, float(value)))
+    except Exception:
+        return fallback
+
+
+def cmd_apply_wallpaper(enabled, path="", tint=""):
+    on = str(enabled).strip().lower() in ("1", "true", "yes", "on")
+    def mutate(ui):
+        wp = ui["wallpaper"]
+        if on:
+            if path:
+                wp["path"] = path
+            elif not wp.get("path"):
+                wp["path"] = kde_wallpaper.current_wallpaper()
+            if not wp.get("path") or not os.path.exists(
+                    kde_wallpaper.resolve_image(wp["path"])):
+                return False, ("No wallpaper image found. Pick an image with "
+                               "\"Choose image…\".")
+            if tint != "":
+                wp["tint"] = _clamp01(tint, wp.get("tint", 0.5))
+            wp["enabled"] = True
+        else:
+            wp["enabled"] = False
+            if tint != "":
+                wp["tint"] = _clamp01(tint, wp.get("tint", 0.5))
+        persist_ui(ui)
+        ok, out = run_full_apply(ui)
+        return ok, out
+    return with_ui_action(mutate)
+
+
+def cmd_apply_tint(value):
+    def mutate(ui):
+        tint = _clamp01(value, ui["wallpaper"].get("tint", 0.5))
+        ui["wallpaper"]["tint"] = tint
+        if ui["wallpaper"].get("enabled"):
+            persist_ui(ui)
+            ok, out = run_full_apply(ui)
+            return ok, out
+        return True, "Wallpaper colour strength saved."
+    return with_ui_action(mutate)
+
+
+def cmd_apply_blur(enabled, intensity=""):
+    on = str(enabled).strip().lower() in ("1", "true", "yes", "on")
+    def mutate(ui):
+        blur = ui["blur"]
+        blur["enabled"] = on
+        if intensity != "":
+            blur["intensity"] = _clamp01(intensity, blur.get("intensity", 0.5))
+        persist_ui(ui)
+        ok, out = run_full_apply(ui)
+        return ok, out
+    return with_ui_action(mutate)
+
+
+def cmd_toggle_component(key, enabled):
+    if key not in COMPONENT_KEYS:
+        return {"ok": False, "output": "Unknown component: %s" % key}
+    on = str(enabled).strip().lower() in ("1", "true", "yes", "on")
+    def mutate(ui):
+        was = key in ui["components"]
+        if on:
+            if key not in ui["components"]:
+                ui["components"].append(key)
+                ui["components"] = [c for c in COMPONENT_KEYS if c in ui["components"]]
+            persist_ui(ui)
+            ok, out = run_full_apply(ui, only=key, no_restore=True)
+            return ok, out
+        if key in ui["components"]:
+            ui["components"] = [c for c in ui["components"] if c != key]
+        persist_ui(ui)
+        if not was:
+            return True, ""
+        ok, out = _run([_uninstall_script(), "--yes", "--only=" + key,
+                        "--keep-state"])
+        if not ok:
+            return ok, out
+        # kdeglobals and kwinrc are shared between the KDE components; a
+        # partial uninstall restores the original file, so reapply the
+        # remaining selection to keep the other enabled components active.
+        if key in ("kde", "icons") and ui["components"]:
+            ok2, out2 = run_full_apply(ui, only=",".join(ui["components"]),
+                                       no_restore=True)
+            return ok2, out + out2
+        return ok, out
+    return with_ui_action(mutate)
+
+
+def cmd_select_all(enabled):
+    on = str(enabled).strip().lower() in ("1", "true", "yes", "on")
+    def mutate(ui):
+        if not on:
+            ui["components"] = []
+            persist_ui(ui)
+            ok, out = _run([_uninstall_script(), "--yes", "--keep-state"])
+            if ok:
+                try:
+                    os.remove(INSTALLED_PATH)
+                except OSError:
+                    pass
+            return ok, out
+        ui["components"] = list(COMPONENT_KEYS)
+        persist_ui(ui)
+        ok, out = run_full_apply(ui)
+        return ok, out
+    return with_ui_action(mutate)
+
+
+def cmd_reset():
+    def mutate(ui):
+        ui["components"] = []
+        persist_ui(ui)
+        ok, out = _run([_uninstall_script(), "--yes", "--keep-state"])
+        if ok:
+            try:
+                os.remove(INSTALLED_PATH)
+            except OSError:
+                pass
+        return ok, out
+    return with_ui_action(mutate)
+
+
+def cmd_check_updates():
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    try:
+        proc = subprocess.run(
+            ["git", "-C", ROOT, "pull", "--ff-only"],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=30)
+        text = (proc.stdout or "").strip()
+        if proc.returncode == 0:
+            message = "Repository is up to date." if "Already up" in text or "up-to-date" in text else (text.splitlines()[-1] if text else "Updated.")
+            return {"ok": True, "output": message, "details": text[-2000:], "state": build_state()}
+        return {"ok": False, "output": text[-2000:] or ("git exited with %d" % proc.returncode),
+                "state": build_state()}
+    except FileNotFoundError:
+        return {"ok": False, "output": "git is not installed."}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "output": "Checking for updates timed out."}
+    except Exception as exc:
+        return {"ok": False, "output": "Could not check for updates: %s" % exc}
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(json.dumps({"ok": False, "output": "missing command"}))
+        return 1
+    cmd = argv[1]
+    args = argv[2:]
+    try:
+        if cmd == "state":
+            result = {"ok": True, "output": "", "state": cmd_state()}
+        elif cmd == "apply":
+            result = cmd_apply()
+        elif cmd == "apply-palette":
+            result = cmd_apply_palette(args[0] if args else "")
+        elif cmd == "apply-accent":
+            result = cmd_apply_accent(args[0] if args else "",
+                                      args[1] if len(args) > 1 else "")
+        elif cmd == "apply-wallpaper":
+            result = cmd_apply_wallpaper(
+                args[0] if args else "0",
+                args[1] if len(args) > 1 else "",
+                args[2] if len(args) > 2 else "")
+        elif cmd == "apply-tint":
+            result = cmd_apply_tint(args[0] if args else "0.5")
+        elif cmd == "apply-blur":
+            result = cmd_apply_blur(
+                args[0] if args else "0",
+                args[1] if len(args) > 1 else "")
+        elif cmd == "toggle-component":
+            result = cmd_toggle_component(
+                args[0] if args else "", args[1] if len(args) > 1 else "0")
+        elif cmd == "select-all":
+            result = cmd_select_all(args[0] if args else "0")
+        elif cmd == "reset":
+            result = cmd_reset()
+        elif cmd == "check-updates":
+            result = cmd_check_updates()
+        else:
+            result = {"ok": False, "output": "unknown command: %s" % cmd}
+    except Exception as exc:
+        result = {"ok": False, "output": "Error: %s" % exc}
+    print(json.dumps(result))
+    return 0 if result.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

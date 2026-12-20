@@ -1,0 +1,18 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Authors": [
+      {
+        "Name": "ThemeDeck"
+      }
+    ],
+    "Category": "Settings",
+    "Description": "Choose a palette, accent, wallpaper mode, blur and components for the ThemeDeck KDE theme",
+    "Icon": "preferences-desktop-color",
+    "Id": "local.themedeck",
+    "License": "MIT",
+    "Name": "ThemeDeck",
+    "Version": "1.0"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

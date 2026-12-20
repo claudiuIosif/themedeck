@@ -10,8 +10,8 @@ usage() {
 Usage: uninstall.sh [--keep-state] [--only[=]COMPONENT[,COMPONENT...]] [--yes]
 
 Restores the files and GSettings ThemeDeck changed before the first install.
-COMPONENT: shell, gtk, icons, opencode, opencode-desktop, firefox, btop,
-           vscode, qbittorrent, ptyxis, flatpak, dhruva, extension.
+COMPONENT: shell, kde, gtk, icons, opencode, opencode-desktop, firefox, thunderbird,
+           btop, vscode, qbittorrent, ptyxis, konsole, flatpak, dhruva, extension.
 
   --keep-state   keep ThemeDeck's settings/selection (used when the
                  extension is disabled; re-enabling re-applies the theme)
@@ -47,7 +47,7 @@ _add_only() {
     _onlyBad=1
     return
   fi
-  case ",shell,gtk,icons,opencode,opencode-desktop,firefox,btop,vscode,qbittorrent,ptyxis,flatpak,dhruva,extension," in
+  case ",shell,kde,gtk,icons,opencode,opencode-desktop,firefox,thunderbird,btop,vscode,qbittorrent,ptyxis,konsole,flatpak,dhruva,extension," in
     *",${key},"*) ONLY="${ONLY:+${ONLY},}${key}" ;;
     *) printf '[!] ignoring unknown component in --only: %s\n' "$key" >&2; _onlyBad=1 ;;
   esac
@@ -112,6 +112,32 @@ PY
   }
   [[ ${#CURRENT[@]} -ge 5 ]] && APPLY="${CURRENT[4]}"
 fi
+# Platform recorded by install.sh ("kde" on Plasma); older installs lack it.
+PLATFORM=""
+if [[ -f "$INSTALLED" ]]; then
+  PLATFORM="$(python3 - "$INSTALLED" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("platform", ""))
+except Exception:
+    pass
+PY
+)"
+fi
+IS_KDE_UN=0
+if [[ "$PLATFORM" == kde ]]; then
+  IS_KDE_UN=1
+elif [[ -z "$PLATFORM" ]]; then
+  # Reset from the KDE widget keeps the widget but drops installed.json;
+  # fall back to the running desktop / widget artifacts so a later full
+  # uninstall still refreshes Plasma and removes the widget.
+  case "${XDG_CURRENT_DESKTOP:-}" in
+    *[Kk][Dd][Ee]*) IS_KDE_UN=1 ;;
+  esac
+  if [[ $IS_KDE_UN -eq 0 && ( -f "$STATE/kde-ui" || -d "$HOME/.local/share/plasma/plasmoids/local.themedeck" ) ]]; then
+    IS_KDE_UN=1
+  fi
+fi
 # THEME/ICON end up inside rm -rf paths below; a tampered installed.json
 # must not be able to aim them outside their parent dirs.
 [[ "$THEME" =~ ^[A-Za-z0-9._-]+$ ]] || THEME="ThemeDeck"
@@ -143,13 +169,22 @@ path_matches_only() {
     *,gtk,*)     [[ "$p" == "$THEME_DIR" || "$p" == *"/gtk-4.0/"* || "$p" == *"/gtk-3.0/"* || "$p" == *"/gtk-2.0/"* || "$p" == *"/themes/"*"/gtk-3.0/"* || "$p" == *"/themes/"*"/gtk-4.0/"* || "$p" == *"/themes/"*"/gtk-2.0/"* ]] && return 0 ;;
   esac
   case ",$ONLY," in
-    *,icons,*)   [[ "$p" == *"/icons/"* ]] && return 0 ;;
+    *,icons,*)   [[ "$p" == *"/icons/"* || "$p" == *"/.config/kdeglobals" ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
+    *,kde,*)     [[ "$p" == *"/color-schemes/ThemeDeck.colors" || "$p" == *"/.config/kdeglobals" || "$p" == *"/.config/kwinrc" || "$p" == *"/.config/kwinrulesrc" ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
+    *,konsole,*) [[ "$p" == *"/.local/share/konsole/"* || "$p" == *"/.config/konsolerc" ]] && return 0 ;;
   esac
   case ",$ONLY," in
     *,opencode,*|*,opencode-desktop,*) [[ "$p" == *"/opencode/"* ]] && return 0 ;;
   esac
   case ",$ONLY," in
     *,firefox,*) [[ "$p" == *"/firefox/"* ]] && return 0 ;;
+  esac
+  case ",$ONLY," in
+    *,thunderbird,*) [[ "$p" == *"/.thunderbird/"* ]] && return 0 ;;
   esac
   case ",$ONLY," in
     *,btop,*)    [[ "$p" == *"/btop/"* ]] && return 0 ;;
@@ -358,6 +393,33 @@ if [[ -z "$ONLY" || ",$ONLY," == *,qbittorrent,* ]]; then
   done
 fi
 
+if [[ $IS_KDE_UN -eq 1 ]]; then
+  log "2/3  Refreshing KDE Plasma settings"
+  _scheme="$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null || true)"
+  if command -v plasma-apply-colorscheme >/dev/null 2>&1 && [[ -n "$_scheme" ]]; then
+    plasma-apply-colorscheme "$_scheme" >/dev/null 2>&1 || \
+      echo "[!] could not re-activate KDE colour scheme: $_scheme" >&2
+  fi
+  command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+  if command -v gdbus >/dev/null 2>&1; then
+    gdbus call --session --dest org.kde.KWin --object-path /KWin \
+      --method org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+  fi
+  unset _scheme
+  # GNOME-only settings/extension resets do not apply on a KDE install.
+  rm -f "$STATE/kde-blur-managed" "$STATE/kde-blur-prev.txt"
+  if [[ $KEEP_STATE -eq 0 && -z "$ONLY" ]]; then
+    rm -rf "$HOME/.local/share/plasma/plasmoids/local.themedeck"
+    rm -f "$HOME/.local/share/applications/themedeck.desktop"
+    # Force-blur effect installed by the blur step (KWin loads effects from
+    # here on the next start; removing it restores stock KWin behaviour).
+    if command -v kpackagetool6 >/dev/null 2>&1; then
+      kpackagetool6 --type KWin/Effect --remove themedeck-forceblur >/dev/null 2>&1 || true
+    fi
+    rm -rf "$HOME/.local/share/kwin/effects/themedeck-forceblur"
+    rm -f "$STATE/kwin-effect-installed"
+  fi
+else
 log "2/3  Resetting GNOME settings"
 if applied ptyxis && [[ -f "$STATE/ptyxis-prev.txt" ]]; then
   while IFS='|' read -r uuid old; do
@@ -565,6 +627,7 @@ if [[ -f "$STATE/settings-prev.txt" ]]; then
     unset _prev_tmp
   fi
   unset _prev_keep
+fi
 fi
 
 log "3/3  Flatpak overrides"

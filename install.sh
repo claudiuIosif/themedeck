@@ -19,6 +19,19 @@ if [[ $(id -u) -eq 0 && ${THEMEDECK_ALLOW_ROOT:-0} != 1 ]]; then
   exit 1
 fi
 
+# Platform detection. KDE Plasma gets its own desktop-settings/terminal
+# steps while the cross-desktop parts (GTK CSS, icons, app integrations)
+# are shared with GNOME. THEMEDECK_PLATFORM=kde|gnome overrides detection.
+IS_KDE=0
+case "${THEMEDECK_PLATFORM:-}" in
+  kde)   IS_KDE=1 ;;
+  gnome) IS_KDE=0 ;;
+  *)
+    case ":${XDG_CURRENT_DESKTOP:-}:" in
+      *:KDE:*|*:kde:*|*KDE*) IS_KDE=1 ;;
+    esac ;;
+esac
+
 # Informational flags (--help/--list-palettes/--check-deps) must not mutate
 # state: no applying flag, no restore-pending deletion, no gsettings-prev
 # snapshot (that would freeze the value at --help time as "original").
@@ -63,7 +76,7 @@ if [[ $_INFORMATIONAL -eq 0 ]]; then
   # the user's own set (never our generated Papirus-ThemeDeck), since the
   # renderer depends on it to remember the base set.
   GPREV="$STATE/gsettings-prev.txt"
-  if [[ ! -f "$GPREV" ]]; then
+  if [[ $IS_KDE -eq 0 && ! -f "$GPREV" ]]; then
     : > "$GPREV"
     for _key in accent-color color-scheme icon-theme; do
       _val="$(gsettings get org.gnome.desktop.interface "$_key" 2>/dev/null || true)"
@@ -115,20 +128,72 @@ list_palettes() {
   python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE"
 }
 
-# Machine-readable dependency report used by the extension Preferences page.
+# KDE colour scheme (light/dark) from the active kdeglobals ColorScheme:
+# look up its .colors file and read [Colors:Window] BackgroundNormal so the
+# theme follows BreezeDark/BreezeLight (or a custom user scheme) on Plasma.
+kde_color_scheme() {
+  local scheme file look
+  if command -v kreadconfig6 >/dev/null 2>&1; then
+    scheme="$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null || true)"
+    if [[ -n "$scheme" ]]; then
+      for file in "$HOME/.local/share/color-schemes/$scheme.colors" \
+                  "/usr/share/color-schemes/$scheme.colors"; do
+        [[ -f "$file" ]] || continue
+        local out
+        out="$(python3 - "$file" <<'PY' 2>/dev/null || true
+import sys
+sec = None
+rgb = None
+for line in open(sys.argv[1]):
+    s = line.strip()
+    if s.startswith('['):
+        sec = s
+    elif sec == '[Colors:Window]' and s.startswith('BackgroundNormal='):
+        try:
+            rgb = [int(x) for x in s.split('=', 1)[1].split(',')]
+        except Exception:
+            rgb = None
+if rgb and len(rgb) == 3:
+    lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255.0
+    print('prefer-dark' if lum < 0.5 else 'prefer-light')
+PY
+)"
+        if [[ -n "$out" ]]; then
+          printf '%s' "$out"
+          return
+        fi
+      done
+    fi
+    look="$(kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage 2>/dev/null || true)"
+    case "${look,,}" in
+      *dark*)  printf 'prefer-dark'; return ;;
+      *light*) printf 'prefer-light'; return ;;
+    esac
+  fi
+  resolve_scheme "${1:-}"
+}
+
+kwin_reload() {
+  if command -v gdbus >/dev/null 2>&1; then
+    gdbus call --session --dest org.kde.KWin --object-path /KWin \
+      --method org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+  elif command -v dbus-send >/dev/null 2>&1; then
+    dbus-send --session --dest=org.kde.KWin /KWin \
+      org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+  fi
+}
+
+# Machine-readable dependency report used by the GNOME Preferences page and
+# the KDE ThemeDeck widget. Platform is passed through THEMEDECK_PLATFORM.
 check_deps() {
+  THEMEDECK_PLATFORM="$([[ $IS_KDE -eq 1 ]] && printf kde || printf gnome)" \
   python3 - "$ROOT" <<'DEPS'
 import json, os, shutil, subprocess, sys
 root = sys.argv[1]
+platform = os.environ.get("THEMEDECK_PLATFORM", "gnome")
+home = os.path.expanduser("~")
 def tool(name):
     return {"name": name, "ok": shutil.which(name) is not None}
-required = [tool("python3"), tool("gsettings"), tool("flock")]
-# Tools the installer uses. Applications/extensions are targets, not
-# dependencies: keeping them in separate JSON groups lets Preferences
-# show "Requirements" and "Applied to (detected)" instead of mixing
-# prerequisites with the things ThemeDeck themes.
-optional = [tool(n) for n in ("git", "gnome-extensions", "flatpak",
-                             "gtk-update-icon-cache", "glib-compile-schemas")]
 try:
     import gi
     gi.require_version("GdkPixbuf", "2.0")
@@ -136,6 +201,56 @@ try:
     gi_ok = True
 except Exception:
     gi_ok = False
+if platform == "kde":
+    required = [tool("python3"), tool("gsettings"), tool("flock"),
+                tool("plasma-apply-colorscheme"), tool("kwriteconfig6"),
+                tool("kreadconfig6"), tool("kbuildsycoca6")]
+    required.append({"name": "GdkPixbuf (wallpapers)", "ok": gi_ok})
+    optional = [tool(n) for n in ("git", "flatpak", "gtk-update-icon-cache",
+                                  "glib-compile-schemas", "kpackagetool6",
+                                  "plasmawindowed", "konsole")]
+    files = {}
+    for name, rel in {
+        "renderer": "scripts/render.py",
+        "palette": "palette.json",
+        "gtk4 css": "gtk-4.0/gtk.css",
+        "installer": "install.sh",
+        "uninstaller": "uninstall.sh",
+        "wallpaper helper": "scripts/kde_wallpaper.py",
+        "ui backend": "scripts/kde_ui.py",
+        "plasmoid metadata": "kde/plasmoid/metadata.json",
+        "plasmoid main": "kde/plasmoid/contents/ui/main.qml",
+    }.items():
+        files[name] = {"ok": os.path.exists(os.path.join(root, rel)), "path": rel}
+    def has_cmd(*names):
+        return any(shutil.which(n) for n in names)
+    konsole_ok = bool(has_cmd("konsole") or
+                      os.path.isdir(os.path.join(home, ".local/share/konsole")) or
+                      os.path.isfile(os.path.join(home, ".config/konsolerc")))
+    targets = [
+        {"name": "Konsole", "ok": konsole_ok, "target": "konsole"},
+        {"name": "btop", "ok": has_cmd("btop"), "target": "btop"},
+        {"name": "VS Code", "ok": has_cmd("code", "codium"), "target": "vscode"},
+        {"name": "qBittorrent", "ok": has_cmd("qbittorrent"), "target": "qbittorrent"},
+        {"name": "Firefox", "ok": has_cmd("firefox"), "target": "firefox"},
+        {"name": "Thunderbird", "ok": has_cmd("thunderbird"), "target": "thunderbird"},
+        {"name": "OpenCode CLI", "ok": has_cmd("opencode"), "target": "opencode"},
+        {"name": "OpenCode Desktop", "ok": has_cmd("opencode-desktop"), "target": "opencode-desktop"},
+        {"name": "Flatpak", "ok": has_cmd("flatpak"), "target": "flatpak"},
+    ]
+    core = all(x["ok"] for x in required) and all(
+        v["ok"] for v in files.values())
+    print(json.dumps({"ok": core, "platform": "kde", "required": required,
+                      "optional": optional, "targets": targets,
+                      "files": files}, indent=2))
+    sys.exit(0)
+required = [tool("python3"), tool("gsettings"), tool("flock")]
+# Tools the installer uses. Applications/extensions are targets, not
+# dependencies: keeping them in separate JSON groups lets Preferences
+# show "Requirements" and "Applied to (detected)" instead of mixing
+# prerequisites with the things ThemeDeck themes.
+optional = [tool(n) for n in ("git", "gnome-extensions", "flatpak",
+                             "gtk-update-icon-cache", "glib-compile-schemas")]
 required.append({"name": "GdkPixbuf (wallpapers)", "ok": gi_ok})
 files = {}
 for name, rel in {
@@ -157,7 +272,6 @@ try:
     user_theme = "org.gnome.shell.extensions.user-theme" in schemas
 except Exception:
     user_theme = False
-home = os.path.expanduser("~")
 _uuid = "user-theme@gnome-shell-extensions.gcampax.github.com"
 _roots = [
     os.path.join(home, ".local", "share", "gnome-shell", "extensions"),
@@ -213,7 +327,7 @@ PY
   echo "  ./install.sh --system-extension      install the picker extension system-wide (sudo; not 'in development')"
   echo "  ./install.sh --set-gnome-accent      also write the derived accent to GNOME accent-color (default: only with --wallpaper)"
   echo "  ./install.sh --no-set-gnome-accent   never write GNOME accent-color; keep the user's accent"
-  echo "  ./install.sh --no-extension          skip the Shell picker extension (installed by default)"
+  echo "  ./install.sh --no-extension          skip the Shell picker extension / KDE widget (installed by default)"
   echo "  ./install.sh --no-install-user-theme skip auto-installing the User Themes extension"
   echo "  ./install.sh --blur|--no-blur        coloured blur over Blur my Shell (on/off)"
   echo "  ./install.sh --blur-intensity 0..1   blur strength (implies --blur)"
@@ -784,6 +898,11 @@ ut_set() {
 # and both toggles share one park sleep instead of one per face.
 reload_themes() {
   local theme="$1" _shell=0 _gtk=0
+  # KDE applies colour scheme/icon changes live via plasma-apply-colorscheme
+  # and kbuildsycoca6; never toggle GNOME gsettings here.
+  if [[ $IS_KDE -eq 1 ]]; then
+    return 0
+  fi
   if component_enabled shell && [[ $_SHELL_CSS_CHANGED -eq 1 ]]; then
     _shell=1
   fi
@@ -881,8 +1000,14 @@ PY
 elif awk -v v="$GTK4_VER" 'BEGIN { split(v, a, "."); exit !(a[1] < 4 || (a[1] == 4 && a[2] < 16)) }'; then
   GTK4_OLD=1
 fi
-log "Environment: GNOME Shell ${SHELL_VER:-unknown}, GTK4 $GTK4_VER"
-if [[ -n "$SHELL_VER" ]] && awk -v v="$SHELL_VER" 'BEGIN { exit !(v < 47) }'; then
+if [[ $IS_KDE -eq 1 ]]; then
+  _PLASMA_VER="$(plasmashell --version 2>/dev/null | awk '{print $NF}' || true)"
+  log "Environment: KDE Plasma ${_PLASMA_VER:-unknown}, GTK4 $GTK4_VER"
+  unset _PLASMA_VER
+else
+  log "Environment: GNOME Shell ${SHELL_VER:-unknown}, GTK4 $GTK4_VER"
+fi
+if [[ $IS_KDE -eq 0 && -n "$SHELL_VER" ]] && awk -v v="$SHELL_VER" 'BEGIN { exit !(v < 47) }'; then
   warn "GNOME Shell < 47: some Shell and libadwaita rules will be ignored"
 fi
 if [[ $GTK4_OLD -eq 1 ]]; then
@@ -990,8 +1115,8 @@ if [[ -n "${THEMEDECK_APPLY:-}" && "${THEMEDECK_APPLY:-}" != none ]]; then
     [[ -n "$_c" ]] || continue
     _had_tokens=1
     case "$_c" in
-      shell|gtk|icons|opencode|opencode-desktop|firefox|thunderbird|btop|vscode|\
-      qbittorrent|ptyxis|flatpak|dhruva|extension) APPLY_SET["$_c"]=1 ;;
+      shell|kde|gtk|icons|opencode|opencode-desktop|firefox|thunderbird|btop|vscode|\
+      qbittorrent|ptyxis|konsole|flatpak|dhruva|extension) APPLY_SET["$_c"]=1 ;;
       *) warn "ignoring unknown component in selection: $_c" ;;
     esac
   done
@@ -1093,12 +1218,16 @@ if [[ -t 0 && $ASK_ALL -eq 0 && $ASK_NONE -eq 0 && -z "$ACCENT$ACCENT_HEX$NAME$P
   printf 'Generate theme from current wallpaper? [Y/n]: '
   read -r choice || true
   if [[ -z "$choice" || "$choice" =~ ^[Yy]$ ]]; then
-    SCHEME="$(resolve_scheme "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)")"
-    if [[ "$SCHEME" == "prefer-dark" ]]; then
-      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'" || true)"
+    if [[ $IS_KDE -eq 1 ]]; then
+      WALLPAPER="$(python3 "$ROOT/scripts/kde_wallpaper.py" 2>/dev/null || true)"
+    else
+      SCHEME="$(resolve_scheme "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)")"
+      if [[ "$SCHEME" == "prefer-dark" ]]; then
+        WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'" || true)"
+      fi
+      [[ -z "$WALLPAPER" || "$WALLPAPER" == "none" ]] && \
+        WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'" || true)"
     fi
-    [[ -z "$WALLPAPER" || "$WALLPAPER" == "none" ]] && \
-      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'" || true)"
   else
     printf "Terminal palette (Enter = Breath Silverfox, 'l' = list all, or a name): "
     read -r choice || true
@@ -1133,13 +1262,27 @@ import json, sys
 sys.exit(0 if json.load(open(sys.argv[1])).get('enabled') else 1)
 PY
   then
-    _wp_scheme="$(resolve_scheme "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)")"
-    WALLPAPER=""
-    if [[ "$_wp_scheme" == "prefer-dark" ]]; then
-      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'" || true)"
+    if [[ $IS_KDE -eq 1 ]]; then
+      WALLPAPER="$(python3 "$ROOT/scripts/kde_wallpaper.py" 2>/dev/null || true)"
+      _wp_path="$(python3 - "$STATE/wallpaper.json" <<'PY' 2>/dev/null
+import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get('path', '') or '')
+except Exception:
+    pass
+PY
+)"
+      [[ -n "$_wp_path" && -e "$_wp_path" ]] && WALLPAPER="$_wp_path"
+      unset _wp_path
+    else
+      _wp_scheme="$(resolve_scheme "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)")"
+      WALLPAPER=""
+      if [[ "$_wp_scheme" == "prefer-dark" ]]; then
+        WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | tr -d "'" || true)"
+      fi
+      [[ -z "$WALLPAPER" || "$WALLPAPER" == "none" ]] && \
+        WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'" || true)"
     fi
-    [[ -z "$WALLPAPER" || "$WALLPAPER" == "none" ]] && \
-      WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'" || true)"
     PALETTE=""
   else
     PALETTE=""
@@ -1204,17 +1347,19 @@ fi
 # user actually has blur on. With blur off, disable BMS again -- but
 # only if ThemeDeck previously managed it (a bms-prev snapshot
 # exists); a user's standalone BMS setup is left alone.
-if [[ "$BLUR" == 1 ]]; then
-  install_blur_my_shell || true
-  configure_blur_my_shell || true
-  enable_extension_uuid "$BMS_UUID" >/dev/null 2>&1 || true
-  # Ownership marker (not bms-prev.json, which is permanent): only a
-  # ThemeDeck-owned BMS may be disabled by a later blur-off apply.
-  printf 'managed\n' > "$STATE/bms-managed" 2>/dev/null || true
-elif [[ -f "$STATE/bms-managed" ]]; then
-  restore_bms_settings
-  disable_extension_uuid "$BMS_UUID" >/dev/null 2>&1 || true
-  rm -f "$STATE/bms-managed" 2>/dev/null || true
+if [[ $IS_KDE -eq 0 ]]; then
+  if [[ "$BLUR" == 1 ]]; then
+    install_blur_my_shell || true
+    configure_blur_my_shell || true
+    enable_extension_uuid "$BMS_UUID" >/dev/null 2>&1 || true
+    # Ownership marker (not bms-prev.json, which is permanent): only a
+    # ThemeDeck-owned BMS may be disabled by a later blur-off apply.
+    printf 'managed\n' > "$STATE/bms-managed" 2>/dev/null || true
+  elif [[ -f "$STATE/bms-managed" ]]; then
+    restore_bms_settings
+    disable_extension_uuid "$BMS_UUID" >/dev/null 2>&1 || true
+    rm -f "$STATE/bms-managed" 2>/dev/null || true
+  fi
 fi
 # Generating the icon set is the slowest render step; skip it entirely
 # when the icons component is not selected. Guarded: a partially updated
@@ -1225,10 +1370,16 @@ if ! component_enabled icons && \
 fi
 [[ -z "$WALLPAPER" && -n "$TINT" ]] && warn "--tint ignored without --wallpaper"
 
-# Read the GNOME colour scheme once and share it with the renderer and the
-# embedded Python blocks instead of spawning gsettings repeatedly.
-GS_SCHEME="$(resolve_scheme "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)")"
+# Read the active colour scheme once and share it with the renderer and the
+# embedded Python blocks instead of spawning probes repeatedly. On KDE the
+# scheme comes from kdeglobals (BreezeDark/BreezeLight/custom .colors).
+if [[ $IS_KDE -eq 1 ]]; then
+  GS_SCHEME="$(kde_color_scheme)"
+else
+  GS_SCHEME="$(resolve_scheme "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)")"
+fi
 export THEMEDECK_COLOR_SCHEME="$GS_SCHEME"
+export THEMEDECK_PLATFORM="$([[ $IS_KDE -eq 1 ]] && printf kde || printf gnome)"
 
 log "1/16  Rendering accent"
 python3 "$ROOT/scripts/render.py" "${RENDER_ARGS[@]}"
@@ -1306,7 +1457,7 @@ fi
 # backdrop then takes its hue/saturation from our palette (or, in
 # wallpaper mode, from the wallpaper-derived theme colours), never
 # from the raw wallpaper behind the surface.
-if [[ "$BLUR" == 1 ]]; then
+if [[ $IS_KDE -eq 0 && "$BLUR" == 1 ]]; then
   _bms_dir="$(find_ext_schemas_dir "$BMS_UUID" || true)"
   _panel_rgb="$(python3 -c 'import re,sys; m=re.search(r"#panel \{ background-color: rgba\((\d+),(\d+),(\d+),", open(sys.argv[1]).read()); print(",".join(m.groups()) if m else "")' "$STAGE/theme/gnome-shell/gnome-shell.css" 2>/dev/null)"
   if [[ -n "$_bms_dir" && -n "$_panel_rgb" ]] && GSETTINGS_SCHEMA_DIR="$_bms_dir/schemas" gsettings list-keys org.gnome.shell.extensions.blur-my-shell 2>/dev/null | grep -qx pipelines; then
@@ -1362,7 +1513,9 @@ fi
 ###############################################################################
 log "2/16  GNOME Shell + GTK3 theme ($THEME)"
 THEME_DIR="$HOME/.local/share/themes/$THEME"
-if component_enabled shell || component_enabled gtk; then
+if [[ $IS_KDE -eq 1 ]]; then
+  log "2/16  GNOME Shell theme - skipped (KDE uses the Plasma colour scheme)"
+elif component_enabled shell || component_enabled gtk; then
   # Shell and GTK share one metatheme directory. Only (re)build the subdirs of
   # enabled components and leave the others untouched: an rm -rf rebuild used
   # to delete gtk-3.0/ on a shell-only apply (while gtk-theme still named
@@ -1754,6 +1907,163 @@ else
 fi
 
 ###############################################################################
+if [[ $IS_KDE -eq 1 ]]; then
+  log "9/16  KDE Plasma settings"
+  backup "$HOME/.config/kdeglobals"
+  if component_enabled kde || component_enabled shell; then
+    _cs_src="$STAGE/kde/ThemeDeck.colors"
+    _cs_dst="$HOME/.local/share/color-schemes/ThemeDeck.colors"
+    if [[ -f "$_cs_src" ]]; then
+      mkdir -p "$(dirname "$_cs_dst")"
+      if ! cmp -s "$_cs_src" "$_cs_dst" 2>/dev/null; then
+        backup "$_cs_dst"
+        cp -a "$_cs_src" "$_cs_dst"
+        CHANGED=1
+      fi
+      if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+        # Two calls on purpose: applying the scheme name sets ColorScheme in
+        # kdeglobals, while "-a <accent> ThemeDeck" also reloads the .colors
+        # file when the scheme is already current (plain re-apply otherwise
+        # says "already set" and keeps stale colours after a palette change).
+        if plasma-apply-colorscheme ThemeDeck >/dev/null 2>&1 && \
+           plasma-apply-colorscheme -a "$ACCENT" ThemeDeck >/dev/null 2>&1; then
+          log "9/16  KDE colour scheme ThemeDeck applied (accent $ACCENT)"
+        elif plasma-apply-colorscheme ThemeDeck >/dev/null 2>&1; then
+          log "9/16  KDE colour scheme ThemeDeck applied"
+        else
+          warn "could not apply the KDE colour scheme; run: plasma-apply-colorscheme ThemeDeck"
+        fi
+      else
+        warn "plasma-apply-colorscheme not found; colour scheme installed but not activated"
+      fi
+      _kde_style="$(kreadconfig6 --file plasmarc --group Theme --key name 2>/dev/null || true)"
+      case "$_kde_style" in
+        ""|default|breeze-dark|breeze-light) ;;
+        *) warn "Plasma style '$_kde_style' may not follow the colour scheme (Breeze/default does)" ;;
+      esac
+      unset _kde_style
+    else
+      warn "KDE colour scheme missing from render output ($_cs_src)"
+    fi
+  fi
+  unset _cs_src _cs_dst
+
+  if component_enabled icons; then
+    if [[ -d "$ICON_DIR" ]]; then
+      _cur_icon="$(kreadconfig6 --file kdeglobals --group Icons --key Theme 2>/dev/null || true)"
+      if [[ "$_cur_icon" != "$ICON" ]]; then
+        backup "$HOME/.config/kdeglobals"
+        kwriteconfig6 --file kdeglobals --group Icons --key Theme "$ICON" || \
+          warn "could not set the KDE icon theme"
+        CHANGED=1
+      fi
+      kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+      unset _cur_icon
+    else
+      warn "Icon theme $ICON not installed; kept current icon theme"
+    fi
+  fi
+
+  # KWin blur (the KDE equivalent of Blur my Shell). An explicit --blur /
+  # --no-blur sets the effect on or off; plain applies without either flag
+  # leave KWin's blur untouched. uninstall.sh restores the backed-up kwinrc.
+  #
+  # KWin 6 only blurs the panel, menus and windows that declare a blur region
+  # (Wayland background-effect protocol, the X11 _KDE_NET_WM_BLUR_BEHIND
+  # region or a decoration region). WindowForceBlurRole lifts restrictions for
+  # those windows but does not create a region, so a scripted effect cannot
+  # blur arbitrary windows: older ThemeDeck versions installed one plus a
+  # translucency rule, which only made windows see-through. Clean that up
+  # instead of re-adding it.
+  if [[ "$BLUR" == 1 || "$BLUR" == 0 ]]; then
+    # A third-party blur replacement (Glass) blurs behind ordinary windows:
+    # its force-blur "ignore content blur region" option must stay on, the
+    # stock Blur effect must stay off, and windows need some translucency
+    # for the blur to show through. KWin's own Glass settings dialog drops
+    # keys it does not write, so (re)apply them here instead of toggling
+    # the stock effect (which would conflict with Glass).
+    _glass="$(kreadconfig6 --file kwinrc --group Plugins --key glassEnabled 2>/dev/null || true)"
+    if [[ "$_glass" == "true" ]]; then
+      _kde_rule=themedeck-translucency
+      if [[ "$BLUR" == 1 ]]; then
+        _kde_opacity="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(100-20*i+0.5); print v }')"
+        backup "$HOME/.config/kwinrc"
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurDecorations --type bool true
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurDocks --type bool true
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurMenus --type bool true
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurMatching --type bool false
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurNonMatching --type bool true
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key WindowClasses ''
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key IgnoreContentBlurRegion --type bool true
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeDecorations --type bool false
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeDocks --type bool false
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeMenus --type bool false
+        if [[ -z "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
+          backup "$HOME/.config/kwinrulesrc"
+          _kde_order="$(kreadconfig6 --file kwinrulesrc --group General --key Order 2>/dev/null || true)"
+          if [[ -z "$_kde_order" ]]; then
+            kwriteconfig6 --file kwinrulesrc --group General --key Order "$_kde_rule"
+          elif [[ ",$_kde_order," != *",$_kde_rule,"* ]]; then
+            kwriteconfig6 --file kwinrulesrc --group General --key Order "$_kde_order,$_kde_rule"
+          fi
+          unset _kde_order
+          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Description 'ThemeDeck translucency'
+          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass '^(?!xwaylandvideobridge$).*'
+          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclasscomplete --type bool false
+          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclassmatch 3
+          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key types 33
+        fi
+        # The Xwayland video bridge keeps a helper window with opacity 0 for
+        # X11 screen capture; forcing translucency on it makes it show up as a
+        # dark square in the middle of the desktop.
+        _kde_wmclass='^(?!xwaylandvideobridge$).*'
+        if [[ "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass 2>/dev/null || true)" != "$_kde_wmclass" ]]; then
+          backup "$HOME/.config/kwinrulesrc"
+          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass "$_kde_wmclass"
+          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclasscomplete --type bool false
+          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclassmatch 3
+        fi
+        unset _kde_wmclass
+        kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled --type bool true
+        kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactive "$_kde_opacity"
+        kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactiverule 2
+        kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactive "$_kde_opacity"
+        kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactiverule 2
+        log "KWin blur is provided by Glass - force-blur keys and window translucency (${_kde_opacity}%) refreshed"
+        unset _kde_opacity
+      else
+        if [[ -n "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
+          backup "$HOME/.config/kwinrulesrc"
+          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled --type bool false
+        fi
+        log "KWin blur is provided by Glass - window translucency turned off"
+      fi
+      unset _kde_rule
+      kwin_reload
+    else
+      backup "$HOME/.config/kwinrc"
+      if [[ "$BLUR" == 1 ]]; then
+        _kstrength="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(1+9*i+0.5); if (v<1) v=1; if (v>10) v=10; print v }')"
+        kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool true
+        kwriteconfig6 --file kwinrc --group Effect-blur --key blurStrength "$_kstrength"
+        unset _kstrength
+      else
+        kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool false
+      fi
+      # Drop the force-blur effect and the translucency rule of older versions.
+      kwriteconfig6 --file kwinrc --group Plugins --key themedeck-forceblurEnabled --type bool false
+      _kde_rule=themedeck-translucency
+      if [[ -n "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
+        backup "$HOME/.config/kwinrulesrc"
+        kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled --type bool false
+      fi
+      unset _kde_rule
+      kwin_reload
+    fi
+    unset _glass
+    printf 'managed\n' > "$STATE/kde-blur-managed"
+  fi
+else
 log "9/16  GNOME settings"
 unset GSETTINGS_SCHEMA_DIR || true
 # colour-scheme is owned by GNOME Settings; the theme follows it (light face
@@ -1813,11 +2123,12 @@ if component_enabled shell; then
     warn "User Themes extension is not active - the Shell theme will not be applied"
   fi
 fi
+fi
 
-# Dhruva (if installed)
+# Dhruva (if installed; GNOME Shell extension)
 DS="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
       -maxdepth 1 -type d -name 'dhruva@narkagni' 2>/dev/null | head -1 || true)"
-if [[ -n "$DS" && -d "$DS/schemas" ]]; then
+if [[ $IS_KDE -eq 0 && -n "$DS" && -d "$DS/schemas" ]]; then
   if should_apply_component dhruva "Dhruva dock"; then
     log "10/16  Dhruva dock"
     GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva background-color "'#2E3439'"
@@ -1826,6 +2137,46 @@ if [[ -n "$DS" && -d "$DS/schemas" ]]; then
     GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva indicator-color "'$ACCENT'"
   else
     log "10/16  Dhruva dock - skipped"
+  fi
+fi
+
+# KDE Plasma terminal: install the generated Konsole colour scheme and make
+# a dedicated ThemeDeck profile the default, so new Konsole windows follow
+# the selected palette without touching the user's other profiles.
+if [[ $IS_KDE -eq 1 ]]; then
+  if command -v konsole >/dev/null 2>&1 || [[ -d "$HOME/.local/share/konsole" || -f "$HOME/.config/konsolerc" ]]; then
+    if should_apply_component konsole "Konsole (${TERMINAL:-ThemeDeck})"; then
+      log "11/16  Konsole palette (${TERMINAL:-ThemeDeck})"
+      if [[ -f "$STAGE/kde/ThemeDeck.colorscheme" ]]; then
+        mkdir -p "$HOME/.local/share/konsole"
+        _kc_dst="$HOME/.local/share/konsole/ThemeDeck.colorscheme"
+        _kp_dst="$HOME/.local/share/konsole/ThemeDeck.profile"
+        if ! cmp -s "$STAGE/kde/ThemeDeck.colorscheme" "$_kc_dst" 2>/dev/null; then
+          backup "$_kc_dst"
+          cp -a "$STAGE/kde/ThemeDeck.colorscheme" "$_kc_dst"
+          CHANGED=1
+        fi
+        if ! cmp -s "$STAGE/kde/ThemeDeck.profile" "$_kp_dst" 2>/dev/null; then
+          backup "$_kp_dst"
+          cp -a "$STAGE/kde/ThemeDeck.profile" "$_kp_dst"
+          CHANGED=1
+        fi
+        if command -v kwriteconfig6 >/dev/null 2>&1; then
+          backup "$HOME/.config/konsolerc"
+          _cur_prof="$(kreadconfig6 --file konsolerc --group "Desktop Entry" --key DefaultProfile 2>/dev/null || true)"
+          if [[ "$_cur_prof" != "ThemeDeck.profile" ]]; then
+            kwriteconfig6 --file konsolerc --group "Desktop Entry" --key DefaultProfile ThemeDeck.profile
+            CHANGED=1
+          fi
+          unset _cur_prof
+        fi
+        unset _kc_dst _kp_dst
+      else
+        warn "Konsole colour scheme missing from render output"
+      fi
+    else
+      log "11/16  Konsole palette - skipped"
+    fi
   fi
 fi
 
@@ -2387,7 +2738,7 @@ PY
 fi
 
 ###############################################################################
-if [[ $WITH_EXTENSION -eq 1 ]]; then
+if [[ $WITH_EXTENSION -eq 1 && $IS_KDE -eq 0 ]]; then
   log "15/16  GNOME Shell picker extension"
   EXT_DST_USER="$HOME/.local/share/gnome-shell/extensions/themedeck@local"
   EXT_DST_SYS="$EXT_SYS_ROOT/themedeck@local"
@@ -2454,16 +2805,68 @@ if [[ $WITH_EXTENSION -eq 1 ]]; then
   else
     log "15/16  GNOME Shell picker extension kept installed, not enabled"
   fi
+elif [[ $IS_KDE -eq 1 && $WITH_EXTENSION -eq 1 ]]; then
+  # KDE equivalent of the picker extension: a Plasma widget (usable standalone
+  # via plasmawindowed from the applications menu) backed by scripts/kde_ui.py.
+  if [[ -f "$ROOT/kde/plasmoid/metadata.json" && -f "$ROOT/kde/plasmoid/contents/ui/main.qml" ]]; then
+    _ui_wrap="$STATE/kde-ui"
+    _ui_root="${ROOT//\'/\'\\\'\'}"
+    mkdir -p "$STATE"
+    cat > "$_ui_wrap" <<WRAP
+#!/bin/sh
+exec python3 '$_ui_root/scripts/kde_ui.py' "\$@"
+WRAP
+    chmod +x "$_ui_wrap"
+    unset _ui_wrap _ui_root
+    _ui_dst="$HOME/.local/share/plasma/plasmoids/local.themedeck"
+    _ui_ok=0
+    if command -v kpackagetool6 >/dev/null 2>&1; then
+      if [[ -d "$_ui_dst" ]]; then
+        kpackagetool6 --type Plasma/Applet --upgrade "$ROOT/kde/plasmoid" >/dev/null 2>&1 && _ui_ok=1
+      else
+        kpackagetool6 --type Plasma/Applet --install "$ROOT/kde/plasmoid" >/dev/null 2>&1 && _ui_ok=1
+      fi
+    fi
+    if [[ $_ui_ok -ne 1 ]]; then
+      # Plain copy fallback (also used when upgrade fails for a stale package).
+      rm -rf "$_ui_dst"
+      mkdir -p "$_ui_dst"
+      cp -a "$ROOT/kde/plasmoid/." "$_ui_dst/" && _ui_ok=1
+    fi
+    if [[ $_ui_ok -eq 1 ]]; then
+      mkdir -p "$HOME/.local/share/applications"
+      cat > "$HOME/.local/share/applications/themedeck.desktop" <<'DESK'
+[Desktop Entry]
+Type=Application
+Name=ThemeDeck
+Comment=Choose a palette, accent, blur and components for the ThemeDeck KDE theme
+Exec=plasmawindowed local.themedeck
+Icon=preferences-desktop-color
+Categories=Settings;DesktopSettings;
+Terminal=false
+StartupNotify=true
+DESK
+      command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+      log "15/16  ThemeDeck widget and launcher installed"
+    else
+      warn "could not install the ThemeDeck Plasma widget"
+    fi
+    unset _ui_dst _ui_ok
+  else
+    log "15/16  ThemeDeck widget sources missing - skipped"
+  fi
 else
   log "15/16  GNOME Shell picker extension - skipped"
 fi
 
 ###############################################################################
 python3 - "$STATE/installed.json" "$THEME" "$ICON" "$OC" "$BTOP" "$QBTHEME" \
-    "$ACCENT" "$PRESET" "$TERMINAL" "$PTYXIS_NAME" "$ROOT" "${THEMEDECK_APPLY:-all}" "${UT_DIR:-}" <<'PY'
+    "$ACCENT" "$PRESET" "$TERMINAL" "$PTYXIS_NAME" "$ROOT" "${THEMEDECK_APPLY:-all}" "${UT_DIR:-}" \
+    "${THEMEDECK_PLATFORM:-gnome}" <<'PY'
 import json, os, sys
 keys = ("theme", "icon", "opencode", "btop", "qb",
-        "accent", "preset", "terminal", "ptyxis", "repo", "apply", "ut_dir")
+        "accent", "preset", "terminal", "ptyxis", "repo", "apply", "ut_dir",
+        "platform")
 tmp = sys.argv[1] + ".tmp"
 with open(tmp, "w") as handle:
     json.dump(dict(zip(keys, sys.argv[2:])), handle, indent=2)
@@ -2494,12 +2897,17 @@ if [[ ${#GSETTINGS_FAILED[@]} -gt 0 ]]; then
   done
   unset _f
 fi
+if [[ $IS_KDE -eq 1 ]]; then
+  _KDE_APPLIED="KDE Plasma colour scheme (panel, popups, Qt windows), GTK3/GTK4 app CSS"
+else
+  _KDE_APPLIED="GNOME Shell and GTK3 apps"
+fi
 cat <<EOF
 $THEME is installed (accent $ACCENT, preset ${PRESET:-custom}).
 
-Applied live: GNOME Shell and GTK3 apps.
+Applied live: ${_KDE_APPLIED}.
 Needs a restart to pick up the new colours: GTK4/libadwaita apps, Firefox, OpenCode Desktop, icon caches.
-(A logout/login applies everything.)
+(Konsole: open a new window for the palette. A logout/login applies everything.)
 
 Switch accent:  ./install.sh --accent blue
 Custom color:   ./install.sh --accent-hex '#0A84FF' --name Ocean

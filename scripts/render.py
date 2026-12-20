@@ -55,6 +55,14 @@ GNOME_ACCENTS = {
 }
 
 
+def running_on_kde():
+    """True when this render targets a KDE Plasma session."""
+    platform = os.environ.get("THEMEDECK_PLATFORM", "").strip().lower()
+    if platform:
+        return platform == "kde"
+    return "kde" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+
+
 def gnome_accent_hex():
     """The accent selected in GNOME Settings is the source of truth."""
     return GNOME_ACCENTS.get(current_gnome_accent_name())
@@ -1434,8 +1442,52 @@ def _saved_icon_theme_name():
     return None
 
 
+def _kde_icon_theme_name():
+    """[Icons] Theme from KDE's kdeglobals (the set Plasma actually uses)."""
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(
+        os.path.expanduser("~"), ".config")
+    value = ""
+    # kdedefaults first, kdeglobals last: that is KConfig's merge order
+    # (Look-and-Feel defaults live in kdedefaults/kdeglobals).
+    for path in (os.path.join(config, "kdedefaults", "kdeglobals"),
+                 os.path.join(config, "kdeglobals")):
+        section = None
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    text = line.strip()
+                    if text.startswith("[") and text.endswith("]"):
+                        section = text[1:-1]
+                    elif section == "Icons" and text.startswith("Theme="):
+                        value = text.split("=", 1)[1].strip() or value
+        except OSError:
+            pass
+    return value
+
+
 @functools.lru_cache(maxsize=1)
 def _active_icon_theme_name():
+    # On KDE the icon set is stored in kdeglobals; gsettings answers for GNOME
+    # and can point at a GNOME-only set (Adwaita, ...) whose monochrome icons
+    # are unreadable on a Plasma panel.
+    if running_on_kde():
+        value = _kde_icon_theme_name()
+        if value.startswith("Papirus-ThemeDeck"):
+            # Our own overlay is active: inherit what it was generated from
+            # instead of nesting it inside itself.
+            value = ""
+            index = os.path.join(os.path.expanduser("~/.local/share/icons"),
+                                 "Papirus-ThemeDeck", "index.theme")
+            try:
+                with open(index, encoding="utf-8") as handle:
+                    for line in handle:
+                        if line.startswith("Inherits="):
+                            value = line.split("=", 1)[1].split(",")[0].strip()
+                            break
+            except OSError:
+                pass
+        if value and not value.startswith("Papirus-ThemeDeck"):
+            return value
     try:
         value = subprocess.check_output(
             ['gsettings', 'get', 'org.gnome.desktop.interface', 'icon-theme'],
@@ -1490,21 +1542,23 @@ def _walk_follow(base, only_dirs=None):
     the overlay must contain a recoloured file at every alias path -
     otherwise that size falls back to the unrecoloured base via Inherits.
 
-    ``only_dirs`` prunes the descent: below the top-level size dirs only
-    subdirs with those names are entered. Icon generation only ever looks
-    at places/mimetypes/actions, so this cuts an 86k-entry Papirus walk
-    (apps, categories, devices, panel, status, ...) down to the folders
-    that can actually contain folder icons - without their file lists,
-    colours, or the resulting overlay changing at all.
+    ``only_dirs`` prunes the descent: outside those category dirs only
+    subdirs with those names are entered (once inside one, e.g.
+    places/<size>/ in Breeze or <size>/places/ in Papirus, everything below
+    is walked). Icon generation only ever looks at
+    places/mimetypes/actions/status, so this cuts an 86k-entry Papirus walk
+    (apps, categories, devices, panel, ...) down to the folders that can
+    actually contain folder icons - without their file lists, colours, or
+    the resulting overlay changing at all.
     """
     # The same physical directory is reached through many alias paths
     # (symlinked size dirs); scanning it once per inode instead of once per
     # path turns tens of thousands of scandir/is_dir syscalls into a few
-    # hundred. The pruning decision depends on depth, so it is part of the
-    # cache key.
+    # hundred. The pruning decision depends on depth and on whether we are
+    # already inside a selected category, so both are part of the cache key.
     scan_cache = {}
 
-    def rec(folder, ancestors, depth):
+    def rec(folder, ancestors, depth, inside):
         try:
             st = os.stat(folder)
         except OSError:
@@ -1513,7 +1567,7 @@ def _walk_follow(base, only_dirs=None):
         if key in ancestors:
             return
         ancestors = ancestors | {key}
-        prune = only_dirs is not None and depth >= 1
+        prune = only_dirs is not None and depth >= 1 and not inside
         cache_key = (key, prune)
         cached = scan_cache.get(cache_key)
         if cached is None:
@@ -1538,9 +1592,11 @@ def _walk_follow(base, only_dirs=None):
         files, dirs = cached
         yield folder, files
         for name in dirs:
-            yield from rec(os.path.join(folder, name), ancestors, depth + 1)
+            yield from rec(os.path.join(folder, name), ancestors, depth + 1,
+                           inside or (only_dirs is not None and
+                                      name in only_dirs))
 
-    yield from rec(base, frozenset(), 0)
+    yield from rec(base, frozenset(), 0, False)
 
 
 def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
@@ -1736,8 +1792,12 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
         elif current is not None:
             sections[current].append(line)
     header = [l for l in sections.get("Icon Theme", [])
-              if not l.startswith(("Name=", "Comment=", "Inherits=", "Directories="))]
-    provided = sorted(written_dirs)
+              if not l.startswith(("Name=", "Name[", "Comment=", "Comment[",
+                                   "Inherits=", "Directories="))]
+    # Only list directories the base theme describes: a directory we wrote but
+    # the base index.theme has no section for (e.g. places/24 in Breeze) would
+    # be announced without a Size and make apps log "has no size field".
+    provided = sorted(d for d in written_dirs if d in sections)
     lines = ["[Icon Theme]",
              "Name=" + icon_name,
              "Comment=%s icons themed by ThemeDeck" % base_name,
@@ -2189,6 +2249,248 @@ def semantic_colors(values, term, light):
     }
 
 
+def _csv(color):
+    """'#RRGGBB' (or RGB tuple) -> KDE's 'R,G,B' INI notation."""
+    rgb = parse_hex(color) if isinstance(color, str) else tuple(color)
+    return "%d,%d,%d" % rgb
+
+
+def _kde_section(name, bg, alt, fg, accent, accent_hover, roles, inactive):
+    """One [Colors:*] block of a KDE colour scheme."""
+    bg_rgb = parse_hex(bg)
+    accent_rgb = parse_hex(accent)
+
+    def readable(color, target=4.5):
+        return adjust(color, bg, target)
+
+    def on_bg(color):
+        # Keep semantic colours visible on this section's background without
+        # losing their hue (KDE paints links/errors with these directly).
+        return readable(color, 3.0)
+
+    active = accent if contrast(accent_rgb, bg_rgb) >= 3.0 else readable(accent, 3.0)
+    lines = [
+        "[%s]" % name,
+        "BackgroundAlternate=" + _csv(alt),
+        "BackgroundNormal=" + _csv(bg),
+        "DecorationFocus=" + _csv(accent),
+        "DecorationHover=" + _csv(accent_hover),
+        "ForegroundActive=" + _csv(active),
+        "ForegroundInactive=" + _csv(inactive),
+        "ForegroundLink=" + _csv(on_bg(roles["link"])),
+        "ForegroundNegative=" + _csv(on_bg(roles["negative"])),
+        "ForegroundNeutral=" + _csv(on_bg(roles["neutral"])),
+        "ForegroundNormal=" + _csv(fg),
+        "ForegroundPositive=" + _csv(on_bg(roles["positive"])),
+        "ForegroundVisited=" + _csv(on_bg(roles["visited"])),
+        "",
+    ]
+    return lines
+
+
+def render_kde(out, values, term, is_light, colors):
+    """Render the KDE Plasma 6 artifacts into the stage (``kde/``).
+
+    Plasma 6's default Breeze desktop theme is colour-scheme driven
+    (its SVGs reference ``ColorScheme-*`` classes), so a complete
+    ``.colors`` scheme recolours panels, popups and Qt windows without
+    touching or shipping any SVG. Konsole gets a matching terminal scheme
+    and profile so new Konsole windows follow the selected palette.
+    """
+    if not term or not term.get("Background"):
+        try:
+            term = load_ptyxis_palette("Breath Silverfox", dark=not is_light)
+        except Exception:
+            term = None
+    accent = values["accent"]
+    accent_fg = values.get("accent_fg") or readable_fg(accent)
+    hover = to_hex(mix(parse_hex(accent), (0, 0, 0), 0.20))
+    hover = values.get("hover") or hover
+
+    if colors:
+        bg, fg = colors["bg"], colors["fg"]
+        muted = colors.get("muted")
+        surface = colors.get("surface")
+        surface2 = colors.get("surface2")
+    else:
+        if term:
+            bg = to_hex(parse_hex(term.get("Background", "#1E2229")))
+            fg = to_hex(parse_hex(term.get("Foreground", "#BBBBBB")))
+        else:
+            bg, fg = "#1E2229", "#BBBBBB"
+        muted = None
+        surface = surface2 = None
+    bg_rgb, fg_rgb = parse_hex(bg), parse_hex(fg)
+    if not surface:
+        surface = to_hex(mix(bg_rgb, fg_rgb, 0.10))
+    if not surface2:
+        surface2 = to_hex(mix(bg_rgb, fg_rgb, 0.16))
+    if not muted:
+        muted = adjust(to_hex(mix(fg_rgb, bg_rgb, 0.28)), surface, 4.5)
+    border = colors.get("border") if colors else None
+    if not border:
+        border = to_hex(mix(bg_rgb, fg_rgb, 0.28))
+
+    # ANSI slots give the semantic colours KDE uses for links/errors/etc.
+    t = term or {}
+    roles = {
+        "link": t.get("Color4") or "#1D99F3",
+        "visited": t.get("Color5") or "#9B59B6",
+        "negative": t.get("Color1") or "#DA4453",
+        "neutral": t.get("Color3") or "#F67400",
+        "positive": t.get("Color2") or "#27AE60",
+    }
+
+    # Slightly darker/lighter "complementary" surface for sidebars/terminals.
+    if is_light:
+        comp_bg, comp_alt, comp_fg = "#2A2E32", "#202326", "#FCFCFC"
+    else:
+        comp_bg = to_hex(mix(bg_rgb, (0, 0, 0), 0.35))
+        comp_alt = to_hex(mix(bg_rgb, (0, 0, 0), 0.55))
+        # The complementary surface is darker than the window background:
+        # palettes whose own fg/bg contrast is just above AA would land here
+        # unreadable (e.g. Jup/Nep/Sat at 2.4:1), so guarantee the contrast.
+        comp_fg = adjust(fg, comp_bg, 4.5)
+    comp_inactive = adjust(to_hex(mix(parse_hex(comp_fg), parse_hex(comp_bg), 0.30)),
+                           comp_bg, 4.5)
+
+    # Selection uses the accent as surface, so its foreground roles must stay
+    # readable on the accent itself.
+    sel_roles = {k: adjust(v, accent, 3.0) for k, v in roles.items()}
+    sel_fg = accent_fg
+    sel_inactive = adjust(to_hex(mix(parse_hex(accent_fg), parse_hex(accent), 0.35)),
+                          accent, 3.0)
+
+    lines = [
+        "# Generated by ThemeDeck - do not edit by hand",
+        "",
+        "[ColorEffects:Disabled]",
+        "Color=56,56,56",
+        "ColorAmount=0",
+        "ColorEffect=0",
+        "ContrastAmount=0.65",
+        "ContrastEffect=1",
+        "IntensityAmount=0.1",
+        "IntensityEffect=2",
+        "",
+        "[ColorEffects:Inactive]",
+        "ChangeSelectionColor=true",
+        "Color=112,111,110",
+        "ColorAmount=0.025",
+        "ColorEffect=2",
+        "ContrastAmount=0.1",
+        "ContrastEffect=2",
+        "Enable=false",
+        "IntensityAmount=0",
+        "IntensityEffect=0",
+        "",
+    ]
+    lines += _kde_section("Colors:Button", surface2, surface, fg,
+                          accent, hover, roles, muted)
+    lines += _kde_section("Colors:Complementary", comp_bg, comp_alt, comp_fg,
+                          accent, hover, roles, comp_inactive)
+    lines += _kde_section("Colors:Header", surface, surface2, fg,
+                          accent, hover, roles, muted)
+    lines += _kde_section("Colors:Header][Inactive", bg, surface, fg,
+                          accent, hover, roles, muted)
+    lines += _kde_section("Colors:Selection", accent, hover, sel_fg,
+                          accent, hover, sel_roles, sel_inactive)
+    lines += _kde_section("Colors:Tooltip", surface2, surface, fg,
+                          accent, hover, roles, muted)
+    lines += _kde_section("Colors:View", bg, surface, fg,
+                          accent, hover, roles, muted)
+    lines += _kde_section("Colors:Window", surface, surface2, fg,
+                          accent, hover, roles, muted)
+    lines += [
+        "[General]",
+        "ColorScheme=ThemeDeck",
+        "Name=ThemeDeck",
+        "shadeSortColumn=true",
+        "",
+        "[KDE]",
+        "contrast=4",
+        "",
+        "[WM]",
+        "activeBackground=" + _csv(surface),
+        "activeBlend=" + _csv(fg),
+        "activeForeground=" + _csv(fg),
+        "inactiveBackground=" + _csv(bg),
+        "inactiveBlend=" + _csv(muted),
+        "inactiveForeground=" + _csv(muted),
+        "",
+    ]
+    kde_dir = os.path.join(out, "kde")
+    os.makedirs(kde_dir, exist_ok=True)
+    with open(os.path.join(kde_dir, "ThemeDeck.colors"), "w",
+              encoding="utf-8") as handle:
+        handle.write("\n".join(lines))
+
+    # Konsole colour scheme from the same terminal palette.
+    if term:
+        tbg = to_hex(parse_hex(term.get("Background", bg)))
+        twhite = to_hex(parse_hex(term.get("Foreground", fg)))
+        ks = [
+            "[Background]",
+            "Color=" + _csv(tbg),
+            "[BackgroundFaint]",
+            "Color=" + _csv(tbg),
+            "[BackgroundIntense]",
+            "Color=" + _csv(mix(parse_hex(tbg), (255, 255, 255), 0.07)
+                            if luminance(parse_hex(tbg)) < 0.5 else
+                            mix(parse_hex(tbg), (0, 0, 0), 0.07)),
+            "",
+            "[Foreground]",
+            "Color=" + _csv(twhite),
+            "[ForegroundFaint]",
+            "Color=" + _csv(adjust(mix(parse_hex(twhite), parse_hex(tbg), 0.35),
+                                   tbg, 4.5)),
+            "[ForegroundIntense]",
+            "Color=" + _csv(term.get("Color15", "#FFFFFF")),
+            "",
+        ]
+        for idx in range(8):
+            ks += ["[Color%d]" % idx,
+                   "Color=" + _csv(term.get("Color%d" % idx, twhite))]
+            ks += ["[Color%dFaint]" % idx,
+                   "Color=" + _csv(adjust(term.get("Color%d" % idx, twhite),
+                                          tbg, 4.5))]
+            ks += ["[Color%dIntense]" % idx,
+                   "Color=" + _csv(term.get("Color%d" % (idx + 8), twhite))]
+        ks += [
+            "",
+            "[General]",
+            "Blur=false",
+            "Description=ThemeDeck",
+            "Name=ThemeDeck",
+            "Opacity=1",
+            "Wallpaper=",
+            "",
+        ]
+        with open(os.path.join(kde_dir, "ThemeDeck.colorscheme"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("\n".join(ks))
+        with open(os.path.join(kde_dir, "ThemeDeck.profile"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("[Appearance]\nColorScheme=ThemeDeck\n\n"
+                         "[General]\nName=ThemeDeck\nParent=FALLBACK/\n")
+
+    info = {
+        "scheme": "ThemeDeck",
+        "colorscheme": "ThemeDeck",
+        "profile": "ThemeDeck.profile",
+        "accent": accent,
+        "accent_fg": accent_fg,
+        "is_light": bool(is_light),
+        "terminal": values.get("terminal") or (term or {}).get("Name") or "",
+        "surface": surface,
+        "background": bg,
+        "foreground": fg,
+        "border": border,
+    }
+    with open(os.path.join(kde_dir, "theme.json"), "w", encoding="utf-8") as handle:
+        json.dump(info, handle, indent=2)
+
+
 def render_btop_light(dst, values, colors):
     """Build a readable btop theme for light mode from scratch.
 
@@ -2365,7 +2667,7 @@ def main():
         # Always extract a dark-tinted source; the lighten pipeline converts
         # it for light/default mode (one conversion, no double-lighten).
         wallpaper_colors = extract_colors(args.wallpaper, dark=True, tint=tint)
-        if not args.accent_hex and not args.accent:
+        if not args.accent_hex and not args.accent and not running_on_kde():
             gnome = current_gnome_accent_name()
             if gnome in GNOME_ACCENTS:
                 args.accent_hex = GNOME_ACCENTS[gnome]
@@ -2389,7 +2691,12 @@ def main():
         elif args.palette:
             # Pick the closest GNOME named accent so Shell/GTK4/libadwaita match.
             accent_hex = palette_accent(term) if term else None
-            if accent_hex:
+            if accent_hex and running_on_kde():
+                # KDE has no GNOME named accents: keep the palette's own
+                # vivid ANSI colour instead of snapping to a GNOME preset.
+                args.accent_hex = accent_hex
+                args.name = args.palette
+            elif accent_hex:
                 gnome_name = nearest_gnome_accent(accent_hex)
                 gnome_hex = GNOME_ACCENTS[gnome_name]
                 if gnome_name in palette["presets"]:
@@ -2399,10 +2706,11 @@ def main():
                     args.name = args.palette
         else:
             # Plain reapply: keep the accent currently selected in GNOME Settings.
-            gnome_hex = gnome_accent_hex()
-            if gnome_hex:
-                args.accent_hex = gnome_hex
-                args.name = "GNOME"
+            if not running_on_kde():
+                gnome_hex = gnome_accent_hex()
+                if gnome_hex:
+                    args.accent_hex = gnome_hex
+                    args.name = "GNOME"
     preset_name = args.accent or palette["default"]
     preset = palette["presets"].get(preset_name)
     if args.accent_hex:
@@ -2561,7 +2869,24 @@ def main():
         apply_shell_compat_fixes(
             os.path.join(out, "theme", "gnome-shell", "gnome-shell.css"),
             _dark["bg"], _dark["fg"], values["accent"], values["accent_fg"], False)
+        # The panel keeps its black backdrop in dark mode, so its text and
+        # icons must stay readable on black. The template's white maps to the
+        # palette's bright-white slot (Color15), which a few palettes set
+        # nearly black (Jup/Nep/Sat: #171717 -> invisible icons in the bar).
+        _panel_text = term.get("Color15") if term else None
+        if _panel_text:
+            try:
+                _panel_rgb = parse_hex(_panel_text)
+            except ValueError:
+                _panel_rgb = None
+            if _panel_rgb is not None and contrast(_panel_rgb, (0, 0, 0)) < 4.5:
+                with open(os.path.join(out, "theme", "gnome-shell",
+                                       "gnome-shell.css"), "a",
+                          encoding="utf-8") as handle:
+                    handle.write("#panel .panel-button { color: %s !important; }\n" %
+                                 adjust(_panel_rgb, (0, 0, 0), 4.5))
 
+    kde_colors = None
     if is_light:
         # If the selected palette face is already light, preserve its identity.
         # Otherwise derive a light tint from the dark palette's hue.
@@ -2570,6 +2895,7 @@ def main():
         else:
             hue_source = recolor_term if (term and args.palette) else term
         colors = semantic_colors(values, hue_source, True)
+        kde_colors = colors
         if args.wallpaper:
             # Make the wallpaper tint clearly visible while staying light/white.
             # The forced band scales with the slider: 0.5 = original band,
@@ -2793,6 +3119,15 @@ def main():
             # and appending the tint here only duplicated it.
 
     ensure_firefox_contrast(out, values["accent_fg"])
+
+    # KDE Plasma 6 artifacts (colour scheme + Konsole palette) from the same
+    # palette; harmless extra files in the stage on GNOME.
+    _kde_term = term
+    if args.wallpaper and is_light and wallpaper_term:
+        _kde_term = dict(wallpaper_term)
+        _kde_term["Background"] = colors["bg"]
+        _kde_term["Foreground"] = colors["fg"]
+    render_kde(out, values, _kde_term, is_light, kde_colors)
 
     if os.path.exists(out_final):
         if os.path.isdir(out_final) and not os.path.islink(out_final):

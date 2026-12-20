@@ -2,7 +2,7 @@
 
 > **Beta.** ThemeDeck is usable on GNOME 46–51 (verified on GNOME 48 (Debian) and GNOME 51 (Fedora)), but still evolving. Expect occasional visual rough edges and report issues with logs/screenshots.
 
-A modular, accent-aware desktop theme for GNOME (**46–51**; developed and verified on GNOME 48 (Debian) and 51 (Fedora)). It applies the selected palette across GNOME Shell, GTK, Firefox, OpenCode, terminal apps, and optional integrations, following GNOME’s accent and light/dark settings. Built-in presets, custom hex accents, and 244 bundled terminal palettes are supported.
+A modular, accent-aware desktop theme for GNOME (**46–51**; developed and verified on GNOME 48 (Debian) and 51 (Fedora)) and **KDE Plasma 6** (verified on Plasma 6.8). It applies the selected palette across GNOME Shell / KDE Plasma, GTK, Firefox, OpenCode, terminal apps, and optional integrations, following the desktop’s accent and light/dark settings. Built-in presets, custom hex accents, and 244 bundled terminal palettes are supported. On KDE it also installs a **ThemeDeck widget** with palette, accent, wallpaper, blur and component controls.
 
 ## Palette
 
@@ -46,6 +46,8 @@ GNOME settings applied: GTK theme `ThemeDeck`, shell theme `ThemeDeck`, and `acc
 - `glib-compile-schemas` (for the extension Preferences dialog)
 - Optional: Flatpak, Brave, OpenCode, Dhruva
 
+**KDE Plasma 6** additionally needs `plasma-apply-colorscheme`, `kwriteconfig6`, `kreadconfig6` and `kbuildsycoca6`; `kpackagetool6` / `plasmawindowed` (Plasma SDK) are optional and used to install and open the ThemeDeck widget.
+
 Missing system tools are installed automatically when a supported package manager is present (apt on Debian/Ubuntu, dnf on Fedora/RHEL, pacman on Arch, zypper on openSUSE): required ones (`python3`, Python GI/GdkPixbuf, `gsettings`, `flock`) fail the install with the exact manual command if installation is impossible, optional ones (`git`, `glib-compile-schemas`, `gtk-update-icon-cache`) only warn. Passwordless sudo is used when available, interactive sudo on a terminal; use `--no-install-deps` to disable auto-installation entirely. Dependency GNOME Shell extensions are likewise installed and activated by the installer: User Themes whenever the `shell` component is applied, and Blur my Shell only while blur is on.
 
 Run `./install.sh --check-deps` for a machine-readable report of required and optional tools, files and schemas. The extension's Preferences page shows the same report.
@@ -80,7 +82,7 @@ The installer checks which schemas and keys exist before writing them, so an old
 | Firefox / VS Code | Recent releases (best effort) |
 | Flatpak overrides | Flatpak 1.6+ (`xdg-config` shorthand) |
 
-On non-GNOME desktops the GTK3/GTK4 CSS, btop and app configs still install and work; only the Shell theme and GNOME settings are skipped (`gsettings` is still required and checked up front). Reload on Wayland needs logout/login, on X11 `Alt+F2 → r → Enter`.
+On **KDE Plasma 6** the GNOME Shell theme, GNOME settings, Dhruva dock and Shell extensions are skipped; the Plasma colour scheme, icon theme, KWin blur, Konsole palette and GTK/app integrations are applied instead (see the KDE section below). Reload on Wayland needs logout/login, on X11 `Alt+F2 → r → Enter`.
 
 ## Choosing an accent and a palette
 
@@ -105,9 +107,12 @@ Preferences/checkboxes):
 THEMEDECK_APPLY=shell,gtk,btop ./install.sh -y --palette 'Tokyo Night'
 ```
 
-Valid keys: `shell`, `gtk`, `icons`, `opencode`, `opencode-desktop`, `firefox`,
-`btop`, `vscode`, `qbittorrent`, `ptyxis`, `flatpak`, `dhruva`, `extension`.
-When the variable is unset the interactive prompts (or `--yes-all`/`--ask-none`) are used.
+Valid keys: `shell`, `kde`, `gtk`, `icons`, `opencode`, `opencode-desktop`,
+`firefox`, `thunderbird`, `btop`, `vscode`, `qbittorrent`, `ptyxis`, `konsole`,
+`flatpak`, `dhruva`, `extension`. On KDE use `kde` (Plasma colour scheme, icons
+setting, KWin blur) and `konsole` (Konsole scheme/profile); `shell`, `ptyxis`,
+`dhruva` and `extension` are GNOME-only no-ops. When the variable is unset the
+interactive prompts (or `--yes-all`/`--ask-none`) are used.
 
 
 During install, optional app integrations (OpenCode, Firefox, btop, qBittorrent, VS Code, Dhruva, Ptyxis, Flatpak overrides) are detected automatically. In a terminal the installer asks before applying each one; answer `a` for all or `s` to skip all remaining prompts.
@@ -159,6 +164,51 @@ Re-enabling the extension after a real disable re-applies the stored theme, and
 re-enabling within the grace period cancels the restore. Disabling the extension
 does **not** delete it; only `./uninstall.sh` does that.
 
+## KDE Plasma 6
+
+`./install.sh` detects a KDE session (`XDG_CURRENT_DESKTOP`) or accepts
+`THEMEDECK_PLATFORM=kde`. The rendered palette is written to
+`~/.local/share/color-schemes/ThemeDeck.colors` and applied with
+`plasma-apply-colorscheme` (including a second `-a <hex>` call so the active
+scheme reloads its colours); the Breeze `default` Plasma style follows the
+colour scheme automatically. The `kde` component also sets the generated icon
+theme in `kdeglobals` and, when blur is requested, enables KWin's Blur effect
+via `kwinrc` (`blurEnabled`, `blurStrength`) and
+`org.kde.KWin.reconfigure`. The `konsole` component installs
+`ThemeDeck.colorscheme` / `ThemeDeck.profile` into `~/.local/share/konsole`
+and selects `ThemeDeck.profile` in `konsolerc`. GTK, icons, OpenCode,
+Firefox, Thunderbird, btop, VS Code, qBittorrent and Flatpak work as on GNOME.
+
+KDE wallpaper mode resolves the current desktop image from
+`plasma-org.kde.plasma.desktop-appletsrc` (falling back to the active
+Look-and-Feel package's `contents/defaults`, e.g. `Next`) via
+`scripts/kde_wallpaper.py`, so `./install.sh --wallpaper` works without a path
+too; a custom image can still be passed with `--wallpaper PATH` or picked in
+the widget.
+
+### ThemeDeck widget (KDE Preferences equivalent)
+
+On KDE, `install.sh` installs the Plasma 6 widget `local.themedeck` into
+`~/.local/share/plasma/plasmoids/` and a launcher
+`~/.local/share/applications/themedeck.desktop` that opens it in its own window
+with `plasmawindowed local.themedeck`. It is a zero-build QML applet backed by
+`scripts/kde_ui.py` (wrapped at `~/.local/share/themedeck/kde-ui`), so the
+widget and CLI share the same `install.sh`/`uninstall.sh` pipeline, backups and
+state files (`kde-ui.json`, `apply.json`, `theme.json`, `wallpaper.json`).
+Use `--no-extension` to skip installing the widget.
+
+The window mirrors GNOME Preferences: searchable palette list with live colour
+previews, accent preset swatches plus **Auto** (palette/wallpaper-derived) and
+custom `#RRGGBB`, **Generate palette from wallpaper** with a native image picker
+and colour-strength slider, **KWin blur** switch and intensity slider,
+**Apply theme to** switches (KDE Plasma, GTK, icons, Konsole, OpenCode,
+OpenCode Desktop, Firefox, Thunderbird, btop, VS Code, qBittorrent, Flatpak)
+that apply or restore only that component immediately, **Requirements** listing
+required/optional tools and detected targets, **Check updates** (`git pull
+--ff-only`), **Apply theme**, **Refresh** and **Reset theme**. Reset restores the
+original desktop state with `uninstall.sh --keep-state` and keeps the widget
+installed; only a full `./uninstall.sh` removes the widget and launcher.
+
 ## Wallpaper-driven theme
 
 The picker has a **Generate from wallpaper** switch above the search box. When enabled, ThemeDeck extracts the dominant colours from the current wallpaper and renders a full theme from them (Shell, GTK, Firefox, btop, OpenCode, icons). Changing the wallpaper re-generates the theme automatically; selecting any theme from the list switches it off and applies that palette, while switching it off manually restores the last manually selected palette. Extracted background/foreground/accent colours are contrast-adjusted (using the same contrast functions as the renderer) so text stays readable even when the wallpaper has no very dark or very light pixels.
@@ -179,10 +229,12 @@ Colour extraction uses GdkPixbuf (`python3-gi`), which ships with GNOME; no Pill
 ./uninstall.sh
 ```
 
-This restores the backups and resets the GNOME settings for the components
-that were applied, removes the extension and all ThemeDeck state, and clears
-Flatpak overrides. It also accepts `--keep-state` to restore the system while
-keeping the extension/selection (used when the extension is disabled).
+This restores the backups and resets the desktop settings for the components
+that were applied (GNOME settings on GNOME; `kdeglobals`, `kwinrc` and
+`konsolerc` on KDE), removes the GNOME extension or the KDE widget/launcher and
+all ThemeDeck state, and clears Flatpak overrides. It also accepts
+`--keep-state` to restore the system while keeping the extension/selection
+(used when the GNOME extension is disabled and by the KDE widget's reset).
 
 To clear any remaining Flatpak overrides completely:
 
@@ -220,7 +272,9 @@ qbittorrent/      qBittorrent config.json + stylesheet.qss
 opencode/         OpenCode theme + cli.json example
 Firefox/          Firefox userChrome/color CSS
 vscode/           VS Code color-customization template
-scripts/          render.py (accent renderer) and palette utilities
+scripts/          render.py (accent renderer), palette utilities,
+                  kde_ui.py (widget backend), kde_wallpaper.py
+kde/plasmoid/     KDE Plasma 6 ThemeDeck widget (metadata.json + QML)
 ```
 
 ## Notes
