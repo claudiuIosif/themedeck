@@ -2949,13 +2949,16 @@ def main():
             term_bg = term["Background"]
             term_fg = term["Foreground"]
             # Prefer the actual rendered shell background when available.
-            try:
-                _css = open(os.path.join(out, "theme", "gnome-shell", "gnome-shell.css")).read()
-                _m = re.search(r'#panel\s*\{[^}]*background-color:\s*(#[0-9A-Fa-f]{6})', _css)
-                if _m:
-                    term_bg = _m.group(1)
-            except Exception:
-                pass
+            # Not on KDE: the GNOME Shell panel background is irrelevant
+            # there and used to turn the generated palette pure black.
+            if not running_on_kde():
+                try:
+                    _css = open(os.path.join(out, "theme", "gnome-shell", "gnome-shell.css")).read()
+                    _m = re.search(r'#panel\s*\{[^}]*background-color:\s*(#[0-9A-Fa-f]{6})', _css)
+                    if _m:
+                        term_bg = _m.group(1)
+                except Exception:
+                    pass
         wp_term["Background"] = term_bg
         wp_term["Foreground"] = term_fg
         wp_term["Cursor"] = term_fg

@@ -398,6 +398,29 @@ def load_ui():
     wp.setdefault("enabled", False)
     wp.setdefault("path", "")
     wp.setdefault("tint", 0.5)
+    if "custom" in wp:
+        wp["custom"] = bool(wp.get("custom")) and bool(wp.get("path"))
+        if not wp["custom"]:
+            wp["path"] = ""
+    else:
+        # Older state stored whatever the wallpaper was the last time the
+        # palette was generated, so changing the Plasma wallpaper kept
+        # deriving colours from the stale image. Only keep a path that is
+        # outside the wallpaper directories as an explicit custom choice.
+        saved = wp.get("path") or ""
+        custom = False
+        if saved:
+            real = os.path.realpath(os.path.expanduser(saved))
+            auto_roots = [
+                os.path.realpath(os.path.join(HOME, ".local", "share", "wallpapers")),
+                "/usr/share/wallpapers",
+                "/usr/share/backgrounds",
+            ]
+            custom = not any(real == root or real.startswith(root + os.sep)
+                             for root in auto_roots)
+        wp["custom"] = custom
+        if not custom:
+            wp["path"] = ""
     comps = ui.get("components")
     if not isinstance(comps, list):
         comps = list(COMPONENT_KEYS)
@@ -417,11 +440,13 @@ def persist_ui(ui, extra_files=None):
     components = [c for c in COMPONENT_KEYS if c in (ui.get("components") or [])]
     _write_json(APPLY_PATH, {"components": components})
     wp = ui.get("wallpaper") or {}
+    wp_custom = bool(wp.get("custom"))
     _write_json(WALLPAPER_PATH, {
         "enabled": bool(wp.get("enabled")),
         "lastTheme": ui.get("palette") or DEFAULT_PALETTE,
         "tint": float(wp.get("tint", 0.5)),
-        "path": wp.get("path") or "",
+        "path": (wp.get("path") or "") if wp_custom else "",
+        "custom": wp_custom,
     })
     _write_json(THEME_PATH, {
         "theme": "Wallpaper" if wp.get("enabled") else (ui.get("palette") or DEFAULT_PALETTE),
@@ -514,7 +539,9 @@ def build_state(ui=None, deps=None):
         },
         "wallpaper": {
             "enabled": bool((ui.get("wallpaper") or {}).get("enabled")),
-            "path": (ui.get("wallpaper") or {}).get("path") or "",
+            "path": ((ui.get("wallpaper") or {}).get("path") or "")
+                    if (ui.get("wallpaper") or {}).get("custom") else "",
+            "custom": bool((ui.get("wallpaper") or {}).get("custom")),
             "current": current_wall,
             "tint": float((ui.get("wallpaper") or {}).get("tint", 0.5)),
         },
@@ -545,7 +572,12 @@ def theme_args(ui):
     args = []
     wp = ui.get("wallpaper") or {}
     if wp.get("enabled"):
-        path = wp.get("path") or ""
+        # Only an explicitly chosen image is stored in "path"; otherwise
+        # resolve the current Plasma wallpaper every time so changing the
+        # wallpaper doesn't keep deriving colours from the old image.
+        path = ""
+        if wp.get("custom"):
+            path = wp.get("path") or ""
         if not path:
             path = kde_wallpaper.current_wallpaper()
         if path:
@@ -707,13 +739,22 @@ def cmd_apply_wallpaper(enabled, path="", tint=""):
         wp = ui["wallpaper"]
         if on:
             if path:
-                wp["path"] = path
-            elif not wp.get("path"):
-                wp["path"] = kde_wallpaper.current_wallpaper()
-            if not wp.get("path") or not os.path.exists(
+                resolved = kde_wallpaper.resolve_image(path)
+                if not resolved or not os.path.exists(resolved):
+                    return False, ("No wallpaper image found. Pick an image with "
+                                   "\"Choose image…\".")
+                wp["path"] = resolved
+                wp["custom"] = True
+            elif wp.get("custom") and wp.get("path") and os.path.exists(
                     kde_wallpaper.resolve_image(wp["path"])):
-                return False, ("No wallpaper image found. Pick an image with "
-                               "\"Choose image…\".")
+                wp["path"] = kde_wallpaper.resolve_image(wp["path"])
+            else:
+                current = kde_wallpaper.current_wallpaper()
+                if not current:
+                    return False, ("No wallpaper image found. Pick an image with "
+                                   "\"Choose image…\".")
+                wp["path"] = ""
+                wp["custom"] = False
             if tint != "":
                 wp["tint"] = _clamp01(tint, wp.get("tint", 0.5))
             wp["enabled"] = True

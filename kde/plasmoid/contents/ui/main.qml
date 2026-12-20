@@ -741,7 +741,7 @@ PlasmoidItem {
                                         id: tintSlider
                                         Layout.fillWidth: true
                                         from: 0; to: 1; stepSize: 0.05
-                                        enabled: !root.busy
+                                        enabled: !root.busy && root.stateData.wallpaper && root.stateData.wallpaper.enabled
                                         onPressedChanged: {
                                             if (!pressed && !root.busy) {
                                                 root.runUi(["apply-tint", value.toFixed(2)],
