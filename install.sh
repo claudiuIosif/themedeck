@@ -1998,6 +1998,12 @@ if [[ $IS_KDE -eq 1 ]]; then
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeDecorations --type bool false
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeDocks --type bool false
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeMenus --type bool false
+        # The Xwayland video bridge keeps a helper window with opacity 0 for
+        # X11 screen capture; forcing translucency on it makes it show up as a
+        # dark square in the middle of the desktop. Browsers and their web
+        # apps stay opaque too, so video and page content are never blurred
+        # or washed out by the wallpaper showing through.
+        _kde_wmclass='^(?!.*(?i:xwaylandvideobridge|brave|firefox|librewolf|waterfox|chromium|chrome|crx_|msedge|microsoft-edge|vivaldi|opera|yandex|tor-browser|epiphany|falkon|qutebrowser|konqueror)).*$'
         if [[ -z "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
           backup "$HOME/.config/kwinrulesrc"
           _kde_order="$(kreadconfig6 --file kwinrulesrc --group General --key Order 2>/dev/null || true)"
@@ -2008,15 +2014,11 @@ if [[ $IS_KDE -eq 1 ]]; then
           fi
           unset _kde_order
           kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Description 'ThemeDeck translucency'
-          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass '^(?!xwaylandvideobridge$).*'
+          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass "$_kde_wmclass"
           kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclasscomplete --type bool false
           kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclassmatch 3
           kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key types 33
         fi
-        # The Xwayland video bridge keeps a helper window with opacity 0 for
-        # X11 screen capture; forcing translucency on it makes it show up as a
-        # dark square in the middle of the desktop.
-        _kde_wmclass='^(?!xwaylandvideobridge$).*'
         if [[ "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass 2>/dev/null || true)" != "$_kde_wmclass" ]]; then
           backup "$HOME/.config/kwinrulesrc"
           kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass "$_kde_wmclass"
