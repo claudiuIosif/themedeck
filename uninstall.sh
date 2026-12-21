@@ -411,6 +411,16 @@ if [[ $IS_KDE_UN -eq 1 ]]; then
   if [[ $KEEP_STATE -eq 0 && -z "$ONLY" ]]; then
     rm -rf "$HOME/.local/share/plasma/plasmoids/local.themedeck"
     rm -f "$HOME/.local/share/applications/themedeck.desktop"
+    # Wallpaper watcher service (follows Plasma wallpaper changes while
+    # wallpaper mode is on).
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user disable --now themedeck-wallpaper-watch.service >/dev/null 2>&1 || true
+    fi
+    rm -f "$HOME/.config/systemd/user/themedeck-wallpaper-watch.service"
+    rm -f "$STATE/kde-wallpaper-watch"
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+    fi
     # Force-blur effect installed by the blur step (KWin loads effects from
     # here on the next start; removing it restores stock KWin behaviour).
     if command -v kpackagetool6 >/dev/null 2>&1; then

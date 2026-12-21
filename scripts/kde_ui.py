@@ -114,6 +114,63 @@ def _kread(file, *groups):
         return ""
 
 
+def wallpaper_target(ui):
+    """Resolve the image ThemeDeck's wallpaper mode derives colours from."""
+    wp = ui.get("wallpaper") or {}
+    if not wp.get("enabled"):
+        return ""
+    if wp.get("custom"):
+        raw = wp.get("path") or ""
+        resolver = getattr(kde_wallpaper, "resolve_image", None)
+        resolved = resolver(raw) if (raw and resolver) else raw
+        if resolved and os.path.exists(resolved):
+            return resolved
+    return kde_wallpaper.current_wallpaper() or ""
+
+
+def _wallpaper_image_sig(path):
+    """Cheap fingerprint of the wallpaper file (mtime ns + size)."""
+    if not path:
+        return None
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return [stat.st_mtime_ns, stat.st_size]
+
+
+def _wallpaper_state(ui):
+    """Contents of wallpaper.json, keeping what was last applied.
+
+    ``applied``/``appliedImage`` are only updated by ``run_full_apply`` after
+    a successful apply, so persist_ui() recomputing the state later (or a
+    wallpaper change mid-apply) cannot claim an image that was not rendered.
+    """
+    wp = ui.get("wallpaper") or {}
+    custom = bool(wp.get("custom"))
+    previous = _read_json(WALLPAPER_PATH, {})
+    if not isinstance(previous, dict):
+        previous = {}
+    return {
+        "enabled": bool(wp.get("enabled")),
+        "lastTheme": ui.get("palette") or DEFAULT_PALETTE,
+        "tint": float(wp.get("tint", 0.5)),
+        "path": (wp.get("path") or "") if custom else "",
+        "custom": custom,
+        "applied": previous.get("applied", ""),
+        "appliedImage": previous.get("appliedImage"),
+    }
+
+
+def _record_applied_wallpaper(target):
+    data = _read_json(WALLPAPER_PATH, {})
+    if not isinstance(data, dict):
+        data = {}
+    data["applied"] = target or ""
+    data["appliedImage"] = _wallpaper_image_sig(target) if target else None
+    _write_json(WALLPAPER_PATH, data)
+
+
 # --------------------------------------------------------------------------
 # Colour scheme (light/dark) and palette previews
 # --------------------------------------------------------------------------
@@ -440,14 +497,7 @@ def persist_ui(ui, extra_files=None):
     components = [c for c in COMPONENT_KEYS if c in (ui.get("components") or [])]
     _write_json(APPLY_PATH, {"components": components})
     wp = ui.get("wallpaper") or {}
-    wp_custom = bool(wp.get("custom"))
-    _write_json(WALLPAPER_PATH, {
-        "enabled": bool(wp.get("enabled")),
-        "lastTheme": ui.get("palette") or DEFAULT_PALETTE,
-        "tint": float(wp.get("tint", 0.5)),
-        "path": (wp.get("path") or "") if wp_custom else "",
-        "custom": wp_custom,
-    })
+    _write_json(WALLPAPER_PATH, _wallpaper_state(ui))
     _write_json(THEME_PATH, {
         "theme": "Wallpaper" if wp.get("enabled") else (ui.get("palette") or DEFAULT_PALETTE),
     })
@@ -575,11 +625,7 @@ def theme_args(ui):
         # Only an explicitly chosen image is stored in "path"; otherwise
         # resolve the current Plasma wallpaper every time so changing the
         # wallpaper doesn't keep deriving colours from the old image.
-        path = ""
-        if wp.get("custom"):
-            path = wp.get("path") or ""
-        if not path:
-            path = kde_wallpaper.current_wallpaper()
+        path = wallpaper_target(ui)
         if path:
             args += ["--wallpaper", path, "--tint", str(float(wp.get("tint", 0.5)))]
         else:
@@ -635,10 +681,17 @@ def _uninstall_script():
 
 
 def run_full_apply(ui, only=None, no_restore=False):
+    # Snapshot the image this apply will render before install.sh starts;
+    # the wallpaper may change while the pipeline is running, and watcher
+    # bookkeeping must reflect what was actually applied.
+    apply_target = wallpaper_target(ui)
     if only is None:
         selected = [c for c in COMPONENT_KEYS if c in ui["components"]]
         if not selected:
-            return _run([_uninstall_script(), "--yes", "--keep-state"])
+            ok, out = _run([_uninstall_script(), "--yes", "--keep-state"])
+            if ok:
+                _record_applied_wallpaper(apply_target)
+            return ok, out
         env_apply = ",".join(selected)
     else:
         env_apply = only
@@ -649,7 +702,10 @@ def run_full_apply(ui, only=None, no_restore=False):
     if only is None:
         # Full apply: restore components that are switched off.
         argv = [_install_script(), "-y"] + theme_args(ui)
-    return _run(argv, env_apply=env_apply)
+    ok, out = _run(argv, env_apply=env_apply)
+    if ok:
+        _record_applied_wallpaper(apply_target)
+    return ok, out
 
 
 def with_ui_action(mutate):
@@ -737,6 +793,7 @@ def cmd_apply_wallpaper(enabled, path="", tint=""):
     on = str(enabled).strip().lower() in ("1", "true", "yes", "on")
     def mutate(ui):
         wp = ui["wallpaper"]
+        was_enabled = bool(wp.get("enabled"))
         if on:
             if path:
                 resolved = kde_wallpaper.resolve_image(path)
@@ -758,9 +815,19 @@ def cmd_apply_wallpaper(enabled, path="", tint=""):
             if tint != "":
                 wp["tint"] = _clamp01(tint, wp.get("tint", 0.5))
             wp["enabled"] = True
-            # The accent now follows the wallpaper palette; an explicit
-            # preset/hex accent picked later overrides it again.
-            ui["accent"] = {"mode": "auto", "value": ""}
+            if not was_enabled:
+                # Entering wallpaper mode derives the accent from the image;
+                # an explicit accent picked later overrides it again and
+                # survives later wallpaper changes.
+                ui["accent"] = {"mode": "auto", "value": ""}
+            elif not path and tint == "":
+                # No-op refresh (e.g. the wallpaper watcher checking after
+                # the widget already applied): skip the full pipeline.
+                target = wallpaper_target(ui)
+                state = _read_json(WALLPAPER_PATH, {}) or {}
+                if (target and state.get("applied") == target and
+                        state.get("appliedImage") == _wallpaper_image_sig(target)):
+                    return True, "Wallpaper palette is already up to date."
         else:
             wp["enabled"] = False
             if tint != "":

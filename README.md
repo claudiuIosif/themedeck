@@ -197,6 +197,16 @@ widget and CLI share the same `install.sh`/`uninstall.sh` pipeline, backups and
 state files (`kde-ui.json`, `apply.json`, `theme.json`, `wallpaper.json`).
 Use `--no-extension` to skip installing the widget.
 
+The widget state lives in `~/.local/share/themedeck/kde-ui.json`. While
+**Generate palette from wallpaper** is on, `install.sh` also keeps a small
+systemd user service (`themedeck-wallpaper-watch.service`, wrapper
+`~/.local/share/themedeck/kde-wallpaper-watch`) running; when the Plasma
+wallpaper changes it reruns the normal wallpaper apply so the colour scheme,
+Konsole, GTK, btop and the other components follow the new image
+automatically (about a second after the wallpaper switch plus the normal
+render time). The watcher exits by itself when its code changes and systemd
+restarts it, and a full `./uninstall.sh` removes the service and wrapper.
+
 The window mirrors GNOME Preferences: searchable palette list with live colour
 previews, accent preset swatches plus **Auto** (palette/wallpaper-derived) and
 custom `#RRGGBB`, **Generate palette from wallpaper** with a native image picker
@@ -207,7 +217,8 @@ that apply or restore only that component immediately, **Requirements** listing
 required/optional tools and detected targets, **Check updates** (`git pull
 --ff-only`), **Apply theme**, **Refresh** and **Reset theme**. Reset restores the
 original desktop state with `uninstall.sh --keep-state` and keeps the widget
-installed; only a full `./uninstall.sh` removes the widget and launcher.
+installed; only a full `./uninstall.sh` removes the widget, launcher, watcher
+service and `~/.local/share/themedeck/kde-wallpaper-watch` wrapper.
 
 ## Wallpaper-driven theme
 

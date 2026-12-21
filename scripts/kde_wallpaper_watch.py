@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Refresh ThemeDeck's wallpaper theme when the Plasma wallpaper changes.
+
+ThemeDeck's "Generate palette from wallpaper" mode (state in
+``~/.local/share/themedeck/kde-ui.json``) derives the KDE colour scheme,
+Konsole, GTK, btop and the other themed apps from the current Plasma
+wallpaper. This helper runs as the systemd user service
+``themedeck-wallpaper-watch.service``: whenever the Plasma wallpaper
+configuration changes while wallpaper mode is on, it reruns the normal
+``kde_ui.py apply-wallpaper`` pipeline so every component follows the new
+image without pressing Apply in the widget.
+
+It also exits when its own code (or the modules it imports) changes on
+disk; systemd's ``Restart=always`` then starts it again with the new code.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "scripts")
+sys.path.insert(0, SCRIPTS)
+import kde_ui  # noqa: E402
+import kde_wallpaper  # noqa: E402, F401  (imported by kde_ui; keep for clarity)
+
+POLL_SECONDS = 1.0
+KDE_UI = os.path.join(SCRIPTS, "kde_ui.py")
+WALLPAPER_STATE = os.path.join(kde_ui.STATE, "wallpaper.json")
+
+
+def _config_home():
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.join(
+        os.path.expanduser("~"), ".config")
+
+
+def _stat(path):
+    try:
+        stat = os.stat(path)
+        return [stat.st_mtime_ns, stat.st_size]
+    except OSError:
+        return None
+
+
+def _watched_files():
+    cfg = _config_home()
+    return [
+        os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"),
+        os.path.join(cfg, "kdeglobals"),
+        os.path.join(cfg, "kdedefaults", "kdeglobals"),
+        kde_ui.UI_PATH,
+        WALLPAPER_STATE,
+        os.path.join(kde_ui.STATE, "installed.json"),
+    ]
+
+
+def _signature():
+    return [_stat(path) for path in _watched_files()]
+
+
+def _code_signature():
+    return [_stat(os.path.abspath(__file__)),
+            _stat(os.path.join(SCRIPTS, "kde_ui.py")),
+            _stat(os.path.join(SCRIPTS, "kde_wallpaper.py"))]
+
+
+def _subprocess_env():
+    """Environment for install.sh even when started early by systemd."""
+    env = os.environ.copy()
+    env["THEMEDECK_PLATFORM"] = "kde"
+    runtime = env.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    env.setdefault("XDG_RUNTIME_DIR", runtime)
+    if not env.get("DBUS_SESSION_BUS_ADDRESS"):
+        bus = os.path.join(runtime, "bus")
+        if os.path.exists(bus):
+            env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + bus
+    if not env.get("WAYLAND_DISPLAY"):
+        try:
+            for name in sorted(os.listdir(runtime)):
+                if name.startswith("wayland-") and not name.endswith(".lock"):
+                    env["WAYLAND_DISPLAY"] = name
+                    break
+        except OSError:
+            pass
+    if not env.get("DISPLAY"):
+        try:
+            for name in sorted(os.listdir("/tmp/.X11-unix")):
+                if name.startswith("X") and name[1:].isdigit():
+                    env["DISPLAY"] = ":" + name[1:]
+                    break
+        except OSError:
+            pass
+    return env
+
+
+def _apply_palette():
+    try:
+        proc = subprocess.run(
+            [sys.executable, KDE_UI, "apply-wallpaper", "1", "", ""],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            timeout=900, env=_subprocess_env())
+    except Exception as exc:
+        print("wallpaper apply failed: %s" % exc, flush=True)
+        return False
+    output = (proc.stdout or "").strip()
+    ok = False
+    try:
+        ok = bool(json.loads(output.splitlines()[-1]).get("ok"))
+    except Exception:
+        pass
+    if not ok:
+        print("wallpaper apply failed (rc=%s):\n%s" %
+              (proc.returncode, output[-2000:]), flush=True)
+    return ok
+
+
+def needs_refresh(ui):
+    """True when wallpaper mode is on and the palette is not for this image."""
+    wp = ui.get("wallpaper") or {}
+    if not wp.get("enabled"):
+        return False, ""
+    target = kde_ui.wallpaper_target(ui)
+    if not target:
+        return False, ""
+    state = kde_ui._read_json(WALLPAPER_STATE, {}) or {}
+    image = kde_ui._wallpaper_image_sig(target)
+    if state.get("applied") == target and state.get("appliedImage") == image:
+        return False, target
+    return True, target
+
+
+def main():
+    baseline = _signature()
+    code = _code_signature()
+    print("ThemeDeck wallpaper watcher started", flush=True)
+    while True:
+        time.sleep(POLL_SECONDS)
+        if _code_signature() != code:
+            print("code changed, exiting for systemd restart", flush=True)
+            return 0
+        sig = _signature()
+        if sig == baseline:
+            continue
+        baseline = sig
+        try:
+            ui = kde_ui.load_ui()
+        except Exception as exc:
+            print("could not read ThemeDeck state: %s" % exc, flush=True)
+            continue
+        try:
+            refresh, target = needs_refresh(ui)
+        except Exception as exc:
+            print("could not check wallpaper state: %s" % exc, flush=True)
+            continue
+        if not refresh:
+            continue
+        print("wallpaper changed -> %s; regenerating palette" % target,
+              flush=True)
+        _apply_palette()
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)

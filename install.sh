@@ -217,6 +217,7 @@ if platform == "kde":
         "installer": "install.sh",
         "uninstaller": "uninstall.sh",
         "wallpaper helper": "scripts/kde_wallpaper.py",
+        "wallpaper watcher": "scripts/kde_wallpaper_watch.py",
         "ui backend": "scripts/kde_ui.py",
         "plasmoid metadata": "kde/plasmoid/metadata.json",
         "plasmoid main": "kde/plasmoid/contents/ui/main.qml",
@@ -2854,6 +2855,50 @@ DESK
       warn "could not install the ThemeDeck Plasma widget"
     fi
     unset _ui_dst _ui_ok
+
+    # Wallpaper watcher: follows Plasma wallpaper changes while the widget's
+    # "Generate palette from wallpaper" mode is on. The service is left
+    # running when only the sources changed (restarting it during its own
+    # apply would interrupt the install it is running); the helper exits by
+    # itself when its code changes and systemd restarts it.
+    if [[ -f "$ROOT/scripts/kde_wallpaper_watch.py" ]]; then
+      _ww_wrap="$STATE/kde-wallpaper-watch"
+      _ww_root="${ROOT//\'/\'\\\'\'}"
+      mkdir -p "$STATE"
+      cat > "$_ww_wrap" <<WRAP
+#!/bin/sh
+exec python3 '$_ww_root/scripts/kde_wallpaper_watch.py' "\$@"
+WRAP
+      chmod +x "$_ww_wrap"
+      unset _ww_wrap _ww_root
+      _ww_unit="$HOME/.config/systemd/user/themedeck-wallpaper-watch.service"
+      _ww_unit_text="[Unit]
+Description=ThemeDeck wallpaper palette watcher
+
+[Service]
+Type=simple
+ExecStart=\"$STATE/kde-wallpaper-watch\"
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target"
+      _ww_changed=0
+      if [[ ! -f "$_ww_unit" || "$(cat "$_ww_unit" 2>/dev/null || true)" != "$_ww_unit_text" ]]; then
+        mkdir -p "$(dirname "$_ww_unit")"
+        printf '%s\n' "$_ww_unit_text" > "$_ww_unit"
+        _ww_changed=1
+      fi
+      if command -v systemctl >/dev/null 2>&1; then
+        [[ $_ww_changed -eq 1 ]] && systemctl --user daemon-reload >/dev/null 2>&1 || true
+        systemctl --user enable themedeck-wallpaper-watch.service >/dev/null 2>&1 || true
+        if [[ $_ww_changed -eq 1 ]] || ! systemctl --user is-active --quiet themedeck-wallpaper-watch.service 2>/dev/null; then
+          systemctl --user restart themedeck-wallpaper-watch.service >/dev/null 2>&1 || \
+            warn "could not start the ThemeDeck wallpaper watcher service"
+        fi
+      fi
+      unset _ww_unit _ww_unit_text _ww_changed
+    fi
   else
     log "15/16  ThemeDeck widget sources missing - skipped"
   fi
