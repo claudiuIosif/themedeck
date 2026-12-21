@@ -11,7 +11,7 @@ single JSON object on stdout:
     apply-accent MODE [VALUE]        MODE: preset | hex | auto
     apply-wallpaper 0|1 [PATH] [TINT]
     apply-tint VALUE
-    apply-blur 0|1 [INTENSITY]
+    apply-blur 0|1 [INTENSITY] [TRANSPARENCY]
     toggle-component KEY 0|1
     select-all 0|1
     reset
@@ -385,13 +385,30 @@ def _default_blur():
     # as off made the widget show blur disabled and the next Apply pass
     # --no-blur, turning the user's blur off.
     raw = _kread("kwinrc", "Plugins", "blurEnabled").strip().lower()
-    enabled = raw != "false"
-    strength = _kread("kwinrc", "Effect-blur", "blurStrength")
+    glass = _kread("kwinrc", "Plugins", "glassEnabled").strip().lower() == "true"
+    if glass:
+        # With Glass installed the stock Blur plugin is off; ThemeDeck's
+        # translucency rule is what turns the blurred-glass look on/off.
+        enabled = _kread("kwinrulesrc", "themedeck-translucency",
+                         "Enabled").strip().lower() != "false"
+        strength = _kread("kwinrc", "Effect-blurplus", "BlurStrength")
+    else:
+        enabled = raw != "false"
+        strength = _kread("kwinrc", "Effect-blur", "blurStrength")
     try:
         intensity = max(0.0, min(1.0, (float(strength) - 1.0) / 9.0))
     except Exception:
         intensity = 0.5
-    return {"enabled": enabled, "intensity": round(intensity, 2)}
+    # How see-through blurred windows are: the translucency rule stores the
+    # window opacity (100% opaque .. 80% at full transparency). Without the
+    # rule, fall back to the single-slider mapping (transparency=intensity).
+    opacity = _kread("kwinrulesrc", "themedeck-translucency", "opacityactive")
+    try:
+        transparency = max(0.0, min(1.0, (100.0 - float(opacity)) / 20.0))
+    except Exception:
+        transparency = intensity
+    return {"enabled": enabled, "intensity": round(intensity, 2),
+            "transparency": round(transparency, 2)}
 
 
 def _components_from_apply(value):
@@ -448,9 +465,14 @@ def load_ui():
     # Fill in missing keys from older/partial state.
     ui.setdefault("palette", DEFAULT_PALETTE)
     ui.setdefault("accent", {"mode": "preset", "value": "red"})
-    blur = ui.setdefault("blur", {"enabled": False, "intensity": 0.5})
+    blur = ui.setdefault("blur", {"enabled": False, "intensity": 0.5,
+                                  "transparency": 0.5})
     blur.setdefault("enabled", False)
     blur.setdefault("intensity", 0.5)
+    if "transparency" not in blur:
+        # State written before the transparency slider existed: intensity
+        # also drove the window opacity, so keep the current look.
+        blur["transparency"] = blur.get("intensity", 0.5)
     wp = ui.setdefault("wallpaper", {"enabled": False, "path": "", "tint": 0.5})
     wp.setdefault("enabled", False)
     wp.setdefault("path", "")
@@ -586,6 +608,8 @@ def build_state(ui=None, deps=None):
         "blur": {
             "enabled": bool((ui.get("blur") or {}).get("enabled")),
             "intensity": float((ui.get("blur") or {}).get("intensity", 0.5)),
+            "transparency": float((ui.get("blur") or {}).get(
+                "transparency", (ui.get("blur") or {}).get("intensity", 0.5))),
         },
         "wallpaper": {
             "enabled": bool((ui.get("wallpaper") or {}).get("enabled")),
@@ -642,7 +666,10 @@ def theme_args(ui):
     # auto: omit accent flags so KDE derives it from the palette/wallpaper.
     blur = ui.get("blur") or {}
     if blur.get("enabled"):
-        args += ["--blur-intensity", str(float(blur.get("intensity", 0.5)))]
+        intensity = float(blur.get("intensity", 0.5))
+        transparency = float(blur.get("transparency", intensity))
+        args += ["--blur-intensity", str(intensity),
+                 "--blur-transparency", str(transparency)]
     else:
         args += ["--no-blur"]
     return args
@@ -652,6 +679,7 @@ def _run(argv, env_apply=None, timeout=300):
     env = os.environ.copy()
     env["THEMEDECK_PLATFORM"] = "kde"
     for key in ("THEMEDECK_BLUR", "THEMEDECK_BLUR_INTENSITY",
+                "THEMEDECK_BLUR_TRANSPARENCY",
                 "THEMEDECK_APP_BLUR_STATIC", "THEMEDECK_COLOR_SCHEME"):
         env.pop(key, None)
     if env_apply is None:
@@ -850,13 +878,17 @@ def cmd_apply_tint(value):
     return with_ui_action(mutate)
 
 
-def cmd_apply_blur(enabled, intensity=""):
+def cmd_apply_blur(enabled, intensity="", transparency=""):
     on = str(enabled).strip().lower() in ("1", "true", "yes", "on")
     def mutate(ui):
         blur = ui["blur"]
         blur["enabled"] = on
         if intensity != "":
             blur["intensity"] = _clamp01(intensity, blur.get("intensity", 0.5))
+        if transparency != "":
+            blur["transparency"] = _clamp01(
+                transparency,
+                blur.get("transparency", blur.get("intensity", 0.5)))
         persist_ui(ui)
         ok, out = run_full_apply(ui)
         return ok, out
@@ -978,7 +1010,8 @@ def main(argv):
         elif cmd == "apply-blur":
             result = cmd_apply_blur(
                 args[0] if args else "0",
-                args[1] if len(args) > 1 else "")
+                args[1] if len(args) > 1 else "",
+                args[2] if len(args) > 2 else "")
         elif cmd == "toggle-component":
             result = cmd_toggle_component(
                 args[0] if args else "", args[1] if len(args) > 1 else "0")

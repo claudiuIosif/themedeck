@@ -332,6 +332,7 @@ PY
   echo "  ./install.sh --no-install-user-theme skip auto-installing the User Themes extension"
   echo "  ./install.sh --blur|--no-blur        coloured blur over Blur my Shell (on/off)"
   echo "  ./install.sh --blur-intensity 0..1   blur strength (implies --blur)"
+  echo "  ./install.sh --blur-transparency 0..1 how see-through blurred windows are (implies --blur)"
   echo "  ./install.sh --with-extension        reinstall the Shell picker extension this run"
   echo "  ./install.sh --no-restore-skipped    do not restore unchecked components to their pre-theme state"
   echo "  ./install.sh --restart-apps          opt in to restarting Firefox/OpenCode after applying"
@@ -1182,6 +1183,7 @@ WALLPAPER=""
 TINT=""
 BLUR=""
 BLUR_INTENSITY=""
+BLUR_TRANSPARENCY=""
 WITH_EXTENSION=1
 AUTO_INSTALL_USER_THEME=1
 RESTART_APPS=0
@@ -1207,7 +1209,7 @@ _clamp01() {
 while [[ $# -gt 0 ]]; do
   # Options taking a value must have one that is not another option.
   case "$1" in
-    --accent|--accent-hex|--name|--palette|--wallpaper|--tint|--blur-intensity)
+    --accent|--accent-hex|--name|--palette|--wallpaper|--tint|--blur-intensity|--blur-transparency)
       if [[ $# -lt 2 || "${2:-}" == --* ]]; then
         warn "option $1 requires a value"; exit 1
       fi ;;
@@ -1220,8 +1222,9 @@ while [[ $# -gt 0 ]]; do
     --wallpaper)    WALLPAPER="${2:-}"; shift 2 ;;
     --tint)         TINT="$(_clamp01 --tint "${2:-}")"; shift 2 ;;
     --blur)         BLUR=1; shift ;;
-    --no-blur)      BLUR=0; BLUR_INTENSITY=0; shift ;;
+    --no-blur)      BLUR=0; BLUR_INTENSITY=0; BLUR_TRANSPARENCY=0; shift ;;
     --blur-intensity) BLUR=1; BLUR_INTENSITY="$(_clamp01 --blur-intensity "${2:-}")"; shift 2 ;;
+    --blur-transparency) BLUR=1; BLUR_TRANSPARENCY="$(_clamp01 --blur-transparency "${2:-}")"; shift 2 ;;
     --with-extension) WITH_EXTENSION=1; shift ;;
     --no-extension)   WITH_EXTENSION=0; shift ;;
     --install-user-theme)    AUTO_INSTALL_USER_THEME=1; shift ;;
@@ -1333,6 +1336,8 @@ RENDER_ARGS=(--out "$STAGE")
 [[ -z "$BLUR" && -n "${THEMEDECK_BLUR:-}" ]] && BLUR="$THEMEDECK_BLUR"
 [[ -z "$BLUR_INTENSITY" && -n "${THEMEDECK_BLUR_INTENSITY:-}" ]] && \
   BLUR_INTENSITY="$THEMEDECK_BLUR_INTENSITY"
+[[ -z "$BLUR_TRANSPARENCY" && -n "${THEMEDECK_BLUR_TRANSPARENCY:-}" ]] && \
+  BLUR_TRANSPARENCY="$THEMEDECK_BLUR_TRANSPARENCY"
 if [[ -z "$BLUR" || -z "$BLUR_INTENSITY" ]]; then
   # Read the stored values straight from dconf: schema-independent, so
   # this also works mid dev/apply cycle, when the uninstall step has
@@ -1367,10 +1372,23 @@ if [[ -z "$BLUR" || -z "$BLUR_INTENSITY" ]]; then
   fi
   unset _td_schema _b _bi
 fi
+if [[ "$BLUR" == 1 && -z "$BLUR_INTENSITY" ]]; then
+  BLUR_INTENSITY=0.5
+fi
+# Older callers (GNOME extension, plain `--blur-intensity`) only send the
+# blur strength, which used to drive the transparency too: keep that
+# coupled default when the separate transparency value is absent.
+if [[ "$BLUR" == 1 && -z "$BLUR_TRANSPARENCY" ]]; then
+  BLUR_TRANSPARENCY="$BLUR_INTENSITY"
+fi
+if [[ ! "$BLUR_TRANSPARENCY" =~ ^-?[0-9]+([.][0-9]*)?$|^-?[.][0-9]+$ ]]; then
+  BLUR_TRANSPARENCY="${BLUR_INTENSITY:-0.5}"
+fi
+BLUR_TRANSPARENCY="$(awk -v v="$BLUR_TRANSPARENCY" 'BEGIN { if (v < 0) print 0; else if (v > 1) print 1; else print v }')"
 if [[ "$BLUR" == 1 && -n "$BLUR_INTENSITY" ]]; then
-  RENDER_ARGS+=(--blur-intensity "$BLUR_INTENSITY")
+  RENDER_ARGS+=(--blur-intensity "$BLUR_INTENSITY" --blur-transparency "$BLUR_TRANSPARENCY")
 elif [[ "$BLUR" == 1 ]]; then
-  RENDER_ARGS+=(--blur)
+  RENDER_ARGS+=(--blur --blur-transparency "$BLUR_TRANSPARENCY")
 fi
 # Shell blur itself comes from Blur my Shell (palette tint stays in
 # ThemeDeck CSS). BMS is installed/configured/enabled only while the
@@ -2043,8 +2061,10 @@ if [[ $IS_KDE -eq 1 ]]; then
     if [[ "$_glass" == "true" ]]; then
       _kde_rule=themedeck-translucency
       if [[ "$BLUR" == 1 ]]; then
-        _kde_opacity="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(100-20*i+0.5); print v }')"
+        _kde_opacity="$(awk -v t="${BLUR_TRANSPARENCY:-0.5}" 'BEGIN { if (t<0) t=0; if (t>1) t=1; v=int(100-20*t+0.5); print v }')"
+        _kstrength="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(1+9*i+0.5); if (v<1) v=1; if (v>10) v=10; print v }')"
         backup "$HOME/.config/kwinrc"
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurStrength "$_kstrength"
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurDecorations --type bool true
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurDocks --type bool true
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurMenus --type bool true
@@ -2088,8 +2108,8 @@ if [[ $IS_KDE -eq 1 ]]; then
         kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactiverule 2
         kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactive "$_kde_opacity"
         kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactiverule 2
-        log "KWin blur is provided by Glass - force-blur keys and window translucency (${_kde_opacity}%) refreshed"
-        unset _kde_opacity
+        log "KWin blur is provided by Glass - strength ${_kstrength}/10, window opacity ${_kde_opacity}% refreshed"
+        unset _kde_opacity _kstrength
       else
         if [[ -n "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
           backup "$HOME/.config/kwinrulesrc"

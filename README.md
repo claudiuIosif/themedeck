@@ -172,9 +172,12 @@ does **not** delete it; only `./uninstall.sh` does that.
 `plasma-apply-colorscheme` (including a second `-a <hex>` call so the active
 scheme reloads its colours); the Breeze `default` Plasma style follows the
 colour scheme automatically. The `kde` component also sets the generated icon
-theme in `kdeglobals` and, when blur is requested, enables KWin's Blur effect
-via `kwinrc` (`blurEnabled`, `blurStrength`) and
-`org.kde.KWin.reconfigure`. The `konsole` component installs
+theme in `kdeglobals` and, when blur is requested, configures KWin's blur
+and reloads it with `org.kde.KWin.reconfigure` (stock Blur `blurEnabled` /
+`blurStrength`, or Glass `Effect-blurplus` with a `themedeck-translucency`
+window-opacity rule; `--blur-intensity` sets the blur strength and
+`--blur-transparency` how see-through blurred windows are). The `konsole`
+component installs
 `ThemeDeck.colorscheme` / `ThemeDeck.profile` into `~/.local/share/konsole`
 and selects `ThemeDeck.profile` in `konsolerc`. GTK, icons, OpenCode,
 Firefox, Thunderbird, btop, VS Code, qBittorrent and Flatpak work as on GNOME.
@@ -210,7 +213,8 @@ restarts it, and a full `./uninstall.sh` removes the service and wrapper.
 The window mirrors GNOME Preferences: searchable palette list with live colour
 previews, accent preset swatches plus **Auto** (palette/wallpaper-derived) and
 custom `#RRGGBB`, **Generate palette from wallpaper** with a native image picker
-and colour-strength slider, **KWin blur** switch and intensity slider,
+and colour-strength slider, **KWin blur** switch with intensity (blur
+strength) and transparency (how see-through blurred windows are) sliders,
 **Apply theme to** switches (KDE Plasma, GTK, icons, Konsole, OpenCode,
 OpenCode Desktop, Firefox, Thunderbird, btop, VS Code, qBittorrent, Flatpak)
 that apply or restore only that component immediately, **Requirements** listing

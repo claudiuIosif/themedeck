@@ -2641,7 +2641,9 @@ def main():
     parser.add_argument("--blur", action="store_true",
                         help="coloured blur: translucent palette surfaces over Blur my Shell (BMS does the actual blurring)")
     parser.add_argument("--blur-intensity", type=float, default=None,
-                        help="blur strength 0..1 (implies --blur; 0.5 = BMS radius 60 / 82%% alpha, 1 = BMS radius 100 / 65%%)")
+                        help="blur strength 0..1 (implies --blur; 0.5 = BMS radius 60, 1 = radius 100)")
+    parser.add_argument("--blur-transparency", type=float, default=None,
+                        help="how see-through blurred surfaces are 0..1 (50%%..96%% tint alpha, defaults to --blur-intensity)")
     parser.add_argument("--skip-icons", action="store_true",
                         help="do not generate the icon theme (component not selected)")
     parser.add_argument("--list-palettes", action="store_true",
@@ -2996,6 +2998,13 @@ def main():
     _blur_i = args.blur_intensity if args.blur_intensity is not None \
         else (0.5 if args.blur else 0.0)
     _blur_i = max(0.0, min(1.0, _blur_i))
+    # Transparency is a separate slider: it only drives the tint alpha
+    # (how much wallpaper/BMS blur shows through), while the intensity
+    # above drives the blur radius. Callers that only pass --blur-intensity
+    # keep the old shared mapping (transparency = intensity).
+    _blur_t = args.blur_transparency if args.blur_transparency is not None \
+        else _blur_i
+    _blur_t = max(0.0, min(1.0, _blur_t))
     # Below 8% the BMS radius is a few px - pure cost, no visible
     # blur. Treat the bottom of the slider as fully off (same cutoff
     # in the extension/installer BMS radius mapping).
@@ -3011,19 +3020,17 @@ def main():
         # colour at reduced opacity - the tint stays ours, BMS blur
         # shows through it (override-background off, pipeline
         # brightness 1.0, so BMS never repaints or darkens it).
-        # Opacity falls as intensity rises, anchored at the midpoint
-        # so the default look is unchanged: 82% at 50%, 65% at max,
-        # near-opaque at the bottom. Higher intensity = stronger BMS
-        # blur (radius also rises in the extension/installer) showing
-        # through a thinner tint; the previous increasing formulas
-        # inverted that (max intensity = opaque palette wash over
-        # everything, min intensity = strongest visible blur).
+        # Opacity falls as transparency rises, anchored at the midpoint
+        # so the default look is unchanged: 72% at 50%, 50% at max,
+        # near-opaque (96%) at the bottom. Intensity (blur strength)
+        # and transparency are independent sliders; older callers pass
+        # only the intensity and keep the old coupled behaviour.
         # ONE alpha for every blurred surface (panel, popups, windows,
         # sidebars, cards): the same palette tint at the same opacity
         # over the same BMS pipeline (one radius, one capped colour
         # cast), so the blur reads as a single system everywhere. The
-        # slider scales tint transparency together with the radius.
-        _top_a = min(0.96, max(0.50, 1.0 - 0.57 * _blur_i))
+        # transparency slider scales tint transparency.
+        _top_a = min(0.96, max(0.50, 1.0 - 0.57 * _blur_t))
         with open(os.path.join(out, "gtk-4.0", "gtk.css"), "a",
                   encoding="utf-8") as handle:
             handle.write(

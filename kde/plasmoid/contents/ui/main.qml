@@ -18,7 +18,7 @@ PlasmoidItem {
         presets: [],
         components: [],
         accent: { mode: "preset", value: "red", hex: "#ED1515" },
-        blur: { enabled: false, intensity: 0.5 },
+        blur: { enabled: false, intensity: 0.5, transparency: 0.5 },
         wallpaper: { enabled: false, path: "", current: "", tint: 0.5 },
         installed: {},
         deps: { required: [], optional: [], targets: [] }
@@ -178,6 +178,7 @@ PlasmoidItem {
             blurSwitch.checked = !!(s.blur && s.blur.enabled);
             tintSlider.value = (s.wallpaper && typeof s.wallpaper.tint === "number") ? s.wallpaper.tint : 0.5;
             blurSlider.value = (s.blur && typeof s.blur.intensity === "number") ? s.blur.intensity : 0.5;
+            blurTransparencySlider.value = (s.blur && typeof s.blur.transparency === "number") ? s.blur.transparency : 0.5;
             autoAccentButton.checked = !!(s.accent && s.accent.mode === "auto");
             var targetName = s.palette || "";
             Qt.callLater(function () {
@@ -198,7 +199,9 @@ PlasmoidItem {
         // (that caused "ReferenceError: blurSlider is not defined").
         function blurChanged(enabled) {
             var intensity = blurSlider.value;
-            root.runUi(["apply-blur", enabled ? "1" : "0", intensity.toFixed(2)],
+            var transparency = blurTransparencySlider.value;
+            root.runUi(["apply-blur", enabled ? "1" : "0", intensity.toFixed(2),
+                        transparency.toFixed(2)],
                        enabled ? "Enabling KWin blur…" : "Disabling KWin blur…",
                        function (ok) {
                            if (!ok) root.revertControl(blurSwitch, !enabled);
@@ -794,7 +797,7 @@ PlasmoidItem {
                                             font.pointSize: 11
                                         }
                                         QQC2.Label {
-                                            text: "Blur for panels, menus and windows that request it; intensity sets the blur strength."
+                                            text: "Blur for panels, menus and windows; intensity sets the blur strength and transparency how much shows through."
                                             opacity: 0.7
                                             font.pointSize: 9
                                             wrapMode: Text.Wrap
@@ -827,6 +830,29 @@ PlasmoidItem {
                                     }
                                     QQC2.Label {
                                         text: Math.round(blurSlider.value * 100) + "%"
+                                        Layout.preferredWidth: 38
+                                        horizontalAlignment: Text.AlignRight
+                                        opacity: 0.7
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    QQC2.Label { text: "Transparency"; opacity: 0.85 }
+                                    QQC2.Slider {
+                                        id: blurTransparencySlider
+                                        Layout.fillWidth: true
+                                        from: 0; to: 1; stepSize: 0.05
+                                        enabled: !root.busy
+                                        onPressedChanged: {
+                                            if (!pressed && !root.busy) {
+                                                page.blurChanged(blurSwitch.checked);
+                                            }
+                                        }
+                                    }
+                                    QQC2.Label {
+                                        text: Math.round(blurTransparencySlider.value * 100) + "%"
                                         Layout.preferredWidth: 38
                                         horizontalAlignment: Text.AlignRight
                                         opacity: 0.7
