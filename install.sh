@@ -32,6 +32,23 @@ case "${THEMEDECK_PLATFORM:-}" in
     esac ;;
 esac
 
+# Out-of-box defaults. KDE mirrors the widget/QML defaults (scripts/kde_ui.py
+# and kde/plasmoid/contents/ui/main.qml): wallpaper mode follows the current
+# Plasma wallpaper with an automatic accent, Grass as manual-palette fallback,
+# 100% colour strength, and KWin blur enabled at 20% intensity / 45%
+# transparency. GNOME keeps the Breath Silverfox / red defaults.
+if [[ $IS_KDE -eq 1 ]]; then
+  _TD_DEFAULT_PALETTE="Grass"
+  _TD_DEFAULT_TINT="1.0"
+  _TD_DEFAULT_BLUR_INTENSITY="0.2"
+  _TD_DEFAULT_BLUR_TRANSPARENCY="0.45"
+else
+  _TD_DEFAULT_PALETTE="Breath Silverfox"
+  _TD_DEFAULT_TINT="0.5"
+  _TD_DEFAULT_BLUR_INTENSITY="0.5"
+  _TD_DEFAULT_BLUR_TRANSPARENCY="0.5"
+fi
+
 # Informational flags (--help/--list-palettes/--check-deps) must not mutate
 # state: no applying flag, no restore-pending deletion, no gsettings-prev
 # snapshot (that would freeze the value at --help time as "original").
@@ -347,13 +364,13 @@ import json, sys
 p = json.load(open(sys.argv[1]))
 for key, value in p["presets"].items():
     print("  %-8s %s" % (key, value["accent"]))
-print("  (default: %s)" % p["default"])
+print("  (GNOME default: %s; KDE derives the accent automatically)" % p["default"])
 PY
   echo "Terminal palettes: $(list_palettes | wc -l) available"
   echo "  ./install.sh --list-palettes         list them all"
   echo "  ./install.sh --palette 'Tokyo Night'  use a Ptyxis palette"
   echo "  ./install.sh --wallpaper PATH|URI    derive colors from a wallpaper image"
-  echo "  ./install.sh --tint 0.0..1.0         wallpaper colour strength slider (default 0.5 = original, 1 = double)"
+  echo "  ./install.sh --tint 0.0..1.0         wallpaper colour strength slider (GNOME default 0.5 = original; KDE default 1.0 = double)"
   echo "  ./install.sh --no-install-deps       do not auto-install missing system dependencies"
   echo "  ./install.sh --system-extension      install the picker extension system-wide (sudo; not 'in development')"
   echo "  ./install.sh --set-gnome-accent      also write the derived accent to GNOME accent-color (default: only with --wallpaper)"
@@ -361,14 +378,16 @@ PY
   echo "  ./install.sh --no-extension          skip the Shell picker extension / KDE widget (installed by default)"
   echo "  ./install.sh --no-install-user-theme skip auto-installing the User Themes extension"
   echo "  ./install.sh --blur|--no-blur        coloured blur over Blur my Shell (on/off)"
-  echo "  ./install.sh --blur-intensity 0..1   blur strength (implies --blur)"
-  echo "  ./install.sh --blur-transparency 0..1 how see-through blurred windows are (implies --blur)"
+  echo "  ./install.sh --blur-intensity 0..1   blur strength (implies --blur; KDE default 0.2 when blur is on)"
+  echo "  ./install.sh --blur-transparency 0..1 how see-through blurred windows are (implies --blur; KDE default 0.45)"
   echo "  ./install.sh --with-extension        reinstall the Shell picker extension this run"
   echo "  ./install.sh --no-restore-skipped    do not restore unchecked components to their pre-theme state"
   echo "  ./install.sh --restart-apps          opt in to restarting Firefox/OpenCode after applying"
   echo "  ./install.sh --yes-all               apply to all detected optional apps without prompting (alias: -y, --skip-questions)"
   echo "  ./install.sh --ask-none              skip all optional app integrations"
   echo "  Running without options in a terminal defaults to generating from the current wallpaper."
+  echo "  KDE defaults: wallpaper mode (current Plasma image), Grass fallback palette, Auto accent,"
+  echo "                colour strength 1.0, KWin blur on at intensity 0.2 / transparency 0.45."
 }
 
 # Informational commands must also work on a minimal system where python3
@@ -1203,7 +1222,8 @@ should_apply_component() {
 }
 
 # ---------------------------------------------------------------------------
-# Accent selection (red is the default; any preset or custom hex works)
+# Accent selection (GNOME defaults to red; KDE derives it automatically;
+# any preset or custom hex works)
 # ---------------------------------------------------------------------------
 ACCENT=""
 ACCENT_HEX=""
@@ -1292,14 +1312,15 @@ if [[ -t 0 && $ASK_ALL -eq 0 && $ASK_NONE -eq 0 && -z "$ACCENT$ACCENT_HEX$NAME$P
         WALLPAPER="$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null | tr -d "'" || true)"
     fi
   else
-    printf "Terminal palette (Enter = Breath Silverfox, 'l' = list all, or a name): "
+    printf "Terminal palette (Enter = %s, 'l' = list all, or a name): " "$_TD_DEFAULT_PALETTE"
     read -r choice || true
     if [[ "$choice" == "l" ]]; then
       python3 "$ROOT/scripts/render.py" --list-palettes --out "$STAGE"
       printf "Palette name: "
       read -r choice || true
     fi
-    [[ -n "$choice" ]] && PALETTE="$choice"
+    [[ -z "$choice" ]] && choice="$_TD_DEFAULT_PALETTE"
+    PALETTE="$choice"
   fi
 fi
 
@@ -1352,23 +1373,34 @@ PY
   fi
 fi
 
+# KDE out-of-box theme source: follow the current Plasma wallpaper when no
+# palette was chosen explicitly (or remembered above); fall back to Grass if
+# no wallpaper image can be resolved.
+if [[ $IS_KDE -eq 1 && -z "$PALETTE" && -z "$WALLPAPER" ]]; then
+  WALLPAPER="$(python3 "$ROOT/scripts/kde_wallpaper.py" 2>/dev/null || true)"
+  [[ -z "$WALLPAPER" ]] && PALETTE="$_TD_DEFAULT_PALETTE"
+fi
+
 RENDER_ARGS=(--out "$STAGE")
 [[ -n "$ACCENT" ]] && RENDER_ARGS+=(--accent "$ACCENT")
 [[ -n "$ACCENT_HEX" ]] && RENDER_ARGS+=(--accent-hex "$ACCENT_HEX")
 [[ -n "$NAME" ]] && RENDER_ARGS+=(--name "$NAME")
 [[ -n "$PALETTE" ]] && RENDER_ARGS+=(--palette "$PALETTE")
 [[ -n "$WALLPAPER" ]] && RENDER_ARGS+=(--wallpaper "$WALLPAPER")
-[[ -n "$WALLPAPER" && -n "$TINT" ]] && RENDER_ARGS+=(--tint "$TINT")
-# Coloured blur opt-in: CLI flag wins, then the extension's env setting,
-# then the stored theme-blur/blur-intensity GSettings keys - so plain
-# CLI applies of preset themes honour the setting too, not only
+if [[ -n "$WALLPAPER" ]]; then
+  [[ -z "$TINT" ]] && TINT="$_TD_DEFAULT_TINT"
+  RENDER_ARGS+=(--tint "$TINT")
+fi
+# Coloured blur: CLI flag wins, then the extension's env setting, then (on
+# GNOME) the stored theme-blur/blur-intensity GSettings keys - so plain CLI
+# applies of preset themes honour the setting too, not only
 # wallpaper-generated ones applied through the extension/Prefs.
 [[ -z "$BLUR" && -n "${THEMEDECK_BLUR:-}" ]] && BLUR="$THEMEDECK_BLUR"
 [[ -z "$BLUR_INTENSITY" && -n "${THEMEDECK_BLUR_INTENSITY:-}" ]] && \
   BLUR_INTENSITY="$THEMEDECK_BLUR_INTENSITY"
 [[ -z "$BLUR_TRANSPARENCY" && -n "${THEMEDECK_BLUR_TRANSPARENCY:-}" ]] && \
   BLUR_TRANSPARENCY="$THEMEDECK_BLUR_TRANSPARENCY"
-if [[ -z "$BLUR" || -z "$BLUR_INTENSITY" ]]; then
+if [[ $IS_KDE -eq 0 && ( -z "$BLUR" || -z "$BLUR_INTENSITY" ) ]]; then
   # Read the stored values straight from dconf: schema-independent, so
   # this also works mid dev/apply cycle, when the uninstall step has
   # already deleted the installed extension (and its schemas dir).
@@ -1402,17 +1434,29 @@ if [[ -z "$BLUR" || -z "$BLUR_INTENSITY" ]]; then
   fi
   unset _td_schema _b _bi
 fi
-if [[ "$BLUR" == 1 && -z "$BLUR_INTENSITY" ]]; then
-  BLUR_INTENSITY=0.5
-fi
-# Older callers (GNOME extension, plain `--blur-intensity`) only send the
-# blur strength, which used to drive the transparency too: keep that
-# coupled default when the separate transparency value is absent.
-if [[ "$BLUR" == 1 && -z "$BLUR_TRANSPARENCY" ]]; then
-  BLUR_TRANSPARENCY="$BLUR_INTENSITY"
+if [[ $IS_KDE -eq 1 ]]; then
+  # KDE default: blur on at 20% intensity / 45% transparency unless the
+  # caller explicitly passed --no-blur or blur values.
+  [[ -z "$BLUR" ]] && BLUR=1
+  if [[ "$BLUR" == 1 && -z "$BLUR_INTENSITY" ]]; then
+    BLUR_INTENSITY="$_TD_DEFAULT_BLUR_INTENSITY"
+  fi
+  if [[ "$BLUR" == 1 && -z "$BLUR_TRANSPARENCY" ]]; then
+    BLUR_TRANSPARENCY="$_TD_DEFAULT_BLUR_TRANSPARENCY"
+  fi
+else
+  if [[ "$BLUR" == 1 && -z "$BLUR_INTENSITY" ]]; then
+    BLUR_INTENSITY=0.5
+  fi
+  # Older callers (GNOME extension, plain `--blur-intensity`) only send the
+  # blur strength, which used to drive the transparency too: keep that
+  # coupled default when the separate transparency value is absent.
+  if [[ "$BLUR" == 1 && -z "$BLUR_TRANSPARENCY" ]]; then
+    BLUR_TRANSPARENCY="$BLUR_INTENSITY"
+  fi
 fi
 if [[ ! "$BLUR_TRANSPARENCY" =~ ^-?[0-9]+([.][0-9]*)?$|^-?[.][0-9]+$ ]]; then
-  BLUR_TRANSPARENCY="${BLUR_INTENSITY:-0.5}"
+  BLUR_TRANSPARENCY="${BLUR_INTENSITY:-$_TD_DEFAULT_BLUR_TRANSPARENCY}"
 fi
 BLUR_TRANSPARENCY="$(awk -v v="$BLUR_TRANSPARENCY" 'BEGIN { if (v < 0) print 0; else if (v > 1) print 1; else print v }')"
 if [[ "$BLUR" == 1 && -n "$BLUR_INTENSITY" ]]; then
@@ -2092,14 +2136,14 @@ if [[ $IS_KDE -eq 1 ]]; then
     if [[ "$_glass" == "true" ]]; then
       _kde_rule=themedeck-translucency
       if [[ "$BLUR" == 1 ]]; then
-        _kde_opacity="$(awk -v t="${BLUR_TRANSPARENCY:-0.5}" 'BEGIN { if (t<0) t=0; if (t>1) t=1; v=int(100-20*t+0.5); print v }')"
+        _kde_opacity="$(awk -v t="${BLUR_TRANSPARENCY:-$_TD_DEFAULT_BLUR_TRANSPARENCY}" 'BEGIN { if (t<0) t=0; if (t>1) t=1; v=int(100-20*t+0.5); print v }')"
         # Glass has separate 1..15 strength sliders for content, window
         # decorations and docks/panels plus 0..10 radius finetunes; drive all
         # of them from the single widget intensity so the blur visibly
         # changes everywhere (content BlurStrength alone leaves the panel
         # and decorations untouched).
-        _kstrength="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(1+14*i+0.5); if (v<1) v=1; if (v>15) v=15; print v }')"
-        _kfinetune="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(10*i+0.5); if (v<0) v=0; if (v>10) v=10; print v }')"
+        _kstrength="$(awk -v i="${BLUR_INTENSITY:-$_TD_DEFAULT_BLUR_INTENSITY}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(1+14*i+0.5); if (v<1) v=1; if (v>15) v=15; print v }')"
+        _kfinetune="$(awk -v i="${BLUR_INTENSITY:-$_TD_DEFAULT_BLUR_INTENSITY}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(10*i+0.5); if (v<0) v=0; if (v>10) v=10; print v }')"
         backup "$HOME/.config/kwinrc"
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurStrength "$_kstrength"
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key DecorationBlurStrength "$_kstrength"
@@ -2163,7 +2207,7 @@ if [[ $IS_KDE -eq 1 ]]; then
     else
       backup "$HOME/.config/kwinrc"
       if [[ "$BLUR" == 1 ]]; then
-        _kstrength="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(1+9*i+0.5); if (v<1) v=1; if (v>10) v=10; print v }')"
+        _kstrength="$(awk -v i="${BLUR_INTENSITY:-$_TD_DEFAULT_BLUR_INTENSITY}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(1+9*i+0.5); if (v<1) v=1; if (v>10) v=10; print v }')"
         kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool true
         kwriteconfig6 --file kwinrc --group Effect-blur --key blurStrength "$_kstrength"
         unset _kstrength

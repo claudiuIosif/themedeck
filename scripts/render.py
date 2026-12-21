@@ -24,6 +24,12 @@ from wallpaper_colors import extract_colors, palette_text
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PALETTES_DIR = os.path.join(ROOT, "palettes")
 
+# KDE out-of-box defaults (mirrored by install.sh and scripts/kde_ui.py).
+KDE_DEFAULT_PALETTE = "Grass"
+KDE_DEFAULT_TINT = 1.0
+KDE_DEFAULT_BLUR_INTENSITY = 0.2
+KDE_DEFAULT_BLUR_TRANSPARENCY = 0.45
+
 
 def palette_accent(term):
     """Choose a theme's accent from a non-red ANSI slot.
@@ -2636,8 +2642,8 @@ def main():
     parser.add_argument("--name", help="theme label for a custom accent")
     parser.add_argument("--palette", help="Ptyxis palette name (see --list-palettes)")
     parser.add_argument("--wallpaper", help="wallpaper path or file:// URI; derive the palette from its colors")
-    parser.add_argument("--tint", type=float, default=0.5,
-                        help="wallpaper colour strength slider, 0..1 (default 0.5 = original strength, 1 = double; only used with --wallpaper)")
+    parser.add_argument("--tint", type=float, default=None,
+                        help="wallpaper colour strength slider, 0..1 (GNOME default 0.5 = original strength, KDE default 1 = double; only used with --wallpaper)")
     parser.add_argument("--blur", action="store_true",
                         help="coloured blur: translucent palette surfaces over Blur my Shell (BMS does the actual blurring)")
     parser.add_argument("--blur-intensity", type=float, default=None,
@@ -2656,6 +2662,18 @@ def main():
         return
     if args.wallpaper and args.palette:
         sys.exit("render.py: --wallpaper and --palette are mutually exclusive")
+    # KDE out-of-box defaults: wallpaper mode is chosen by install.sh/the
+    # widget, and a direct render without --palette uses Grass instead of
+    # GNOME's Breath Silverfox.
+    if running_on_kde() and not args.palette and not args.wallpaper:
+        args.palette = KDE_DEFAULT_PALETTE
+    if args.tint is None:
+        args.tint = KDE_DEFAULT_TINT if running_on_kde() else 0.5
+    if running_on_kde() and args.blur_intensity is None and args.blur:
+        args.blur_intensity = KDE_DEFAULT_BLUR_INTENSITY
+    if running_on_kde() and args.blur_transparency is None and \
+            (args.blur or args.blur_intensity is not None):
+        args.blur_transparency = KDE_DEFAULT_BLUR_TRANSPARENCY
 
     with open(os.path.join(ROOT, "palette.json"), encoding="utf-8") as handle:
         palette = json.load(handle)

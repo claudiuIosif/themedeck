@@ -17,9 +17,9 @@ PlasmoidItem {
         palettes: [],
         presets: [],
         components: [],
-        accent: { mode: "preset", value: "red", hex: "#ED1515" },
-        blur: { enabled: false, intensity: 0.5, transparency: 0.5 },
-        wallpaper: { enabled: false, path: "", current: "", tint: 0.5 },
+        accent: { mode: "auto", value: "", hex: "#ED1515" },
+        blur: { enabled: true, intensity: 0.2, transparency: 0.45 },
+        wallpaper: { enabled: true, path: "", current: "", tint: 1.0 },
         installed: {},
         deps: { required: [], optional: [], targets: [] }
     })
@@ -176,9 +176,9 @@ PlasmoidItem {
             root.syncing = true;
             wpSwitch.checked = !!(s.wallpaper && s.wallpaper.enabled);
             blurSwitch.checked = !!(s.blur && s.blur.enabled);
-            tintSlider.value = (s.wallpaper && typeof s.wallpaper.tint === "number") ? s.wallpaper.tint : 0.5;
-            blurSlider.value = (s.blur && typeof s.blur.intensity === "number") ? s.blur.intensity : 0.5;
-            blurTransparencySlider.value = (s.blur && typeof s.blur.transparency === "number") ? s.blur.transparency : 0.5;
+            tintSlider.value = (s.wallpaper && typeof s.wallpaper.tint === "number") ? s.wallpaper.tint : 1.0;
+            blurSlider.value = (s.blur && typeof s.blur.intensity === "number") ? s.blur.intensity : 0.2;
+            blurTransparencySlider.value = (s.blur && typeof s.blur.transparency === "number") ? s.blur.transparency : 0.45;
             autoAccentButton.checked = !!(s.accent && s.accent.mode === "auto");
             var targetName = s.palette || "";
             Qt.callLater(function () {

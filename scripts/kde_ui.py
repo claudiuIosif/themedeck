@@ -47,7 +47,14 @@ WALLPAPER_PATH = os.path.join(STATE, "wallpaper.json")
 THEME_PATH = os.path.join(STATE, "theme.json")
 LOCK_PATH = os.path.join(STATE, "kde-ui.lock")
 
-DEFAULT_PALETTE = "Breath Silverfox"
+# KDE out-of-box defaults (mirrored by install.sh, render.py and the widget
+# QML): follow the current Plasma wallpaper with automatic accent, Grass as
+# the manual-palette fallback, 100% colour strength and KWin blur enabled at
+# 20% intensity / 45% transparency.
+DEFAULT_PALETTE = "Grass"
+DEFAULT_ACCENT = {"mode": "auto", "value": ""}
+DEFAULT_BLUR = {"enabled": True, "intensity": 0.2, "transparency": 0.45}
+DEFAULT_WALLPAPER = {"enabled": True, "path": "", "tint": 1.0, "custom": False}
 
 # (key, title, subtitle) — the KDE equivalents of the GNOME preferences rows.
 COMPONENTS = [
@@ -154,7 +161,7 @@ def _wallpaper_state(ui):
     return {
         "enabled": bool(wp.get("enabled")),
         "lastTheme": ui.get("palette") or DEFAULT_PALETTE,
-        "tint": float(wp.get("tint", 0.5)),
+        "tint": float(wp.get("tint", DEFAULT_WALLPAPER["tint"])),
         "path": (wp.get("path") or "") if custom else "",
         "custom": custom,
         "applied": previous.get("applied", ""),
@@ -363,7 +370,7 @@ def check_deps():
 
 def _accent_from_installed(installed):
     if not isinstance(installed, dict):
-        return {"mode": "preset", "value": "red"}
+        return dict(DEFAULT_ACCENT)
     presets = {p["name"] for p in load_presets()}
     preset = (installed.get("preset") or "").strip()
     accent = (installed.get("accent") or "").strip()
@@ -372,11 +379,11 @@ def _accent_from_installed(installed):
     if preset == "custom" and accent:
         return {"mode": "hex", "value": accent}
     if preset.startswith("ptyxis:") or preset == "wallpaper":
-        return {"mode": "auto", "value": ""}
+        return dict(DEFAULT_ACCENT)
     if accent:
         # Unknown preset name: keep the concrete colour.
         return {"mode": "hex", "value": accent}
-    return {"mode": "preset", "value": "red"}
+    return dict(DEFAULT_ACCENT)
 
 
 def _default_blur():
@@ -399,16 +406,20 @@ def _default_blur():
         span = 9.0   # stock KWin blurStrength is 1..10
     try:
         intensity = max(0.0, min(1.0, (float(strength) - 1.0) / span))
+        # KWin stores integer strength buckets; snap the recovered slider
+        # position to the widget's 0.05 step so e.g. Glass strength 4 maps
+        # back to the 20% default instead of 21%.
+        intensity = round(round(intensity / 0.05) * 0.05, 2)
     except Exception:
-        intensity = 0.5
+        intensity = DEFAULT_BLUR["intensity"]
     # How see-through blurred windows are: the translucency rule stores the
     # window opacity (100% opaque .. 80% at full transparency). Without the
-    # rule, fall back to the single-slider mapping (transparency=intensity).
+    # rule, fall back to the default transparency slider value.
     opacity = _kread("kwinrulesrc", "themedeck-translucency", "opacityactive")
     try:
         transparency = max(0.0, min(1.0, (100.0 - float(opacity)) / 20.0))
     except Exception:
-        transparency = intensity
+        transparency = DEFAULT_BLUR["transparency"]
     return {"enabled": enabled, "intensity": round(intensity, 2),
             "transparency": round(transparency, 2)}
 
@@ -442,9 +453,9 @@ def load_ui():
             "blur": _default_blur(),
             "wallpaper": {
                 "enabled": bool((installed or {}).get("terminal") == "Wallpaper"
-                                or wp_prev.get("enabled")),
+                                or wp_prev.get("enabled", not installed)),
                 "path": "",
-                "tint": float(wp_prev.get("tint", 0.5)),
+                "tint": float(wp_prev.get("tint", DEFAULT_WALLPAPER["tint"])),
             },
             "components": _components_from_apply((installed or {}).get("apply")),
         }
@@ -464,21 +475,20 @@ def load_ui():
                 ui["components"] = _components_from_apply(installed.get("apply"))
         except OSError:
             pass
-    # Fill in missing keys from older/partial state.
+    # Fill in missing keys from older/partial state (KDE defaults).
     ui.setdefault("palette", DEFAULT_PALETTE)
-    ui.setdefault("accent", {"mode": "preset", "value": "red"})
-    blur = ui.setdefault("blur", {"enabled": False, "intensity": 0.5,
-                                  "transparency": 0.5})
-    blur.setdefault("enabled", False)
-    blur.setdefault("intensity", 0.5)
+    ui.setdefault("accent", dict(DEFAULT_ACCENT))
+    blur = ui.setdefault("blur", dict(DEFAULT_BLUR))
+    blur.setdefault("enabled", DEFAULT_BLUR["enabled"])
+    blur.setdefault("intensity", DEFAULT_BLUR["intensity"])
     if "transparency" not in blur:
         # State written before the transparency slider existed: intensity
         # also drove the window opacity, so keep the current look.
-        blur["transparency"] = blur.get("intensity", 0.5)
-    wp = ui.setdefault("wallpaper", {"enabled": False, "path": "", "tint": 0.5})
-    wp.setdefault("enabled", False)
-    wp.setdefault("path", "")
-    wp.setdefault("tint", 0.5)
+        blur["transparency"] = blur.get("intensity", DEFAULT_BLUR["transparency"])
+    wp = ui.setdefault("wallpaper", dict(DEFAULT_WALLPAPER))
+    wp.setdefault("enabled", DEFAULT_WALLPAPER["enabled"])
+    wp.setdefault("path", DEFAULT_WALLPAPER["path"])
+    wp.setdefault("tint", DEFAULT_WALLPAPER["tint"])
     if "custom" in wp:
         wp["custom"] = bool(wp.get("custom")) and bool(wp.get("path"))
         if not wp["custom"]:
@@ -577,7 +587,7 @@ def build_state(ui=None, deps=None):
             "detected": bool(detected),
         })
     presets = load_presets()
-    accent = ui.get("accent") or {"mode": "preset", "value": "red"}
+    accent = ui.get("accent") or dict(DEFAULT_ACCENT)
     acc_value = accent.get("value") or ""
     if accent.get("mode") == "preset":
         for p in presets:
@@ -593,6 +603,8 @@ def build_state(ui=None, deps=None):
             entry = files.get(name) or {}
             repo_files.append({"name": name, "ok": bool(entry.get("ok")),
                                "path": entry.get("path", "")})
+    blur_state = ui.get("blur") or DEFAULT_BLUR
+    wp_state = ui.get("wallpaper") or DEFAULT_WALLPAPER
     return {
         "ok": True,
         "repo": ROOT,
@@ -603,23 +615,24 @@ def build_state(ui=None, deps=None):
         "palettes": all_palettes(light),
         "presets": presets,
         "accent": {
-            "mode": accent.get("mode", "preset"),
+            "mode": accent.get("mode", "auto"),
             "value": accent.get("value", ""),
             "hex": acc_value,
         },
         "blur": {
-            "enabled": bool((ui.get("blur") or {}).get("enabled")),
-            "intensity": float((ui.get("blur") or {}).get("intensity", 0.5)),
-            "transparency": float((ui.get("blur") or {}).get(
-                "transparency", (ui.get("blur") or {}).get("intensity", 0.5))),
+            "enabled": bool(blur_state.get("enabled", DEFAULT_BLUR["enabled"])),
+            "intensity": float(blur_state.get("intensity",
+                                              DEFAULT_BLUR["intensity"])),
+            "transparency": float(blur_state.get(
+                "transparency",
+                blur_state.get("intensity", DEFAULT_BLUR["transparency"]))),
         },
         "wallpaper": {
-            "enabled": bool((ui.get("wallpaper") or {}).get("enabled")),
-            "path": ((ui.get("wallpaper") or {}).get("path") or "")
-                    if (ui.get("wallpaper") or {}).get("custom") else "",
-            "custom": bool((ui.get("wallpaper") or {}).get("custom")),
+            "enabled": bool(wp_state.get("enabled", DEFAULT_WALLPAPER["enabled"])),
+            "path": (wp_state.get("path") or "") if wp_state.get("custom") else "",
+            "custom": bool(wp_state.get("custom")),
             "current": current_wall,
-            "tint": float((ui.get("wallpaper") or {}).get("tint", 0.5)),
+            "tint": float(wp_state.get("tint", DEFAULT_WALLPAPER["tint"])),
         },
         "components": comp_list,
         "allEnabled": all(c["enabled"] for c in comp_list),
@@ -653,7 +666,8 @@ def theme_args(ui):
         # wallpaper doesn't keep deriving colours from the old image.
         path = wallpaper_target(ui)
         if path:
-            args += ["--wallpaper", path, "--tint", str(float(wp.get("tint", 0.5)))]
+            args += ["--wallpaper", path, "--tint",
+                     str(float(wp.get("tint", DEFAULT_WALLPAPER["tint"])))]
         else:
             args += ["--palette", ui.get("palette") or DEFAULT_PALETTE]
     else:
@@ -668,8 +682,9 @@ def theme_args(ui):
     # auto: omit accent flags so KDE derives it from the palette/wallpaper.
     blur = ui.get("blur") or {}
     if blur.get("enabled"):
-        intensity = float(blur.get("intensity", 0.5))
-        transparency = float(blur.get("transparency", intensity))
+        intensity = float(blur.get("intensity", DEFAULT_BLUR["intensity"]))
+        transparency = float(blur.get(
+            "transparency", blur.get("intensity", DEFAULT_BLUR["transparency"])))
         args += ["--blur-intensity", str(intensity),
                  "--blur-transparency", str(transparency)]
     else:
@@ -812,7 +827,7 @@ def cmd_apply_accent(mode, value=""):
     return with_ui_action(mutate)
 
 
-def _clamp01(value, fallback=0.5):
+def _clamp01(value, fallback=DEFAULT_BLUR["intensity"]):
     try:
         return max(0.0, min(1.0, float(value)))
     except Exception:
@@ -843,13 +858,14 @@ def cmd_apply_wallpaper(enabled, path="", tint=""):
                 wp["path"] = ""
                 wp["custom"] = False
             if tint != "":
-                wp["tint"] = _clamp01(tint, wp.get("tint", 0.5))
+                wp["tint"] = _clamp01(tint, wp.get("tint",
+                                                   DEFAULT_WALLPAPER["tint"]))
             wp["enabled"] = True
             if not was_enabled:
                 # Entering wallpaper mode derives the accent from the image;
                 # an explicit accent picked later overrides it again and
                 # survives later wallpaper changes.
-                ui["accent"] = {"mode": "auto", "value": ""}
+                ui["accent"] = dict(DEFAULT_ACCENT)
             elif not path and tint == "":
                 # No-op refresh (e.g. the wallpaper watcher checking after
                 # the widget already applied): skip the full pipeline.
@@ -861,7 +877,8 @@ def cmd_apply_wallpaper(enabled, path="", tint=""):
         else:
             wp["enabled"] = False
             if tint != "":
-                wp["tint"] = _clamp01(tint, wp.get("tint", 0.5))
+                wp["tint"] = _clamp01(tint, wp.get("tint",
+                                                   DEFAULT_WALLPAPER["tint"]))
         persist_ui(ui)
         ok, out = run_full_apply(ui)
         return ok, out
@@ -870,7 +887,8 @@ def cmd_apply_wallpaper(enabled, path="", tint=""):
 
 def cmd_apply_tint(value):
     def mutate(ui):
-        tint = _clamp01(value, ui["wallpaper"].get("tint", 0.5))
+        tint = _clamp01(value, ui["wallpaper"].get("tint",
+                                                   DEFAULT_WALLPAPER["tint"]))
         ui["wallpaper"]["tint"] = tint
         if ui["wallpaper"].get("enabled"):
             persist_ui(ui)
@@ -886,11 +904,14 @@ def cmd_apply_blur(enabled, intensity="", transparency=""):
         blur = ui["blur"]
         blur["enabled"] = on
         if intensity != "":
-            blur["intensity"] = _clamp01(intensity, blur.get("intensity", 0.5))
+            blur["intensity"] = _clamp01(intensity,
+                                         blur.get("intensity",
+                                                  DEFAULT_BLUR["intensity"]))
         if transparency != "":
             blur["transparency"] = _clamp01(
                 transparency,
-                blur.get("transparency", blur.get("intensity", 0.5)))
+                blur.get("transparency",
+                         DEFAULT_BLUR["transparency"]))
         persist_ui(ui)
         ok, out = run_full_apply(ui)
         return ok, out
@@ -1008,7 +1029,8 @@ def main(argv):
                 args[1] if len(args) > 1 else "",
                 args[2] if len(args) > 2 else "")
         elif cmd == "apply-tint":
-            result = cmd_apply_tint(args[0] if args else "0.5")
+            result = cmd_apply_tint(args[0] if args else
+                                    str(DEFAULT_WALLPAPER["tint"]))
         elif cmd == "apply-blur":
             result = cmd_apply_blur(
                 args[0] if args else "0",
