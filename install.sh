@@ -370,6 +370,11 @@ done
 # Preferences → Check for updates. Applying a theme stays offline.
 
 CHANGED=0  # set when any theme/icon/CSS file actually changes
+# Icons are only rebuilt when the accent/base really changed; kbuildsycoca6
+# is a ~400 ms full desktop-database rebuild, so it only runs when the icon
+# theme itself moved (the wallpaper watcher would otherwise pay it on every
+# no-op apply).
+_ICONS_CHANGED=0
 # Per-face change flags for reload_themes: the Shell/GTK park-and-restore
 # toggle is the expensive part of an apply (each Shell leg is a full
 # stylesheet reload on the Shell main loop), so it must fire only for a
@@ -488,8 +493,22 @@ fi
 for cmd in python3 gsettings flock; do
   command -v "$cmd" >/dev/null 2>&1 || { warn "Missing required command: $cmd (see --check-deps)"; exit 1; }
 done
+# Expensive environment probes (the GdkPixbuf import and the Gtk4 version
+# fallback each cost ~0.23 s) are cached for a day in $STATE/env-probe,
+# keyed by the python3 version; only package changes can stale them.
+_ENV_CACHE="$STATE/env-probe"
+_py_ver="$(python3 -V 2>&1 || true)"
+_env_fresh=0
+if [[ -f "$_ENV_CACHE" ]] && grep -qxF "py=$_py_ver" "$_ENV_CACHE" 2>/dev/null; then
+  _env_age=$(( $(date +%s) - $(stat -c %Y "$_ENV_CACHE" 2>/dev/null || echo 0) ))
+  [[ $_env_age -lt 86400 ]] && _env_fresh=1
+fi
+_GI_OK=0
+if [[ $_env_fresh -eq 1 ]] && grep -qx 'gi=1' "$_ENV_CACHE" 2>/dev/null; then
+  _GI_OK=1
+fi
 # Python GI + GdkPixbuf: wallpaper colour extraction and icon recolouring.
-if ! python3 -c 'import gi; gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf' 2>/dev/null; then
+if [[ $_GI_OK -eq 0 ]] && ! python3 -c 'import gi; gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf' 2>/dev/null; then
   _gi_pkgs=($(_dep_packages "$_pm" python3-gi))
   if [[ ${#_gi_pkgs[@]} -gt 0 ]]; then
     ensure_packages required "${_gi_pkgs[@]}" || exit 1
@@ -501,6 +520,7 @@ if ! python3 -c 'import gi; gi.require_version("GdkPixbuf", "2.0"); from gi.repo
   }
   unset _gi_pkgs
 fi
+_GI_OK=1
 # Optional tools: install when possible, never fatal.
 _needed_pkgs=()
 command -v git >/dev/null 2>&1 || _needed_pkgs+=($(_dep_packages "$_pm" git))
@@ -984,7 +1004,11 @@ SHELL_VER="$(gnome-shell --version 2>/dev/null | awk '{print $NF}' || true)"
 # Version probe without importing Gtk (the gi import alone costs ~200 ms
 # and its only consumers are this log line + the <4.16 warning):
 # pkg-config first, python gi only as fallback.
-GTK4_VER="$(pkg-config --modversion gtk4 2>/dev/null || pkg-config --modversion gtk+-4.0 2>/dev/null || true)"
+GTK4_VER=""
+[[ $_env_fresh -eq 1 ]] && GTK4_VER="$(sed -n 's/^gtk4=//p' "$_ENV_CACHE" 2>/dev/null || true)"
+if [[ -z "$GTK4_VER" ]]; then
+  GTK4_VER="$(pkg-config --modversion gtk4 2>/dev/null || pkg-config --modversion gtk+-4.0 2>/dev/null || true)"
+fi
 GTK4_OLD=0
 if [[ -z "$GTK4_VER" ]]; then
   mapfile -t GTK4_INFO < <(python3 - <<'PY' 2>/dev/null || printf 'unknown\nnew\n'
@@ -1001,6 +1025,11 @@ PY
 elif awk -v v="$GTK4_VER" 'BEGIN { split(v, a, "."); exit !(a[1] < 4 || (a[1] == 4 && a[2] < 16)) }'; then
   GTK4_OLD=1
 fi
+if [[ $_env_fresh -eq 0 ]]; then
+  mkdir -p "$STATE" 2>/dev/null || true
+  printf 'py=%s\ngi=1\ngtk4=%s\n' "$_py_ver" "$GTK4_VER" > "$_ENV_CACHE" 2>/dev/null || true
+fi
+unset _ENV_CACHE _py_ver _env_fresh _env_age _GI_OK
 if [[ $IS_KDE -eq 1 ]]; then
   _PLASMA_VER="$(plasmashell --version 2>/dev/null | awk '{print $NF}' || true)"
   log "Environment: KDE Plasma ${_PLASMA_VER:-unknown}, GTK4 $GTK4_VER"
@@ -1627,6 +1656,7 @@ if component_enabled icons; then
       log "4/16  Papirus icons ($ICON) - already up to date"
     else
       CHANGED=1
+      _ICONS_CHANGED=1
       backup "$ICON_DIR"
       rm -rf "$ICON_DIR"
       mkdir -p "$HOME/.local/share/icons"
@@ -1922,18 +1952,41 @@ if [[ $IS_KDE -eq 1 ]]; then
         CHANGED=1
       fi
       if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
-        # Two calls on purpose: applying the scheme name sets ColorScheme in
-        # kdeglobals, while "-a <accent> ThemeDeck" also reloads the .colors
-        # file when the scheme is already current (plain re-apply otherwise
-        # says "already set" and keeps stale colours after a palette change).
-        if plasma-apply-colorscheme ThemeDeck >/dev/null 2>&1 && \
-           plasma-apply-colorscheme -a "$ACCENT" ThemeDeck >/dev/null 2>&1; then
-          log "9/16  KDE colour scheme ThemeDeck applied (accent $ACCENT)"
-        elif plasma-apply-colorscheme ThemeDeck >/dev/null 2>&1; then
-          log "9/16  KDE colour scheme ThemeDeck applied"
+        # Each apply call takes ~0.3 s, so skip the reload entirely when the
+        # scheme file, the accent and the live KDE settings are exactly what
+        # the last successful apply left behind (no-op Apply clicks, watcher
+        # wake-ups, re-applying the same palette).
+        _cs_sum="$(sha256sum "$_cs_dst" 2>/dev/null | cut -d' ' -f1)"
+        _cur_scheme="$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null || true)"
+        _cur_accent="$(kreadconfig6 --file kdeglobals --group General --key AccentColor 2>/dev/null || true)"
+        _cs_stamp="$STATE/kde-scheme.applied"
+        if [[ "$(cat "$_cs_stamp" 2>/dev/null || true)" == "$ACCENT|$_cs_sum|$_cur_scheme|$_cur_accent" ]]; then
+          log "9/16  KDE colour scheme ThemeDeck already current (accent $ACCENT)"
         else
-          warn "could not apply the KDE colour scheme; run: plasma-apply-colorscheme ThemeDeck"
+          # Applying the scheme name sets ColorScheme in kdeglobals; once the
+          # scheme is current a single "-a <accent> ThemeDeck" also reloads
+          # the .colors file (a plain re-apply would say "already set" and
+          # keep stale colours after a palette change).
+          _cs_ok=0
+          if [[ "$_cur_scheme" != "ThemeDeck" ]]; then
+            plasma-apply-colorscheme ThemeDeck >/dev/null 2>&1 || true
+          fi
+          if plasma-apply-colorscheme -a "$ACCENT" ThemeDeck >/dev/null 2>&1; then
+            _cs_ok=1
+            log "9/16  KDE colour scheme ThemeDeck applied (accent $ACCENT)"
+          elif plasma-apply-colorscheme ThemeDeck >/dev/null 2>&1; then
+            _cs_ok=1
+            log "9/16  KDE colour scheme ThemeDeck applied"
+          else
+            warn "could not apply the KDE colour scheme; run: plasma-apply-colorscheme ThemeDeck"
+          fi
+          if [[ $_cs_ok -eq 1 ]]; then
+            _cur_accent="$(kreadconfig6 --file kdeglobals --group General --key AccentColor 2>/dev/null || true)"
+            printf '%s\n' "$ACCENT|$_cs_sum|ThemeDeck|$_cur_accent" > "$_cs_stamp" 2>/dev/null || true
+          fi
+          unset _cs_ok
         fi
+        unset _cs_sum _cur_scheme _cur_accent _cs_stamp
       else
         warn "plasma-apply-colorscheme not found; colour scheme installed but not activated"
       fi
@@ -1957,8 +2010,11 @@ if [[ $IS_KDE -eq 1 ]]; then
         kwriteconfig6 --file kdeglobals --group Icons --key Theme "$ICON" || \
           warn "could not set the KDE icon theme"
         CHANGED=1
+        _ICONS_CHANGED=1
       fi
-      kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+      if [[ ${_ICONS_CHANGED:-0} -eq 1 ]]; then
+        kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+      fi
       unset _cur_icon
     else
       warn "Icon theme $ICON not installed; kept current icon theme"
@@ -2823,22 +2879,31 @@ WRAP
     unset _ui_wrap _ui_root
     _ui_dst="$HOME/.local/share/plasma/plasmoids/local.themedeck"
     _ui_ok=0
-    if command -v kpackagetool6 >/dev/null 2>&1; then
+    _ui_changed=0
+    if [[ -d "$_ui_dst" ]] && diff -rq "$ROOT/kde/plasmoid" "$_ui_dst" >/dev/null 2>&1; then
+      # The installed plasmoid already matches the shipped one: skip the
+      # kpackagetool6 upgrade (rewrites every file) and the kbuildsycoca6
+      # rebuild (~0.35 s), which the wallpaper watcher would pay every time.
+      _ui_ok=1
+    elif command -v kpackagetool6 >/dev/null 2>&1; then
       if [[ -d "$_ui_dst" ]]; then
         kpackagetool6 --type Plasma/Applet --upgrade "$ROOT/kde/plasmoid" >/dev/null 2>&1 && _ui_ok=1
       else
         kpackagetool6 --type Plasma/Applet --install "$ROOT/kde/plasmoid" >/dev/null 2>&1 && _ui_ok=1
       fi
+      [[ $_ui_ok -eq 1 ]] && _ui_changed=1
     fi
     if [[ $_ui_ok -ne 1 ]]; then
       # Plain copy fallback (also used when upgrade fails for a stale package).
       rm -rf "$_ui_dst"
       mkdir -p "$_ui_dst"
       cp -a "$ROOT/kde/plasmoid/." "$_ui_dst/" && _ui_ok=1
+      [[ $_ui_ok -eq 1 ]] && _ui_changed=1
     fi
     if [[ $_ui_ok -eq 1 ]]; then
-      mkdir -p "$HOME/.local/share/applications"
-      cat > "$HOME/.local/share/applications/themedeck.desktop" <<'DESK'
+      _desk="$HOME/.local/share/applications/themedeck.desktop"
+      _desk_tmp="$(mktemp)"
+      cat > "$_desk_tmp" <<'DESK'
 [Desktop Entry]
 Type=Application
 Name=ThemeDeck
@@ -2849,12 +2914,22 @@ Categories=Settings;DesktopSettings;
 Terminal=false
 StartupNotify=true
 DESK
-      command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
-      log "15/16  ThemeDeck widget and launcher installed"
+      if ! cmp -s "$_desk_tmp" "$_desk" 2>/dev/null; then
+        mkdir -p "$(dirname "$_desk")"
+        cp -a "$_desk_tmp" "$_desk"
+        _ui_changed=1
+      fi
+      rm -f "$_desk_tmp"
+      if [[ $_ui_changed -eq 1 ]]; then
+        command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+        log "15/16  ThemeDeck widget and launcher installed"
+      else
+        log "15/16  ThemeDeck widget and launcher - already up to date"
+      fi
     else
       warn "could not install the ThemeDeck Plasma widget"
     fi
-    unset _ui_dst _ui_ok
+    unset _ui_dst _ui_ok _ui_changed _desk _desk_tmp
 
     # Wallpaper watcher: follows Plasma wallpaper changes while the widget's
     # "Generate palette from wallpaper" mode is on. The service is left
@@ -2891,7 +2966,12 @@ WantedBy=default.target"
       fi
       if command -v systemctl >/dev/null 2>&1; then
         [[ $_ww_changed -eq 1 ]] && systemctl --user daemon-reload >/dev/null 2>&1 || true
-        systemctl --user enable themedeck-wallpaper-watch.service >/dev/null 2>&1 || true
+        # systemctl --user enable costs ~0.4 s; the wants symlink says it all.
+        _ww_wants="$HOME/.config/systemd/user/default.target.wants/themedeck-wallpaper-watch.service"
+        if [[ ! -e "$_ww_wants" ]]; then
+          systemctl --user enable themedeck-wallpaper-watch.service >/dev/null 2>&1 || true
+        fi
+        unset _ww_wants
         if [[ $_ww_changed -eq 1 ]] || ! systemctl --user is-active --quiet themedeck-wallpaper-watch.service 2>/dev/null; then
           systemctl --user restart themedeck-wallpaper-watch.service >/dev/null 2>&1 || \
             warn "could not start the ThemeDeck wallpaper watcher service"

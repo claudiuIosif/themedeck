@@ -17,6 +17,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -25,7 +26,7 @@ sys.path.insert(0, SCRIPTS)
 import kde_ui  # noqa: E402
 import kde_wallpaper  # noqa: E402, F401  (imported by kde_ui; keep for clarity)
 
-POLL_SECONDS = 1.0
+POLL_SECONDS = 1.0  # fallback poll if inotify via Gio is unavailable
 KDE_UI = os.path.join(SCRIPTS, "kde_ui.py")
 WALLPAPER_STATE = os.path.join(kde_ui.STATE, "wallpaper.json")
 
@@ -130,12 +131,69 @@ def needs_refresh(ui):
     return True, target
 
 
+def _start_monitor(wake):
+    """Wake ``wake`` as soon as a watched config/state file changes.
+
+    Uses Gio's inotify-backed directory monitors (python3-gi is a hard
+    dependency of the theme), so a wallpaper switch is noticed in
+    milliseconds instead of waiting for the next poll tick. Returns a keepalive
+    list, or None when Gio is unavailable (the poll loop still works).
+    """
+    try:
+        from gi.repository import Gio, GLib
+    except Exception:
+        return None
+    names = {os.path.basename(path) for path in _watched_files()}
+    dirs = {os.path.dirname(os.path.abspath(path)) for path in _watched_files()}
+    # Own main context for the monitor thread: sources created while it is
+    # pushed as thread-default deliver their "changed" signals there.
+    context = GLib.MainContext.new()
+    context.push_thread_default()
+    try:
+        monitors = []
+        for directory in sorted(dirs):
+            if not os.path.isdir(directory):
+                continue
+            try:
+                monitor = Gio.File.new_for_path(directory).monitor_directory(
+                    Gio.FileMonitorFlags.WATCH_MOVES, None)
+            except Exception:
+                continue
+
+            def _changed(_mon, file, _other, _event, _wake=wake, _names=names):
+                try:
+                    base = file.get_basename() if file is not None else ""
+                except Exception:
+                    base = ""
+                # Atomic saves land via rename (target name) or a temp name;
+                # ignore unrelated churn in ~/.config.
+                if base in _names or base.startswith(".plasma-org.kde"):
+                    _wake.set()
+
+            monitor.connect("changed", _changed)
+            monitors.append(monitor)
+    finally:
+        context.pop_thread_default()
+    if not monitors:
+        return None
+    loop = GLib.MainLoop.new(context, False)
+    threading.Thread(target=loop.run, daemon=True).start()
+    return [loop] + monitors
+
+
 def main():
     baseline = _signature()
     code = _code_signature()
-    print("ThemeDeck wallpaper watcher started", flush=True)
+    wake = threading.Event()
+    keep = _start_monitor(wake)
+    print("ThemeDeck wallpaper watcher started%s" %
+          ("" if keep else " (polling)"), flush=True)
     while True:
-        time.sleep(POLL_SECONDS)
+        if keep:
+            wake.wait(POLL_SECONDS)
+            wake.clear()
+        else:
+            time.sleep(POLL_SECONDS)
         if _code_signature() != code:
             print("code changed, exiting for systemd restart", flush=True)
             return 0

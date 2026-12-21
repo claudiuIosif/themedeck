@@ -324,6 +324,42 @@ def to_rgb(value):
     return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
 
 
+def _cache_path():
+    state = os.environ.get('THEMEDECK_STATE_DIR')
+    if not state:
+        state = os.path.join(os.path.expanduser('~'), '.local', 'share',
+                             'themedeck')
+    return os.path.join(state, 'wallpaper-colors-cache.json')
+
+
+def _analysis_key(uri):
+    path = image_path(uri)
+    if path.lower().endswith('.xml'):
+        return None  # slideshow playlist: the active image can change
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return '%s|%d|%d' % (os.path.abspath(path), stat.st_mtime_ns, stat.st_size)
+
+
+def _encode_analysis(result):
+    colors, total, avg_lum, scored, hue_source, accent = result
+    return [[[[int(c) for c in rgb], n] for rgb, n in colors], total, avg_lum,
+            [[s, [int(c) for c in rgb], n] for s, rgb, n in scored],
+            [int(c) for c in hue_source], [int(c) for c in accent]]
+
+
+def _decode_analysis(data):
+    colors, total, avg_lum, scored, hue_source, accent = data
+    return ([((rgb[0], rgb[1], rgb[2]), n) for rgb, n in colors],
+            total, avg_lum,
+            [(score, (rgb[0], rgb[1], rgb[2]), count)
+             for score, rgb, count in scored],
+            (hue_source[0], hue_source[1], hue_source[2]),
+            (accent[0], accent[1], accent[2]))
+
+
 @lru_cache(maxsize=4)
 def _analyze(uri):
     """Image analysis shared by both faces: pixels -> scored colours.
@@ -331,14 +367,46 @@ def _analyze(uri):
     Rendering a wallpaper theme extracts the dark and the light face, which
     used to decode and quantize the image twice. The analysis does not depend
     on dark/tint, so cache it per URI (a render is a short-lived process).
+    A small on-disk cache (keyed by path + mtime + size) also skips decoding
+    4K wallpapers the user has already themed before (switching back and
+    forth between wallpapers).
     """
+    key = _analysis_key(uri)
+    cache = {}
+    cache_path = _cache_path()
+    if key is not None:
+        try:
+            with open(cache_path, encoding='utf-8') as handle:
+                loaded = json.load(handle)
+            if isinstance(loaded, dict):
+                cache = loaded
+            entry = cache.get(key)
+            if isinstance(entry, list) and len(entry) == 6:
+                return _decode_analysis(entry)
+        except Exception:
+            cache = {}
     pixels = load_pixels(uri)
     colors = quantize(pixels)
     total = sum(n for _, n in colors)
     avg_lum = sum(luminance(c) * n for c, n in colors) / total
     scored = score_colors(colors, total)
     hue_source = pick_hue_source(scored, colors, total)
-    return colors, total, avg_lum, scored, hue_source, pick_accent(scored, hue_source)
+    result = (colors, total, avg_lum, scored, hue_source,
+              pick_accent(scored, hue_source))
+    if key is not None:
+        try:
+            cache.pop(key, None)
+            cache[key] = _encode_analysis(result)
+            while len(cache) > 24:
+                cache.pop(next(iter(cache)))
+            os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+            tmp = '%s.tmp.%d' % (cache_path, os.getpid())
+            with open(tmp, 'w', encoding='utf-8') as handle:
+                json.dump(cache, handle)
+            os.replace(tmp, cache_path)
+        except Exception:
+            pass
+    return result
 
 
 def extract_colors(uri, dark=None, tint=0.5):
