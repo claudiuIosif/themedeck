@@ -48,10 +48,10 @@ THEME_PATH = os.path.join(STATE, "theme.json")
 LOCK_PATH = os.path.join(STATE, "kde-ui.lock")
 
 # KDE out-of-box defaults (mirrored by install.sh, render.py and the widget
-# QML): follow the current Plasma wallpaper with automatic accent, Grass as
+# QML): follow the current Plasma wallpaper with automatic accent, Atom as
 # the manual-palette fallback, 100% colour strength and KWin blur enabled at
 # 20% intensity / 45% transparency.
-DEFAULT_PALETTE = "Grass"
+DEFAULT_PALETTE = "Atom"
 DEFAULT_ACCENT = {"mode": "auto", "value": ""}
 DEFAULT_BLUR = {"enabled": True, "intensity": 0.2, "transparency": 0.45}
 DEFAULT_WALLPAPER = {"enabled": True, "path": "", "tint": 1.0, "custom": False}

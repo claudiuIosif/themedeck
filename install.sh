@@ -34,11 +34,11 @@ esac
 
 # Out-of-box defaults. KDE mirrors the widget/QML defaults (scripts/kde_ui.py
 # and kde/plasmoid/contents/ui/main.qml): wallpaper mode follows the current
-# Plasma wallpaper with an automatic accent, Grass as manual-palette fallback,
+# Plasma wallpaper with an automatic accent, Atom as manual-palette fallback,
 # 100% colour strength, and KWin blur enabled at 20% intensity / 45%
 # transparency. GNOME keeps the Breath Silverfox / red defaults.
 if [[ $IS_KDE -eq 1 ]]; then
-  _TD_DEFAULT_PALETTE="Grass"
+  _TD_DEFAULT_PALETTE="Atom"
   _TD_DEFAULT_TINT="1.0"
   _TD_DEFAULT_BLUR_INTENSITY="0.2"
   _TD_DEFAULT_BLUR_TRANSPARENCY="0.45"
@@ -386,7 +386,7 @@ PY
   echo "  ./install.sh --yes-all               apply to all detected optional apps without prompting (alias: -y, --skip-questions)"
   echo "  ./install.sh --ask-none              skip all optional app integrations"
   echo "  Running without options in a terminal defaults to generating from the current wallpaper."
-  echo "  KDE defaults: wallpaper mode (current Plasma image), Grass fallback palette, Auto accent,"
+  echo "  KDE defaults: wallpaper mode (current Plasma image), Atom fallback palette, Auto accent,"
   echo "                colour strength 1.0, KWin blur on at intensity 0.2 / transparency 0.45."
 }
 
@@ -1374,7 +1374,7 @@ PY
 fi
 
 # KDE out-of-box theme source: follow the current Plasma wallpaper when no
-# palette was chosen explicitly (or remembered above); fall back to Grass if
+# palette was chosen explicitly (or remembered above); fall back to Atom if
 # no wallpaper image can be resolved.
 if [[ $IS_KDE -eq 1 && -z "$PALETTE" && -z "$WALLPAPER" ]]; then
   WALLPAPER="$(python3 "$ROOT/scripts/kde_wallpaper.py" 2>/dev/null || true)"

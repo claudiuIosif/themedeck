@@ -119,7 +119,7 @@ During install, optional app integrations (OpenCode, Firefox, btop, qBittorrent,
 
 Accent presets: `red`, `blue`, `green`, `purple`, `orange`, `cyan` (see `palette.json`). A preset supplies the accent and, where needed, hand-tuned hover/pressed/icon shades; custom hex values are generated automatically.
 
-Terminal palettes are the 244 `.palette` files bundled with Ptyxis (the Gogh collection), extracted into `palettes/`. Picking one replaces the terminal-derived surfaces — page background, foreground, raised surfaces, hover, and the 16 ANSI colors — across GTK, Shell, btop, qBittorrent, Firefox The same `.palette` is also installed as a Ptyxis user palette and applied to every terminal profile; uninstall restores the previous Ptyxis palettes. Its most vivid non-red ANSI colour (slots 2–6) becomes the accent, since `Color1` is ANSI red in virtually every palette and would make every theme look red. Pass `--accent`/`--accent-hex` explicitly to override. `Breath Silverfox` is the default palette on GNOME; on KDE the manual-palette fallback defaults to `Grass`.
+Terminal palettes are the 244 `.palette` files bundled with Ptyxis (the Gogh collection), extracted into `palettes/`. Picking one replaces the terminal-derived surfaces — page background, foreground, raised surfaces, hover, and the 16 ANSI colors — across GTK, Shell, btop, qBittorrent, Firefox The same `.palette` is also installed as a Ptyxis user palette and applied to every terminal profile; uninstall restores the previous Ptyxis palettes. Its most vivid non-red ANSI colour (slots 2–6) becomes the accent, since `Color1` is ANSI red in virtually every palette and would make every theme look red. Pass `--accent`/`--accent-hex` explicitly to override. `Breath Silverfox` is the default palette on GNOME; on KDE the manual-palette fallback defaults to `Atom`.
 
 Text drawn on top of the accent is chosen by real WCAG contrast (white or dark), so light accents such as Tokyo Night's pink stay readable on Shell toggles and GTK buttons. Theme, icon and app-theme names are stable (`ThemeDeck`, `Papirus-ThemeDeck`, `themedeck`), so switching accent or palette overwrites the same files in place. The derived accent is mapped to the closest named GNOME accent and written to `accent-color` only while **Select accent from wallpaper** is on (`--set-gnome-accent`, or a plain `--wallpaper` CLI run); with it off, `--no-set-gnome-accent` keeps your accent and the theme follows it. Picking an accent manually — in GNOME Settings, Preferences, or the top-bar swatches — unchecks the switch automatically.
 
@@ -186,7 +186,7 @@ Firefox, Thunderbird, btop, VS Code, qBittorrent and Flatpak work as on GNOME.
 
 KDE out-of-box defaults: **Generate palette from wallpaper** is on and follows
 the current Plasma wallpaper, the accent is **Auto** (derived from the
-wallpaper/palette), the manual-palette fallback is `Grass`, wallpaper colour
+wallpaper/palette), the manual-palette fallback is `Atom`, wallpaper colour
 strength is 100% (`--tint 1.0`), KWin blur is enabled at 20% intensity
 (`--blur-intensity 0.2`) and 45% transparency (`--blur-transparency 0.45`),
 and all components are enabled. The widget, `scripts/kde_ui.py`, `install.sh`

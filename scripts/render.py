@@ -25,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PALETTES_DIR = os.path.join(ROOT, "palettes")
 
 # KDE out-of-box defaults (mirrored by install.sh and scripts/kde_ui.py).
-KDE_DEFAULT_PALETTE = "Grass"
+KDE_DEFAULT_PALETTE = "Atom"
 KDE_DEFAULT_TINT = 1.0
 KDE_DEFAULT_BLUR_INTENSITY = 0.2
 KDE_DEFAULT_BLUR_TRANSPARENCY = 0.45
@@ -2663,7 +2663,7 @@ def main():
     if args.wallpaper and args.palette:
         sys.exit("render.py: --wallpaper and --palette are mutually exclusive")
     # KDE out-of-box defaults: wallpaper mode is chosen by install.sh/the
-    # widget, and a direct render without --palette uses Grass instead of
+    # widget, and a direct render without --palette uses Atom instead of
     # GNOME's Breath Silverfox.
     if running_on_kde() and not args.palette and not args.wallpaper:
         args.palette = KDE_DEFAULT_PALETTE
