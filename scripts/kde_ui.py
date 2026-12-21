@@ -392,11 +392,13 @@ def _default_blur():
         enabled = _kread("kwinrulesrc", "themedeck-translucency",
                          "Enabled").strip().lower() != "false"
         strength = _kread("kwinrc", "Effect-blurplus", "BlurStrength")
+        span = 14.0  # Glass BlurStrength is 1..15
     else:
         enabled = raw != "false"
         strength = _kread("kwinrc", "Effect-blur", "blurStrength")
+        span = 9.0   # stock KWin blurStrength is 1..10
     try:
-        intensity = max(0.0, min(1.0, (float(strength) - 1.0) / 9.0))
+        intensity = max(0.0, min(1.0, (float(strength) - 1.0) / span))
     except Exception:
         intensity = 0.5
     # How see-through blurred windows are: the translucency rule stores the

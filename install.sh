@@ -177,9 +177,21 @@ kwin_reload() {
   if command -v gdbus >/dev/null 2>&1; then
     gdbus call --session --dest org.kde.KWin --object-path /KWin \
       --method org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+    # Global reconfigure reloads window rules, but effects keep their old
+    # KConfig values until asked directly (this is what the effect config
+    # dialogs call after saving). Without this, blur strength writes only
+    # take effect after a KWin restart.
+    gdbus call --session --dest org.kde.KWin --object-path /Effects \
+      --method org.kde.kwin.Effects.reconfigureEffect glass >/dev/null 2>&1 || true
+    gdbus call --session --dest org.kde.KWin --object-path /Effects \
+      --method org.kde.kwin.Effects.reconfigureEffect blur >/dev/null 2>&1 || true
   elif command -v dbus-send >/dev/null 2>&1; then
     dbus-send --session --dest=org.kde.KWin /KWin \
       org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+    dbus-send --session --dest=org.kde.KWin /Effects \
+      org.kde.kwin.Effects.reconfigureEffect string:glass >/dev/null 2>&1 || true
+    dbus-send --session --dest=org.kde.KWin /Effects \
+      org.kde.kwin.Effects.reconfigureEffect string:blur >/dev/null 2>&1 || true
   fi
 }
 
@@ -2062,9 +2074,19 @@ if [[ $IS_KDE -eq 1 ]]; then
       _kde_rule=themedeck-translucency
       if [[ "$BLUR" == 1 ]]; then
         _kde_opacity="$(awk -v t="${BLUR_TRANSPARENCY:-0.5}" 'BEGIN { if (t<0) t=0; if (t>1) t=1; v=int(100-20*t+0.5); print v }')"
-        _kstrength="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(1+9*i+0.5); if (v<1) v=1; if (v>10) v=10; print v }')"
+        # Glass has separate 1..15 strength sliders for content, window
+        # decorations and docks/panels plus 0..10 radius finetunes; drive all
+        # of them from the single widget intensity so the blur visibly
+        # changes everywhere (content BlurStrength alone leaves the panel
+        # and decorations untouched).
+        _kstrength="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(1+14*i+0.5); if (v<1) v=1; if (v>15) v=15; print v }')"
+        _kfinetune="$(awk -v i="${BLUR_INTENSITY:-0.5}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(10*i+0.5); if (v<0) v=0; if (v>10) v=10; print v }')"
         backup "$HOME/.config/kwinrc"
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurStrength "$_kstrength"
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key DecorationBlurStrength "$_kstrength"
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key DockBlurStrength "$_kstrength"
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurFinetune "$_kfinetune"
+        kwriteconfig6 --file kwinrc --group Effect-blurplus --key DockBlurFinetune "$_kfinetune"
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurDecorations --type bool true
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurDocks --type bool true
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurMenus --type bool true
@@ -2108,8 +2130,8 @@ if [[ $IS_KDE -eq 1 ]]; then
         kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactiverule 2
         kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactive "$_kde_opacity"
         kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactiverule 2
-        log "KWin blur is provided by Glass - strength ${_kstrength}/10, window opacity ${_kde_opacity}% refreshed"
-        unset _kde_opacity _kstrength
+        log "KWin blur is provided by Glass - strength ${_kstrength}/15, softness ${_kfinetune}/10, window opacity ${_kde_opacity}% refreshed"
+        unset _kde_opacity _kstrength _kfinetune
       else
         if [[ -n "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
           backup "$HOME/.config/kwinrulesrc"
