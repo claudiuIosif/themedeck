@@ -173,6 +173,24 @@ PY
   resolve_scheme "${1:-}"
 }
 
+kde_colors_reload() {
+  # plasma-apply-colorscheme queues its PaletteChanged signal with
+  # QDBusConnection::send() right before exiting, so the message can be lost
+  # and plasmashell keeps painting the panel/Plasma style with the previous
+  # colour scheme. This especially affects the same-scheme "-a" path used when
+  # a new wallpaper updates ThemeDeck.colors. Emit the KGlobalSettings change
+  # after the tool has saved kdeglobals so running Plasma surfaces refresh
+  # live without restarting plasmashell.
+  if command -v gdbus >/dev/null 2>&1; then
+    gdbus emit --session --object-path /KGlobalSettings \
+      --signal org.kde.KGlobalSettings.notifyChange 0 0 >/dev/null 2>&1 || true
+  elif command -v dbus-send >/dev/null 2>&1; then
+    dbus-send --session --type=signal /KGlobalSettings \
+      org.kde.KGlobalSettings.notifyChange int32:0 int32:0 \
+      >/dev/null 2>&1 || true
+  fi
+}
+
 kwin_reload() {
   if command -v gdbus >/dev/null 2>&1; then
     gdbus call --session --dest org.kde.KWin --object-path /KWin \
@@ -2013,6 +2031,7 @@ if [[ $IS_KDE -eq 1 ]]; then
           if [[ $_cs_ok -eq 1 ]]; then
             _cur_accent="$(kreadconfig6 --file kdeglobals --group General --key AccentColor 2>/dev/null || true)"
             printf '%s\n' "$ACCENT|$_cs_sum|ThemeDeck|$_cur_accent" > "$_cs_stamp" 2>/dev/null || true
+            kde_colors_reload
           fi
           unset _cs_ok
         fi

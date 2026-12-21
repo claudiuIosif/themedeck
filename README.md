@@ -170,8 +170,10 @@ does **not** delete it; only `./uninstall.sh` does that.
 `THEMEDECK_PLATFORM=kde`. The rendered palette is written to
 `~/.local/share/color-schemes/ThemeDeck.colors` and applied with
 `plasma-apply-colorscheme` (including a second `-a <hex>` call so the active
-scheme reloads its colours); the Breeze `default` Plasma style follows the
-colour scheme automatically. The `kde` component also sets the generated icon
+scheme reloads its colours); after applying, ThemeDeck emits the
+`KGlobalSettings` palette-change signal itself so running Plasma surfaces
+refresh live without restarting plasmashell. The Breeze `default` Plasma style
+follows the colour scheme automatically. The `kde` component also sets the generated icon
 theme in `kdeglobals` and, when blur is requested, configures KWin's blur
 and reloads it with `org.kde.KWin.reconfigure` (stock Blur `blurEnabled` /
 `blurStrength`, or Glass `Effect-blurplus` with a `themedeck-translucency`
