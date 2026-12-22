@@ -407,7 +407,16 @@ for (const w of workspace.windowList()) {
   } catch (e) {
     continue;
   }
-  if (w.opacity !== 1.0) {
+  // Leave the XWayland video bridge's capture helper alone: it must stay at
+  // opacity 0 (invisible), or it shows up as a black rectangle.
+  const cls = (w.resourceClass || "").toLowerCase();
+  const name = (w.resourceName || "").toLowerCase();
+  if (cls.indexOf("xwaylandvideobridge") >= 0 || name.indexOf("xwaylandvideobridge") >= 0) {
+    continue;
+  }
+  // Only undo the translucency ThemeDeck applied; fully transparent windows
+  // belong to apps that hide themselves and must not become visible.
+  if (w.opacity > 0.0 && w.opacity < 1.0) {
     w.opacity = 1.0;
   }
 }
