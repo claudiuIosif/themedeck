@@ -429,6 +429,23 @@ if [[ $IS_KDE_UN -eq 1 ]]; then
     rm -rf "$HOME/.local/share/kwin/effects/themedeck-forceblur"
     rm -f "$STATE/kwin-effect-installed"
   fi
+  if [[ -z "$ONLY" || ",$ONLY," == *,kde,* ]]; then
+    # Fullscreen guard KWin script installed by the blur step. Removing the
+    # package and its enabled flag lets KWin go back to its own opacity
+    # handling for fullscreen windows.
+    if command -v kpackagetool6 >/dev/null 2>&1; then
+      kpackagetool6 --type KWin/Script --remove themedeck-fullscreen >/dev/null 2>&1 || true
+    fi
+    rm -rf "$HOME/.local/share/kwin/scripts/themedeck-fullscreen"
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+      kwriteconfig6 --file kwinrc --group Plugins \
+        --key themedeck-fullscreenEnabled --delete 2>/dev/null || true
+    fi
+    if command -v gdbus >/dev/null 2>&1; then
+      gdbus call --session --dest org.kde.KWin --object-path /KWin \
+        --method org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+    fi
+  fi
 else
 log "2/3  Resetting GNOME settings"
 if applied ptyxis && [[ -f "$STATE/ptyxis-prev.txt" ]]; then

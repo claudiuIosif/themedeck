@@ -178,8 +178,16 @@ theme in `kdeglobals` and, when blur is requested, configures KWin's blur
 and reloads it with `org.kde.KWin.reconfigure` (stock Blur `blurEnabled` /
 `blurStrength`, or Glass `Effect-blurplus` with a `themedeck-translucency`
 window-opacity rule; `--blur-intensity` sets the blur strength and
-`--blur-transparency` how see-through blurred windows are). The `konsole`
-component installs
+`--blur-transparency` how see-through blurred windows are). Browsers, video
+players and streaming front-ends (Stremio, Jellyfin, Plex, Kodi, mpv, VLC,
+Celluloid, Haruna, Showtime, …) plus photo/video/audio editors (GIMP, Krita,
+Inkscape, darktable, RawTherapee, digiKam, Kdenlive, Shotcut, DaVinci Resolve,
+Blender, Audacity, …) are excluded from the translucency rule and from Glass's
+`WindowClasses` blacklist, so their content stays fully opaque and unblurred.
+A small `themedeck-fullscreen` KWin script forces fullscreen windows to 100%
+opacity (KWin rules cannot match the fullscreen state), so fullscreen content
+never shows blur either. The shared exclusion list lives in
+`kde/app-exclusions.txt`. The `konsole` component installs
 `ThemeDeck.colorscheme` / `ThemeDeck.profile` into `~/.local/share/konsole`
 and selects `ThemeDeck.profile` in `konsolerc`. GTK, icons, OpenCode,
 Firefox, Thunderbird, btop, VS Code, qBittorrent and Flatpak work as on GNOME.
@@ -303,6 +311,8 @@ vscode/           VS Code color-customization template
 scripts/          render.py (accent renderer), palette utilities,
                   kde_ui.py (widget backend), kde_wallpaper.py
 kde/plasmoid/     KDE Plasma 6 ThemeDeck widget (metadata.json + QML)
+kde/app-exclusions.txt  apps kept opaque/unblurred (browsers, video, editors)
+kde/kwin/scripts/themedeck-fullscreen/  fullscreen opacity guard
 ```
 
 ## Notes

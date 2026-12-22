@@ -230,6 +230,41 @@ kwin_reload() {
   fi
 }
 
+# Apps whose content must stay opaque and unblurred (video players, browsers,
+# photo/video/audio editors). The list lives in one file so the KWin rule
+# regex and Glass's exact WindowClasses blacklist cannot drift apart.
+kde_exclusion_classes() {
+  local file="$ROOT/kde/app-exclusions.txt"
+  [[ -f "$file" ]] || return 0
+  sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$file" \
+    | sed '/^$/d'
+}
+
+# Small KWin script that forces fullscreen windows to 100% opacity. KWin
+# window rules cannot match the fullscreen state, and Glass does not skip
+# fullscreen windows itself, so this is the only reliable way to keep blur
+# and ThemeDeck translucency away from fullscreen content.
+kde_fullscreen_guard_install() {
+  local src="$ROOT/kde/kwin/scripts/themedeck-fullscreen"
+  local dst="$HOME/.local/share/kwin/scripts/themedeck-fullscreen"
+  [[ -f "$src/metadata.json" && -f "$src/contents/code/main.js" ]] || return 0
+  local ok=0
+  if [[ -d "$dst" ]] && diff -rq "$src" "$dst" >/dev/null 2>&1; then
+    ok=1
+  elif command -v kpackagetool6 >/dev/null 2>&1; then
+    if [[ -d "$dst" ]]; then
+      kpackagetool6 --type KWin/Script --upgrade "$src" >/dev/null 2>&1 && ok=1
+    else
+      kpackagetool6 --type KWin/Script --install "$src" >/dev/null 2>&1 && ok=1
+    fi
+  fi
+  if [[ $ok -ne 1 ]]; then
+    rm -rf "$dst"
+    mkdir -p "$dst"
+    cp -a "$src/." "$dst/"
+  fi
+}
+
 # Machine-readable dependency report used by the GNOME Preferences page and
 # the KDE ThemeDeck widget. Platform is passed through THEMEDECK_PLATFORM.
 check_deps() {
@@ -2133,6 +2168,13 @@ if [[ $IS_KDE -eq 1 ]]; then
     # keys it does not write, so (re)apply them here instead of toggling
     # the stock effect (which would conflict with Glass).
     _glass="$(kreadconfig6 --file kwinrc --group Plugins --key glassEnabled 2>/dev/null || true)"
+    backup "$HOME/.config/kwinrc"
+    if [[ "$BLUR" == 1 ]]; then
+      kde_fullscreen_guard_install
+      kwriteconfig6 --file kwinrc --group Plugins --key themedeck-fullscreenEnabled --type bool true
+    else
+      kwriteconfig6 --file kwinrc --group Plugins --key themedeck-fullscreenEnabled --delete 2>/dev/null || true
+    fi
     if [[ "$_glass" == "true" ]]; then
       _kde_rule=themedeck-translucency
       if [[ "$BLUR" == 1 ]]; then
@@ -2155,17 +2197,28 @@ if [[ $IS_KDE -eq 1 ]]; then
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurMenus --type bool true
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurMatching --type bool false
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurNonMatching --type bool true
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key WindowClasses ''
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key IgnoreContentBlurRegion --type bool true
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeDecorations --type bool false
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeDocks --type bool false
         kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeMenus --type bool false
         # The Xwayland video bridge keeps a helper window with opacity 0 for
         # X11 screen capture; forcing translucency on it makes it show up as a
-        # dark square in the middle of the desktop. Browsers and their web
-        # apps stay opaque too, so video and page content are never blurred
-        # or washed out by the wallpaper showing through.
-        _kde_wmclass='^(?!.*(?i:xwaylandvideobridge|brave|firefox|librewolf|waterfox|chromium|chrome|crx_|msedge|microsoft-edge|vivaldi|opera|yandex|tor-browser|epiphany|falkon|qutebrowser|konqueror)).*$'
+        # dark square in the middle of the desktop. Browsers, video players
+        # and photo/video/audio editors stay opaque too, so their content is
+        # never blurred or washed out by the wallpaper showing through. The
+        # same list feeds Glass's exact-match WindowClasses blacklist (it has
+        # no regex support), keeping both blur paths in sync.
+        _kde_excluded_classes="$(kde_exclusion_classes)"
+        _kde_excluded_regex="$(printf '%s\n' "$_kde_excluded_classes" \
+          | sed -e 's/[][\\.^$*+?(){}|]/\\&/g' | paste -sd'|' -)"
+        if [[ -n "$_kde_excluded_regex" ]]; then
+          _kde_wmclass="^(?!.*(?i:${_kde_excluded_regex})).*$"
+        else
+          _kde_wmclass='.*'
+        fi
+        if [[ "$(kreadconfig6 --file kwinrc --group Effect-blurplus --key WindowClasses 2>/dev/null || true)" != "$_kde_excluded_classes" ]]; then
+          kwriteconfig6 --file kwinrc --group Effect-blurplus --key WindowClasses "$_kde_excluded_classes"
+        fi
         if [[ -z "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
           backup "$HOME/.config/kwinrulesrc"
           _kde_order="$(kreadconfig6 --file kwinrulesrc --group General --key Order 2>/dev/null || true)"
@@ -2187,7 +2240,7 @@ if [[ $IS_KDE -eq 1 ]]; then
           kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclasscomplete --type bool false
           kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclassmatch 3
         fi
-        unset _kde_wmclass
+        unset _kde_wmclass _kde_excluded_classes _kde_excluded_regex
         kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled --type bool true
         kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactive "$_kde_opacity"
         kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactiverule 2

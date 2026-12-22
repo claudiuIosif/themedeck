@@ -1,0 +1,13 @@
+{
+  "KPackageStructure": "KWin/Script",
+  "KPlugin": {
+    "Id": "themedeck-fullscreen",
+    "Name": "ThemeDeck Fullscreen Guard",
+    "Description": "Keeps fullscreen windows opaque so ThemeDeck never blurs them",
+    "Category": "Appearance",
+    "License": "GPL",
+    "EnabledByDefault": false,
+    "Version": "1.0"
+  },
+  "X-Plasma-API": "javascript"
+}
