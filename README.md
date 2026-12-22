@@ -187,7 +187,10 @@ Blender, Audacity, …) are excluded from the translucency rule and from Glass's
 A small `themedeck-fullscreen` KWin script forces fullscreen windows to 100%
 opacity (KWin rules cannot match the fullscreen state), so fullscreen content
 never shows blur either. The shared exclusion list lives in
-`kde/app-exclusions.txt`. The `konsole` component installs
+`kde/app-exclusions.txt`. Turning blur off disables the Glass effect itself
+(not just the translucency rule) and makes already-open windows opaque again
+with a one-shot KWin script, since KWin does not reset an opacity a disabled
+rule once forced. The `konsole` component installs
 `ThemeDeck.colorscheme` / `ThemeDeck.profile` into `~/.local/share/konsole`
 and selects `ThemeDeck.profile` in `konsolerc`. GTK, icons, OpenCode,
 Firefox, Thunderbird, btop, VS Code, qBittorrent and Flatpak work as on GNOME.

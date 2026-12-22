@@ -265,6 +265,39 @@ kde_fullscreen_guard_install() {
   fi
 }
 
+# Disabling the translucency rule does not reset the opacity KWin already
+# forced on open windows (Rules::checkOpacityActive keeps the current value
+# when no rule matches), so turning blur off left them translucent. Run a
+# one-shot KWin script that makes normal windows opaque again right away.
+kde_reset_window_opacity() {
+  command -v gdbus >/dev/null 2>&1 || return 0
+  local js="$STATE/kde-reset-opacity.js" name id
+  mkdir -p "$STATE"
+  cat > "$js" <<'JS'
+for (const w of workspace.windowList()) {
+  try {
+    if (!w.normalWindow) continue;
+  } catch (e) {
+    continue;
+  }
+  if (w.opacity !== 1.0) {
+    w.opacity = 1.0;
+  }
+}
+JS
+  name="themedeck-reset-$$"
+  id="$(gdbus call --session --dest org.kde.KWin --object-path /Scripting \
+    --method org.kde.kwin.Scripting.loadScript "$js" "$name" 2>/dev/null \
+    | tr -dc '0-9' || true)"
+  if [[ -n "$id" ]]; then
+    gdbus call --session --dest org.kde.KWin --object-path "/Scripting/Script${id}" \
+      --method org.kde.kwin.Script.run >/dev/null 2>&1 || true
+  fi
+  gdbus call --session --dest org.kde.KWin --object-path /Scripting \
+    --method org.kde.kwin.Scripting.unloadScript "$name" >/dev/null 2>&1 || true
+  rm -f "$js"
+}
+
 # Machine-readable dependency report used by the GNOME Preferences page and
 # the KDE ThemeDeck widget. Platform is passed through THEMEDECK_PLATFORM.
 check_deps() {
@@ -2168,6 +2201,13 @@ if [[ $IS_KDE -eq 1 ]]; then
     # keys it does not write, so (re)apply them here instead of toggling
     # the stock effect (which would conflict with Glass).
     _glass="$(kreadconfig6 --file kwinrc --group Plugins --key glassEnabled 2>/dev/null || true)"
+    # Turning blur off disables the Glass effect too (see below), so remember
+    # that Glass is ThemeDeck's blur provider. Without this, the next "blur on"
+    # would mistake the disabled effect for "Glass not installed" and fall
+    # back to the stock KWin blur.
+    if [[ "$_glass" != "true" && -f "$STATE/kde-glass-managed" ]]; then
+      _glass="true"
+    fi
     backup "$HOME/.config/kwinrc"
     if [[ "$BLUR" == 1 ]]; then
       kde_fullscreen_guard_install
@@ -2177,7 +2217,12 @@ if [[ $IS_KDE -eq 1 ]]; then
     fi
     if [[ "$_glass" == "true" ]]; then
       _kde_rule=themedeck-translucency
+      printf 'managed\n' > "$STATE/kde-glass-managed"
       if [[ "$BLUR" == 1 ]]; then
+        # Glass may have been disabled by a previous "blur off"; make sure it
+        # is loaded again and the stock blur stays out of its way.
+        kwriteconfig6 --file kwinrc --group Plugins --key glassEnabled --type bool true
+        kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool false
         _kde_opacity="$(awk -v t="${BLUR_TRANSPARENCY:-$_TD_DEFAULT_BLUR_TRANSPARENCY}" 'BEGIN { if (t<0) t=0; if (t>1) t=1; v=int(100-20*t+0.5); print v }')"
         # Glass has separate 1..15 strength sliders for content, window
         # decorations and docks/panels plus 0..10 radius finetunes; drive all
@@ -2249,14 +2294,22 @@ if [[ $IS_KDE -eq 1 ]]; then
         log "KWin blur is provided by Glass - strength ${_kstrength}/15, softness ${_kfinetune}/10, window opacity ${_kde_opacity}% refreshed"
         unset _kde_opacity _kstrength _kfinetune
       else
+        # Turning blur off has to stop Glass itself, not just the translucency
+        # rule: panels and menus keep their own blur through Glass, and KWin
+        # leaves already-open windows at the opacity the rule gave them.
+        kwriteconfig6 --file kwinrc --group Plugins --key glassEnabled --type bool false
+        kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool false
         if [[ -n "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
           backup "$HOME/.config/kwinrulesrc"
           kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled --type bool false
         fi
-        log "KWin blur is provided by Glass - window translucency turned off"
+        log "KWin blur (Glass) turned off"
       fi
       unset _kde_rule
       kwin_reload
+      if [[ "$BLUR" == 0 ]]; then
+        kde_reset_window_opacity
+      fi
     else
       backup "$HOME/.config/kwinrc"
       if [[ "$BLUR" == 1 ]]; then
@@ -2276,6 +2329,9 @@ if [[ $IS_KDE -eq 1 ]]; then
       fi
       unset _kde_rule
       kwin_reload
+      if [[ "$BLUR" == 0 ]]; then
+        kde_reset_window_opacity
+      fi
     fi
     unset _glass
     printf 'managed\n' > "$STATE/kde-blur-managed"

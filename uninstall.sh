@@ -393,6 +393,37 @@ if [[ -z "$ONLY" || ",$ONLY," == *,qbittorrent,* ]]; then
   done
 fi
 
+# Disabling/removing the ThemeDeck translucency rule does not reset the
+# opacity KWin already applied to open windows, so they would stay translucent
+# after blur is gone. Make normal windows opaque again right away.
+kde_reset_window_opacity() {
+  command -v gdbus >/dev/null 2>&1 || return 0
+  local js="$STATE/kde-reset-opacity.js" name id
+  mkdir -p "$STATE"
+  cat > "$js" <<'JS'
+for (const w of workspace.windowList()) {
+  try {
+    if (!w.normalWindow) continue;
+  } catch (e) {
+    continue;
+  }
+  if (w.opacity !== 1.0) {
+    w.opacity = 1.0;
+  }
+}
+JS
+  name="themedeck-reset-$$"
+  id="$(gdbus call --session --dest org.kde.KWin --object-path /Scripting \
+    --method org.kde.kwin.Scripting.loadScript "$js" "$name" 2>/dev/null \
+    | tr -dc '0-9' || true)"
+  if [[ -n "$id" ]]; then
+    gdbus call --session --dest org.kde.KWin --object-path "/Scripting/Script${id}" \
+      --method org.kde.kwin.Script.run >/dev/null 2>&1 || true
+  fi
+  gdbus call --session --dest org.kde.KWin --object-path /Scripting \
+    --method org.kde.kwin.Scripting.unloadScript "$name" >/dev/null 2>&1 || true
+  rm -f "$js"
+}
 if [[ $IS_KDE_UN -eq 1 ]]; then
   log "2/3  Refreshing KDE Plasma settings"
   _scheme="$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null || true)"
@@ -405,9 +436,11 @@ if [[ $IS_KDE_UN -eq 1 ]]; then
     gdbus call --session --dest org.kde.KWin --object-path /KWin \
       --method org.kde.KWin.reconfigure >/dev/null 2>&1 || true
   fi
+  kde_reset_window_opacity
   unset _scheme
   # GNOME-only settings/extension resets do not apply on a KDE install.
-  rm -f "$STATE/kde-blur-managed" "$STATE/kde-blur-prev.txt"
+  rm -f "$STATE/kde-blur-managed" "$STATE/kde-blur-prev.txt" \
+    "$STATE/kde-glass-managed"
   if [[ $KEEP_STATE -eq 0 && -z "$ONLY" ]]; then
     rm -rf "$HOME/.local/share/plasma/plasmoids/local.themedeck"
     rm -f "$HOME/.local/share/applications/themedeck.desktop"
