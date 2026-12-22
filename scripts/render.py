@@ -91,8 +91,21 @@ def readable_fg(accent):
 
 
 def list_ptyxis_palettes():
-    return sorted(os.path.basename(p)[:-8] for p in
-                  os.listdir(PALETTES_DIR) if p.endswith(".palette"))
+    names = {os.path.basename(p)[:-8] for p in os.listdir(PALETTES_DIR)
+             if p.endswith(".palette")}
+    # Include user-created palettes saved by the ThemeDeck widget/backend.
+    custom_dir = os.path.join(os.path.expanduser("~"), ".local", "share",
+                              "themedeck", "palettes")
+    try:
+        for entry in os.listdir(custom_dir):
+            if not entry.endswith(".palette"):
+                continue
+            name = entry[:-8]
+            if name and not name.startswith(".") and name != "Wallpaper":
+                names.add(name)
+    except OSError:
+        pass
+    return sorted(names)
 
 
 @functools.lru_cache(maxsize=1)

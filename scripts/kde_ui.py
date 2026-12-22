@@ -8,6 +8,9 @@ single JSON object on stdout:
 
     state
     apply-palette NAME
+    palette-colors NAME              full colour map of one palette
+    save-palette NAME BG FG CURSOR C0..C15 [1]   save (and optionally apply) a custom palette
+    delete-palette NAME              remove a custom palette
     apply-accent MODE [VALUE]        MODE: preset | hex | auto
     apply-wallpaper 0|1 [PATH] [TINT]
     apply-tint VALUE
@@ -40,6 +43,13 @@ HOME = os.path.expanduser("~")
 STATE = os.environ.get("THEMEDECK_STATE_DIR") or os.path.join(
     HOME, ".local", "share", "themedeck")
 PALETTES_DIR = os.path.join(ROOT, "palettes")
+# User-created palettes live in the writable state directory (never in the
+# repo). install.sh/render.py already search this directory as a fallback.
+CUSTOM_PALETTES_DIR = os.path.join(STATE, "palettes")
+# Every Ptyxis/Gogh .palette needs these colours: 3 core surfaces plus the
+# 16 ANSI colours (normal 0-7, bright 8-15).
+PALETTE_COLOR_KEYS = ["Background", "Foreground", "Cursor"] + [
+    "Color%d" % i for i in range(16)]
 UI_PATH = os.path.join(STATE, "kde-ui.json")
 INSTALLED_PATH = os.path.join(STATE, "installed.json")
 APPLY_PATH = os.path.join(STATE, "apply.json")
@@ -213,10 +223,57 @@ def kde_is_light():
     return False
 
 
+def _safe_palette_name(name):
+    return bool(name) and "/" not in name and "\\" not in name and \
+        name not in (".", "..") and not name.startswith(".")
+
+
+def _palette_path(name):
+    """Resolve a bundled palette first, then a user-created one."""
+    if not _safe_palette_name(name):
+        return None
+    for directory in (PALETTES_DIR, CUSTOM_PALETTES_DIR):
+        candidate = os.path.join(directory, name + ".palette")
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _custom_palette_path(name):
+    if not _safe_palette_name(name):
+        return None
+    return os.path.join(CUSTOM_PALETTES_DIR, name + ".palette")
+
+
+def _bundled_palette_names():
+    try:
+        return {p[:-8] for p in os.listdir(PALETTES_DIR)
+                if p.endswith(".palette")}
+    except OSError:
+        return set()
+
+
+def _all_palette_names():
+    names = set(_bundled_palette_names())
+    try:
+        for entry in os.listdir(CUSTOM_PALETTES_DIR):
+            if not entry.endswith(".palette"):
+                continue
+            name = entry[:-8]
+            if not _safe_palette_name(name) or name == "Wallpaper":
+                continue
+            names.add(name)
+    except OSError:
+        pass
+    return sorted(names)
+
+
 def _parse_palette(name):
     sections = {}
     current = sections.setdefault("Palette", {})
-    path = os.path.join(PALETTES_DIR, name + ".palette")
+    path = _palette_path(name)
+    if path is None:
+        raise FileNotFoundError(name + ".palette")
     with open(path, encoding="utf-8") as handle:
         for line in handle:
             text = line.strip()
@@ -330,16 +387,13 @@ def palette_preview(name, light):
 
 
 def all_palettes(light):
-    try:
-        names = sorted(p[:-8] for p in os.listdir(PALETTES_DIR)
-                       if p.endswith(".palette"))
-    except OSError:
-        names = []
+    bundled = _bundled_palette_names()
     out = []
-    for name in names:
+    for name in _all_palette_names():
         p = palette_preview(name, light)
         out.append({"name": name, "bg": p["bg"], "fg": p["fg"],
-                    "accent": p["accent"]})
+                    "accent": p["accent"],
+                    "custom": name not in bundled and name != "Wallpaper"})
     return out
 
 
@@ -797,8 +851,7 @@ def cmd_apply():
 
 
 def cmd_apply_palette(name):
-    if not name or "/" in name or not os.path.isfile(
-            os.path.join(PALETTES_DIR, name + ".palette")):
+    if not name or _palette_path(name) is None:
         return {"ok": False, "output": "Unknown palette: %r" % name}
     def mutate(ui):
         ui["palette"] = name
@@ -806,6 +859,111 @@ def cmd_apply_palette(name):
         persist_ui(ui)
         ok, out = run_full_apply(ui)
         return ok, out
+    return with_ui_action(mutate)
+
+
+def _normalise_custom_palette_name(raw):
+    name = (raw or "").strip()
+    if name.lower().endswith(".palette"):
+        name = name[:-8].rstrip()
+    if not name:
+        raise ValueError("Palette name is required.")
+    if len(name) > 60:
+        raise ValueError("Palette name is too long (max 60 characters).")
+    if any(ord(ch) < 32 or ch in "/\\=#[]" for ch in name):
+        raise ValueError("Palette name contains unsupported characters.")
+    if name in (".", "..") or name.startswith("."):
+        raise ValueError("Palette name must not start with a dot.")
+    if name.lower() == "wallpaper":
+        raise ValueError("'Wallpaper' is reserved for the wallpaper palette.")
+    if name.lower() in {n.lower() for n in _bundled_palette_names()}:
+        raise ValueError("'%s' is a built-in palette; choose another name." % name)
+    return name
+
+
+def cmd_palette_colors(name):
+    if not name or _palette_path(name) is None:
+        return {"ok": False, "output": "Unknown palette: %r" % name}
+    try:
+        sections = _parse_palette(name)
+    except Exception as exc:
+        return {"ok": False, "output": "Could not read palette: %s" % exc}
+    data = sections.get("Dark") or sections.get("Palette") or \
+        sections.get("Light") or {}
+    colors = {}
+    for key in PALETTE_COLOR_KEYS:
+        value = (data.get(key) or "").strip()
+        if _python_ok_hex(value):
+            colors[key] = value.upper()
+    colors.setdefault("Background", "#1E2229")
+    colors.setdefault("Foreground", "#C5C8C6")
+    colors.setdefault("Cursor", colors["Foreground"])
+    for idx in range(16):
+        key = "Color%d" % idx
+        colors.setdefault(key, colors["Foreground"] if idx in (7, 15)
+                          else colors["Background"])
+    path = _palette_path(name)
+    return {"ok": True, "output": "", "name": name, "colors": colors,
+            "custom": os.path.dirname(path) == CUSTOM_PALETTES_DIR}
+
+
+def cmd_save_palette(name, raw_colors, apply=False):
+    try:
+        name = _normalise_custom_palette_name(name)
+        if len(raw_colors) != len(PALETTE_COLOR_KEYS):
+            raise ValueError("Expected %d colours." % len(PALETTE_COLOR_KEYS))
+        colors = {}
+        for key, value in zip(PALETTE_COLOR_KEYS, raw_colors):
+            value = (value or "").strip()
+            if not _python_ok_hex(value):
+                raise ValueError("%s must be a #RRGGBB colour." % key)
+            colors[key] = value.upper()
+    except ValueError as exc:
+        return {"ok": False, "output": str(exc)}
+    path = _custom_palette_path(name)
+    lines = ["[Palette]", "Name=" + name]
+    lines += ["%s=%s" % (key, colors[key]) for key in PALETTE_COLOR_KEYS]
+    try:
+        _atomic_write(path, "\n".join(lines) + "\n")
+    except OSError as exc:
+        return {"ok": False, "output": "Could not save palette: %s" % exc}
+    palette_preview.cache_clear()
+    if not apply:
+        return {"ok": True, "output": "Saved custom palette %s." % name,
+                "state": build_state()}
+    def mutate(ui):
+        ui["palette"] = name
+        ui["wallpaper"]["enabled"] = False
+        persist_ui(ui)
+        ok, out = run_full_apply(ui)
+        if not ok:
+            return False, ("Saved custom palette %s, but applying it failed:\n%s"
+                           % (name, out))
+        return True, out or ("Saved and applied custom palette %s." % name)
+    return with_ui_action(mutate)
+
+
+def cmd_delete_palette(name):
+    path = _custom_palette_path(name)
+    if not path or not os.path.isfile(path):
+        return {"ok": False, "output": "Not a custom palette: %r" % name}
+    def mutate(ui):
+        active = (ui.get("palette") or "") == name
+        if active:
+            ui["palette"] = DEFAULT_PALETTE
+            persist_ui(ui)
+            ok, out = run_full_apply(ui)
+            if not ok:
+                return False, out
+        try:
+            os.remove(path)
+        except OSError as exc:
+            return False, "Could not delete palette file: %s" % exc
+        palette_preview.cache_clear()
+        if active:
+            return True, "Deleted custom palette %s; switched to %s." % (
+                name, DEFAULT_PALETTE)
+        return True, "Deleted custom palette %s." % name
     return with_ui_action(mutate)
 
 
@@ -1020,6 +1178,16 @@ def main(argv):
             result = cmd_apply()
         elif cmd == "apply-palette":
             result = cmd_apply_palette(args[0] if args else "")
+        elif cmd == "palette-colors":
+            result = cmd_palette_colors(args[0] if args else "")
+        elif cmd == "save-palette":
+            palette_args = args[1:1 + len(PALETTE_COLOR_KEYS)]
+            apply_flag = len(args) > 1 + len(PALETTE_COLOR_KEYS) and \
+                args[1 + len(PALETTE_COLOR_KEYS)] == "1"
+            result = cmd_save_palette(args[0] if args else "",
+                                      palette_args, apply_flag)
+        elif cmd == "delete-palette":
+            result = cmd_delete_palette(args[0] if args else "")
         elif cmd == "apply-accent":
             result = cmd_apply_accent(args[0] if args else "",
                                       args[1] if len(args) > 1 else "")

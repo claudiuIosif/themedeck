@@ -93,7 +93,7 @@ The files in this repository are the canonical **red / Breath Silverfox** source
 ./install.sh --accent blue                          # built-in accent preset
 ./install.sh --accent-hex '#0A84FF' --name Ocean    # any custom color
 ./install.sh --palette 'Tokyo Night'                # Ptyxis terminal palette
-./install.sh --list-palettes                        # list all 244 palettes
+./install.sh --list-palettes                        # list bundled and custom palettes
 ./install.sh --yes-all                              # apply to all detected optional apps
 ./install.sh --ask-none                             # skip optional app integrations
 ./install.sh --check-deps                           # dependency report (JSON)
@@ -120,6 +120,18 @@ During install, optional app integrations (OpenCode, Firefox, btop, qBittorrent,
 Accent presets: `red`, `blue`, `green`, `purple`, `orange`, `cyan` (see `palette.json`). A preset supplies the accent and, where needed, hand-tuned hover/pressed/icon shades; custom hex values are generated automatically.
 
 Terminal palettes are the 244 `.palette` files bundled with Ptyxis (the Gogh collection), extracted into `palettes/`. Picking one replaces the terminal-derived surfaces — page background, foreground, raised surfaces, hover, and the 16 ANSI colors — across GTK, Shell, btop, qBittorrent, Firefox The same `.palette` is also installed as a Ptyxis user palette and applied to every terminal profile; uninstall restores the previous Ptyxis palettes. Its most vivid non-red ANSI colour (slots 2–6) becomes the accent, since `Color1` is ANSI red in virtually every palette and would make every theme look red. Pass `--accent`/`--accent-hex` explicitly to override. `Breath Silverfox` is the default palette on GNOME; on KDE the manual-palette fallback defaults to `Atom`.
+
+Custom palettes can be created from the KDE widget's **New…** button: a
+palette needs 19 colours — **Background**, **Foreground**, **Cursor** and the
+16 ANSI slots (`Color0`–`Color15`, normal + bright). Each element has a colour
+swatch that opens a colour picker plus a `#RRGGBB` field, with a live preview;
+**Save** stores the palette locally as
+`~/.local/share/themedeck/palettes/<Name>.palette` (standard Ptyxis format)
+and **Save & apply** also applies it immediately. Custom palettes appear in
+the list with **Edit** and **×** (delete) buttons and can also be used from
+the CLI (`./install.sh --palette '<Name>'`, `--list-palettes`). Full uninstall
+keeps user-created palettes; only the generated `Wallpaper.palette` is
+removed.
 
 Text drawn on top of the accent is chosen by real WCAG contrast (white or dark), so light accents such as Tokyo Night's pink stay readable on Shell toggles and GTK buttons. Theme, icon and app-theme names are stable (`ThemeDeck`, `Papirus-ThemeDeck`, `themedeck`), so switching accent or palette overwrites the same files in place. The derived accent is mapped to the closest named GNOME accent and written to `accent-color` only while **Select accent from wallpaper** is on (`--set-gnome-accent`, or a plain `--wallpaper` CLI run); with it off, `--no-set-gnome-accent` keeps your accent and the theme follows it. Picking an accent manually — in GNOME Settings, Preferences, or the top-bar swatches — unchecks the switch automatically.
 
@@ -235,7 +247,10 @@ render time). The watcher exits by itself when its code changes and systemd
 restarts it, and a full `./uninstall.sh` removes the service and wrapper.
 
 The window mirrors GNOME Preferences: searchable palette list with live colour
-previews, accent preset swatches plus **Auto** (palette/wallpaper-derived) and
+previews and a **New…** custom palette editor (19 colour elements grouped as
+Window and ANSI, with a picker swatch and hex field per element, live preview,
+**Save** / **Save & apply**, and **Edit** / **×** on custom entries), accent
+preset swatches plus **Auto** (palette/wallpaper-derived) and
 custom `#RRGGBB`, **Generate palette from wallpaper** with a native image picker
 and colour-strength slider, **KWin blur** switch with intensity (blur
 strength) and transparency (how see-through blurred windows are) sliders,

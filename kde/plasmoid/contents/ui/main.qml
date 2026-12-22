@@ -31,6 +31,30 @@ PlasmoidItem {
     property string searchText: ""
     property string customAccent: ""
     property var pendingCallback: null
+    // The colours every Ptyxis/ThemeDeck palette needs: 3 window colours
+    // (Background, Foreground, Cursor) plus the 16 ANSI slots.
+    readonly property var paletteColorFields: [
+        { key: "Background", label: "Background", group: "Window" },
+        { key: "Foreground", label: "Foreground", group: "Window" },
+        { key: "Cursor", label: "Cursor", group: "Window" },
+        { key: "Color0", label: "Black", group: "ANSI" },
+        { key: "Color1", label: "Red", group: "ANSI" },
+        { key: "Color2", label: "Green", group: "ANSI" },
+        { key: "Color3", label: "Yellow", group: "ANSI" },
+        { key: "Color4", label: "Blue", group: "ANSI" },
+        { key: "Color5", label: "Magenta", group: "ANSI" },
+        { key: "Color6", label: "Cyan", group: "ANSI" },
+        { key: "Color7", label: "White", group: "ANSI" },
+        { key: "Color8", label: "Bright black", group: "ANSI bright" },
+        { key: "Color9", label: "Bright red", group: "ANSI bright" },
+        { key: "Color10", label: "Bright green", group: "ANSI bright" },
+        { key: "Color11", label: "Bright yellow", group: "ANSI bright" },
+        { key: "Color12", label: "Bright blue", group: "ANSI bright" },
+        { key: "Color13", label: "Bright magenta", group: "ANSI bright" },
+        { key: "Color14", label: "Bright cyan", group: "ANSI bright" },
+        { key: "Color15", label: "Bright white", group: "ANSI bright" }
+    ]
+    property int paletteDraftRevision: 0
 
     // Filter the palette list by the search box.
     readonly property var filteredPalettes: {
@@ -157,7 +181,7 @@ PlasmoidItem {
         root.busy = false;
         var cb = root.pendingCallback;
         root.pendingCallback = null;
-        if (cb) cb(!!result.ok);
+        if (cb) cb(!!result.ok, result);
     }
 
     fullRepresentation: Item {
@@ -215,6 +239,91 @@ PlasmoidItem {
                        enabled ? "Generating theme from wallpaper…" : "Switching back to palette…",
                        function (ok) {
                            if (!ok) root.revertControl(wpSwitch, !enabled);
+                       });
+        }
+
+        // Custom palette editor ------------------------------------------------
+        function draftColor(key) {
+            // Reading paletteDraftRevision makes bindings update on every edit.
+            root.paletteDraftRevision;
+            for (var i = 0; i < paletteModel.count; ++i) {
+                var row = paletteModel.get(i);
+                if (row.key === key) return row.hex;
+            }
+            return "#000000";
+        }
+
+        function colorToHex(c) {
+            function pad(v) {
+                var s = Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16);
+                return s.length < 2 ? "0" + s : s;
+            }
+            return ("#" + pad(c.r) + pad(c.g) + pad(c.b)).toUpperCase();
+        }
+
+        function openPaletteEditor(name, colors, isNew) {
+            paletteModel.clear();
+            var fields = root.paletteColorFields || [];
+            for (var i = 0; i < fields.length; ++i) {
+                var key = fields[i].key;
+                var hex = (colors && colors[key]) ? String(colors[key]).toUpperCase() : "#808080";
+                paletteModel.append({
+                    key: key,
+                    label: fields[i].label,
+                    group: fields[i].group,
+                    hex: /^#[0-9A-Fa-f]{6}$/.test(hex) ? hex : "#808080"
+                });
+            }
+            paletteNameField.text = name || "";
+            paletteDialog.editingExisting = !isNew;
+            paletteDialog.title = isNew ? "New custom palette" : ("Edit palette " + name);
+            root.paletteDraftRevision += 1;
+            paletteDialog.open();
+        }
+
+        function startNewPalette() {
+            var active = root.stateData.palette || "Atom";
+            root.runUi(["palette-colors", active], "Loading palette colours…",
+                       function (ok, result) {
+                           var colors = (ok && result && result.colors) ? result.colors : null;
+                           page.openPaletteEditor("", colors, true);
+                       });
+        }
+
+        function editCustomPalette(name) {
+            root.runUi(["palette-colors", name], "Loading palette colours…",
+                       function (ok, result) {
+                           if (!ok || !result || !result.colors) return;
+                           page.openPaletteEditor(name, result.colors, false);
+                       });
+        }
+
+        function paletteHexes() {
+            var out = [];
+            for (var i = 0; i < paletteModel.count; ++i)
+                out.push(String(paletteModel.get(i).hex).trim());
+            return out;
+        }
+
+        function paletteDraftValid() {
+            root.paletteDraftRevision;
+            if (!/^#[0-9A-Fa-f]{6}$/.test(paletteNameField.text.trim()))
+                return false;
+            for (var i = 0; i < paletteModel.count; ++i) {
+                if (!/^#[0-9A-Fa-f]{6}$/.test(String(paletteModel.get(i).hex).trim()))
+                    return false;
+            }
+            return paletteModel.count > 0;
+        }
+
+        function savePaletteDraft(apply) {
+            var name = paletteNameField.text.trim();
+            var args = ["save-palette", name].concat(page.paletteHexes());
+            if (apply) args.push("1");
+            root.runUi(args,
+                       apply ? "Saving and applying palette…" : "Saving palette…",
+                       function (ok) {
+                           if (ok) paletteDialog.close();
                        });
         }
 
@@ -368,6 +477,220 @@ PlasmoidItem {
             }
         }
 
+        ListModel {
+            id: paletteModel
+        }
+
+        ColorDialog {
+            id: paletteColorDialog
+            title: "Choose colour"
+            property int targetIndex: -1
+            onAccepted: {
+                if (paletteColorDialog.targetIndex >= 0
+                        && paletteColorDialog.targetIndex < paletteModel.count) {
+                    paletteModel.setProperty(paletteColorDialog.targetIndex, "hex",
+                                             page.colorToHex(paletteColorDialog.selectedColor));
+                    root.paletteDraftRevision += 1;
+                }
+            }
+        }
+
+        QQC2.Dialog {
+            id: paletteDialog
+            title: "New custom palette"
+            modal: true
+            anchors.centerIn: QQC2.Overlay.overlay
+            width: Math.min(page.width - 60, 560)
+            height: Math.min(page.height - 40, 680)
+            property bool editingExisting: false
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    QQC2.Label { text: "Name"; opacity: 0.85 }
+                    QQC2.TextField {
+                        id: paletteNameField
+                        Layout.fillWidth: true
+                        placeholderText: "My palette"
+                        maximumLength: 60
+                        enabled: !root.busy
+                        onTextEdited: root.paletteDraftRevision += 1
+                    }
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    font.pointSize: 9
+                    opacity: 0.7
+                    text: "Pick a colour for each of the 19 elements: Background, Foreground, Cursor and the 16 ANSI colours (normal + bright). Click a swatch for the colour picker or type a #RRGGBB value. The palette is saved locally in ~/.local/share/themedeck/palettes."
+                }
+
+                // Live preview: draft background/foreground sample + ANSI accents.
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 34
+                    radius: 6
+                    color: page.draftColor("Background")
+                    border.color: Qt.rgba(Kirigami.Theme.textColor.r,
+                                          Kirigami.Theme.textColor.g,
+                                          Kirigami.Theme.textColor.b, 0.25)
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        spacing: 6
+                        Rectangle {
+                            width: 70; height: 8; radius: 4
+                            color: page.draftColor("Foreground")
+                        }
+                        Rectangle {
+                            width: 40; height: 8; radius: 4
+                            color: page.draftColor("Foreground")
+                            opacity: 0.6
+                        }
+                    }
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.right: parent.right
+                        anchors.rightMargin: 10
+                        spacing: 4
+                        Repeater {
+                            model: ["Color1", "Color2", "Color3", "Color4", "Color5", "Color6"]
+                            Rectangle {
+                                required property var modelData
+                                width: 12; height: 12; radius: 6
+                                color: page.draftColor(String(modelData))
+                                border.color: Qt.rgba(0, 0, 0, 0.25)
+                            }
+                        }
+                    }
+                }
+
+                QQC2.ScrollView {
+                    id: paletteDialogScroll
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: availableWidth
+                    QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+
+                    ColumnLayout {
+                        width: paletteDialogScroll.availableWidth
+                        spacing: 4
+
+                        Repeater {
+                            model: paletteModel
+                            delegate: ColumnLayout {
+                                id: paletteFieldRow
+                                required property int index
+                                required property string key
+                                required property string label
+                                required property string group
+                                required property string hex
+                                Layout.fillWidth: true
+                                spacing: 4
+
+                                QQC2.Label {
+                                    visible: paletteFieldRow.index === 0
+                                        || paletteModel.get(paletteFieldRow.index - 1).group !== paletteFieldRow.group
+                                    text: paletteFieldRow.group
+                                    font.bold: true
+                                    font.pointSize: 10
+                                    opacity: 0.85
+                                    Layout.topMargin: paletteFieldRow.index === 0 ? 0 : 8
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    QQC2.Label {
+                                        text: paletteFieldRow.label
+                                        Layout.preferredWidth: 130
+                                        elide: Text.ElideRight
+                                    }
+                                    Rectangle {
+                                        width: 30; height: 24; radius: 5
+                                        color: /^#[0-9A-Fa-f]{6}$/.test(String(paletteFieldRow.hex).trim())
+                                            ? String(paletteFieldRow.hex).trim() : "transparent"
+                                        border.color: Qt.rgba(Kirigami.Theme.textColor.r,
+                                                              Kirigami.Theme.textColor.g,
+                                                              Kirigami.Theme.textColor.b, 0.35)
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            enabled: !root.busy
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                var current = String(paletteFieldRow.hex).trim();
+                                                paletteColorDialog.targetIndex = paletteFieldRow.index;
+                                                paletteColorDialog.selectedColor =
+                                                    /^#[0-9A-Fa-f]{6}$/.test(current) ? current : "#808080";
+                                                paletteColorDialog.open();
+                                            }
+                                        }
+                                    }
+                                    QQC2.TextField {
+                                        Layout.fillWidth: true
+                                        text: paletteFieldRow.hex
+                                        font.family: "monospace"
+                                        maximumLength: 7
+                                        enabled: !root.busy
+                                        onTextEdited: {
+                                            paletteModel.setProperty(paletteFieldRow.index, "hex", text);
+                                            root.paletteDraftRevision += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    QQC2.Button {
+                        text: "Cancel"
+                        enabled: !root.busy
+                        onClicked: paletteDialog.close()
+                    }
+                    Item { Layout.fillWidth: true }
+                    QQC2.Button {
+                        text: "Save"
+                        enabled: !root.busy && page.paletteDraftValid()
+                        onClicked: page.savePaletteDraft(false)
+                    }
+                    QQC2.Button {
+                        text: "Save && apply"
+                        enabled: !root.busy && page.paletteDraftValid()
+                        onClicked: page.savePaletteDraft(true)
+                    }
+                }
+            }
+        }
+
+        QQC2.Dialog {
+            id: paletteDeleteDialog
+            title: "Delete custom palette?"
+            modal: true
+            anchors.centerIn: QQC2.Overlay.overlay
+            width: 380
+            property string paletteName: ""
+            standardButtons: QQC2.Dialog.Yes | QQC2.Dialog.No
+            onAccepted: {
+                if (paletteName.length > 0)
+                    root.runUi(["delete-palette", paletteName], "Deleting palette…");
+            }
+            QQC2.Label {
+                anchors.fill: parent
+                wrapMode: Text.WordWrap
+                text: "Delete the custom palette \"" + paletteDeleteDialog.paletteName + "\"? This only removes the local palette file."
+            }
+        }
+
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 14
@@ -470,11 +793,23 @@ PlasmoidItem {
                                 opacity: 0.6
                             }
                         }
-                        QQC2.TextField {
-                            id: searchField
+                        RowLayout {
                             Layout.fillWidth: true
-                            placeholderText: "Search palettes…"
-                            onTextChanged: root.searchText = text
+                            spacing: 6
+                            QQC2.TextField {
+                                id: searchField
+                                Layout.fillWidth: true
+                                placeholderText: "Search palettes…"
+                                onTextChanged: root.searchText = text
+                            }
+                            QQC2.Button {
+                                id: newPaletteButton
+                                text: "New…"
+                                enabled: !root.busy
+                                onClicked: page.startNewPalette()
+                                QQC2.ToolTip.visible: newPaletteButton.hovered
+                                QQC2.ToolTip.text: "Create a custom colour palette"
+                            }
                         }
 
                         ListView {
@@ -504,11 +839,21 @@ PlasmoidItem {
                                                                      Kirigami.Theme.textColor.b, 0.08)
                                                            : "transparent")
 
+                                MouseArea {
+                                    id: mouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: !root.busy
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.runUi(["apply-palette", paletteRow.modelData.name],
+                                                          "Applying palette " + paletteRow.modelData.name + "…")
+                                }
+
                                 RowLayout {
                                     anchors.fill: parent
                                     anchors.leftMargin: 6
-                                    anchors.rightMargin: 8
-                                    spacing: 9
+                                    anchors.rightMargin: 6
+                                    spacing: 7
 
                                     // Preview chip: background, foreground sample, accent dot.
                                     Rectangle {
@@ -538,15 +883,28 @@ PlasmoidItem {
                                         elide: Text.ElideRight
                                         font.bold: selected
                                     }
-                                }
-                                MouseArea {
-                                    id: mouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    enabled: !root.busy
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.runUi(["apply-palette", paletteRow.modelData.name],
-                                                          "Applying palette " + paletteRow.modelData.name + "…")
+                                    QQC2.Button {
+                                        visible: !!paletteRow.modelData.custom
+                                        text: "Edit"
+                                        flat: true
+                                        font.pointSize: 8
+                                        implicitHeight: 22
+                                        enabled: !root.busy
+                                        onClicked: page.editCustomPalette(paletteRow.modelData.name)
+                                    }
+                                    QQC2.Button {
+                                        visible: !!paletteRow.modelData.custom
+                                        text: "×"
+                                        flat: true
+                                        font.pointSize: 11
+                                        implicitWidth: 22
+                                        implicitHeight: 22
+                                        enabled: !root.busy
+                                        onClicked: {
+                                            paletteDeleteDialog.paletteName = paletteRow.modelData.name;
+                                            paletteDeleteDialog.open();
+                                        }
+                                    }
                                 }
                             }
                         }

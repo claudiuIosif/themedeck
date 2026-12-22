@@ -746,10 +746,18 @@ elif [[ -z "$ONLY" ]]; then
     rm -f "$_dd"
   fi
   unset _dd
-  # Delete state contents but keep the lock file we are still holding:
-  # removing it would let a concurrent run create a new lock and bypass
-  # serialization for the rest of this uninstall.
-  find "$STATE" -mindepth 1 -maxdepth 1 ! -name install.lock \
+  # Drop the generated Wallpaper palette but keep user-created custom
+  # palettes in $STATE/palettes: those are user data, not installer output.
+  if [[ -d "$STATE/palettes" ]]; then
+    find "$STATE/palettes" -mindepth 1 -maxdepth 1 ! -name '*.palette' \
+      -exec rm -rf {} + 2>/dev/null || true
+    rm -f "$STATE/palettes/Wallpaper.palette"
+  fi
+  # Delete state contents but keep the lock file we are still holding and
+  # the custom palettes directory: removing the lock would let a concurrent
+  # run create a new lock and bypass serialization for the rest of this
+  # uninstall.
+  find "$STATE" -mindepth 1 -maxdepth 1 ! -name install.lock ! -name palettes \
     -exec rm -rf {} + 2>/dev/null || true
   echo "Done. Log out/in to apply."
 else
