@@ -1094,6 +1094,8 @@ restart_apps() {
     if ! { pgrep -x firefox; pgrep -x firefox-bin; } >/dev/null 2>&1; then
       find "$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox" \
         -maxdepth 2 \( -name lock -o -name .parentlock \) -delete 2>/dev/null || true
+      find "$HOME/.config/mozilla/firefox" \
+        -maxdepth 2 \( -name lock -o -name .parentlock \) -delete 2>/dev/null || true
       find "$HOME/.mozilla/firefox" \
         -maxdepth 2 \( -name lock -o -name .parentlock \) -delete 2>/dev/null || true
     fi
@@ -1920,6 +1922,7 @@ PROFILES=()
 if component_enabled firefox; then
   for FF in \
     "$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox" \
+    "$HOME/.config/mozilla/firefox" \
     "$HOME/.mozilla/firefox" \
     "$HOME/snap/firefox/common/.mozilla/firefox"; do
     [[ -d "$FF" ]] || continue

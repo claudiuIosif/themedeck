@@ -96,6 +96,83 @@ searchbar .searchbar-textbox,
   color: var(--autocomplete-popup-highlight-color, #FFFFFF) !important;
 }
 
+/* Restrained corners: Firefox Nova/Proton defaults are pill-shaped (up to
+   24px). Match KDE Breeze's slight window rounding instead, keeping only a
+   small 4px radius on tabs, fields, buttons, menus and panels. */
+:root {
+  --border-radius-xsmall: 2px !important;
+  --border-radius-small: 4px !important;
+  --border-radius-medium: 4px !important;
+  --border-radius-large: 4px !important;
+  --border-radius-xlarge: 4px !important;
+
+  --button-border-radius: 4px !important;
+  --toolbarbutton-border-radius: 4px !important;
+  --tab-border-radius: 4px !important;
+  --tab-group-label-highlight-radius: 2px !important;
+  --tab-group-icon-notch-radius: 2px !important;
+
+  --urlbar-border-radius: 4px !important;
+  --urlbarview-border-radius: 4px !important;
+  --urlbar-background-border-radius: 4px !important;
+  --urlbar-inner-border-radius: 2px !important;
+  --urlbarview-row-border-radius: 4px !important;
+  --urlbarview-rich-search-suggestion-icon-border-radius: 4px !important;
+  --urlbarview-top-pick-icon-border-radius: 4px !important;
+
+  --popup-border-radius: 4px !important;
+  --panel-border-radius: 4px !important;
+  --panel-menuitem-border-radius: 4px !important;
+  --panel-list-border-radius: 4px !important;
+  --panel-item-button-border-radius: 4px !important;
+  --menuitem-border-radius: 4px !important;
+  --autocomplete-row-border-radius: 4px !important;
+  --row-item-border-radius: 4px !important;
+  --dialog-border-radius: 4px !important;
+  --logins-dialog-border-radius: 4px !important;
+
+  --input-border-radius: 4px !important;
+  --input-search-border-radius: 4px !important;
+  --card-border-radius: 4px !important;
+  --card-border-radius-compact: 4px !important;
+  --card-cover-image-border-radius: 4px !important;
+  --card-stack-border-radius: 4px !important;
+  --tiles-container-border-radius: 4px !important;
+  --promo-border-radius: 4px !important;
+  --multiline-editor-border-radius: 4px !important;
+  --multiline-editor-mention-placeholder-border-radius: 4px !important;
+  --chip-border-radius: 4px !important;
+  --source-chip-border-radius: 4px !important;
+  --chip-border-radius-end-end: 2px !important;
+  --ai-grouped-chip-container-border-radius: 4px !important;
+  --ai-grouped-chip-container-border-end-end-radius: 2px !important;
+  --profile-card-radius: 4px !important;
+  --profile-card-radius-inner: 3px !important;
+  --smartwindow-panel-item-border-radius: 4px !important;
+  --content-search-handoff-ui-border-radius: 4px !important;
+  --page-nav-button-border-radius: 4px !important;
+  --sidebar-box-start-start-radius: 4px !important;
+  --sidebar-box-start-end-radius: 4px !important;
+  --content-area-start-radius: 4px !important;
+  --link-border-radius-focus: 2px !important;
+}
+
+/* Some built-in rules set these variables on the popup/tab elements
+   themselves, so a root-only override would not reach them. */
+menupopup,
+panel:not(.autoscroller) {
+  --panel-border-radius: 4px !important;
+  --menuitem-border-radius: 4px !important;
+}
+.urlbar[in-page] {
+  --urlbar-border-radius: 4px !important;
+  --urlbarview-border-radius: 4px !important;
+}
+#ai-window-switch-classic,
+#ai-window-switch-ai {
+  border-radius: 4px !important;
+}
+
 /* Kit mascot, recolored. Firefox 157 draws theme images on the HTML body
    when theme-image-in-toolbox is absent, so the html| prefix is required. */
 :root {

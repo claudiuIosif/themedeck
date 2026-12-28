@@ -192,6 +192,12 @@ PlasmoidItem {
         Layout.minimumWidth: 820
         Layout.minimumHeight: 600
 
+        // Both blur sliders must start from the same x. Their labels are
+        // right next to the track, so give "Intensity" and "Transparency"
+        // one shared width instead of each label's implicit width.
+        readonly property real sliderLabelWidth: Math.max(blurIntensityLabel.implicitWidth,
+                                                          blurTransparencyLabel.implicitWidth)
+
         Kirigami.Theme.colorSet: Kirigami.Theme.Window
         Kirigami.Theme.inherit: false
 
@@ -290,11 +296,18 @@ PlasmoidItem {
                        });
         }
 
-        function editCustomPalette(name) {
+        function editPalette(name) {
             root.runUi(["palette-colors", name], "Loading palette colours…",
                        function (ok, result) {
                            if (!ok || !result || !result.colors) return;
-                           page.openPaletteEditor(name, result.colors, false);
+                           if (result.custom) {
+                               page.openPaletteEditor(name, result.colors, false);
+                           } else {
+                               var newName = name + " (modified)";
+                               if (newName.length > 60)
+                                   newName = newName.slice(0, 60).trim();
+                               page.openPaletteEditor(newName, result.colors, true);
+                           }
                        });
         }
 
@@ -577,7 +590,7 @@ PlasmoidItem {
                     Layout.fillHeight: true
                     clip: true
                     contentWidth: availableWidth
-                    QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+                    rightPadding: 12
 
                     ColumnLayout {
                         width: paletteDialogScroll.availableWidth
@@ -653,17 +666,20 @@ PlasmoidItem {
                     Layout.fillWidth: true
                     spacing: 8
                     QQC2.Button {
+                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                         text: "Cancel"
                         enabled: !root.busy
                         onClicked: paletteDialog.close()
                     }
                     Item { Layout.fillWidth: true }
                     QQC2.Button {
+                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                         text: "Save"
                         enabled: !root.busy && page.paletteDraftValid()
                         onClicked: page.savePaletteDraft(false)
                     }
                     QQC2.Button {
+                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                         text: "Save && apply"
                         enabled: !root.busy && page.paletteDraftValid()
                         onClicked: page.savePaletteDraft(true)
@@ -746,11 +762,13 @@ PlasmoidItem {
                     implicitHeight: 26
                 }
                 QQC2.Button {
+                    HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     text: "Check updates"
                     enabled: !root.busy
                     onClicked: root.runUi(["check-updates"], "Checking for updates…")
                 }
                 QQC2.Button {
+                    HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     text: "Apply theme"
                     highlighted: true
                     enabled: !root.busy
@@ -803,6 +821,7 @@ PlasmoidItem {
                                 onTextChanged: root.searchText = text
                             }
                             QQC2.Button {
+                                HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                 id: newPaletteButton
                                 text: "New…"
                                 enabled: !root.busy
@@ -820,13 +839,21 @@ PlasmoidItem {
                             spacing: 3
                             model: root.filteredPalettes
                             boundsBehavior: Flickable.StopAtBounds
-                            QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+                            // Keep a gutter on the right so the scrollbar never
+                            // covers the rows' Edit/× buttons.
+                            rightMargin: 10
+                            QQC2.ScrollBar.vertical: QQC2.ScrollBar {
+                                parent: paletteList
+                                x: paletteList.width - width
+                                y: 0
+                                height: paletteList.height
+                            }
 
                             delegate: Rectangle {
                                 id: paletteRow
                                 required property var modelData
                                 required property int index
-                                width: paletteList.width
+                                width: paletteList.width - paletteList.rightMargin
                                 height: 46
                                 radius: 6
                                 readonly property bool selected: !(root.stateData.wallpaper && root.stateData.wallpaper.enabled)
@@ -884,26 +911,27 @@ PlasmoidItem {
                                         font.bold: selected
                                     }
                                     QQC2.Button {
-                                        visible: !!paletteRow.modelData.custom
                                         text: "Edit"
-                                        flat: true
-                                        font.pointSize: 8
-                                        implicitHeight: 22
+                                        font.pointSize: 9
+                                        implicitHeight: 28
+                                        leftPadding: 10
+                                        rightPadding: 10
                                         enabled: !root.busy
-                                        onClicked: page.editCustomPalette(paletteRow.modelData.name)
+                                        onClicked: page.editPalette(paletteRow.modelData.name)
+                                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                     }
                                     QQC2.Button {
                                         visible: !!paletteRow.modelData.custom
                                         text: "×"
-                                        flat: true
-                                        font.pointSize: 11
-                                        implicitWidth: 22
-                                        implicitHeight: 22
+                                        font.pointSize: 10
+                                        implicitWidth: 28
+                                        implicitHeight: 28
                                         enabled: !root.busy
                                         onClicked: {
                                             paletteDeleteDialog.paletteName = paletteRow.modelData.name;
                                             paletteDeleteDialog.open();
                                         }
+                                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                     }
                                 }
                             }
@@ -918,7 +946,15 @@ PlasmoidItem {
                     Layout.fillHeight: true
                     clip: true
                     contentWidth: availableWidth
-                    QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+                    // Keep the scrollbar in its own gutter on the right so it
+                    // does not sit on top of the cards' border/content.
+                    rightPadding: 12
+                    QQC2.ScrollBar.vertical: QQC2.ScrollBar {
+                        parent: settingsScroll
+                        x: settingsScroll.width - width
+                        y: settingsScroll.topPadding
+                        height: settingsScroll.availableHeight
+                    }
 
                     ColumnLayout {
                         width: settingsScroll.availableWidth
@@ -994,6 +1030,7 @@ PlasmoidItem {
 
                                     // Auto accent (derived from the active palette/wallpaper).
                                     QQC2.Button {
+                                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                         id: autoAccentButton
                                         text: "Auto"
                                         checkable: true
@@ -1023,6 +1060,7 @@ PlasmoidItem {
                                         }
                                     }
                                     QQC2.Button {
+                                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                         text: "Apply"
                                         enabled: !root.busy && /^#[0-9A-Fa-f]{6}$/.test(customAccentField.text.trim())
                                         onClicked: root.runUi(["apply-accent", "hex", customAccentField.text.trim()],
@@ -1117,6 +1155,7 @@ PlasmoidItem {
                                         opacity: 0.7
                                     }
                                     QQC2.Button {
+                                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                         text: "Choose image…"
                                         enabled: !root.busy
                                         onClicked: wallpaperDialog.open()
@@ -1174,7 +1213,12 @@ PlasmoidItem {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: 8
-                                    QQC2.Label { text: "Intensity"; opacity: 0.85 }
+                                    QQC2.Label {
+                                        id: blurIntensityLabel
+                                        text: "Intensity"
+                                        opacity: 0.85
+                                        Layout.preferredWidth: page.sliderLabelWidth
+                                    }
                                     QQC2.Slider {
                                         id: blurSlider
                                         Layout.fillWidth: true
@@ -1197,7 +1241,12 @@ PlasmoidItem {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: 8
-                                    QQC2.Label { text: "Transparency"; opacity: 0.85 }
+                                    QQC2.Label {
+                                        id: blurTransparencyLabel
+                                        text: "Transparency"
+                                        opacity: 0.85
+                                        Layout.preferredWidth: page.sliderLabelWidth
+                                    }
                                     QQC2.Slider {
                                         id: blurTransparencySlider
                                         Layout.fillWidth: true
@@ -1246,6 +1295,7 @@ PlasmoidItem {
                                     }
                                     Item { Layout.fillWidth: true }
                                     QQC2.Button {
+                                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                         text: (root.stateData.allEnabled ? "Select none" : "Select all")
                                         flat: true
                                         enabled: !root.busy
@@ -1324,17 +1374,20 @@ PlasmoidItem {
                                     Layout.fillWidth: true
                                     spacing: 8
                                     QQC2.Button {
+                                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                         text: "Requirements"
                                         enabled: !root.busy
                                         onClicked: requirementsDialog.open()
                                     }
                                     QQC2.Button {
+                                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                         text: "Refresh"
                                         enabled: !root.busy
                                         onClicked: root.refreshState("Refreshing…")
                                     }
                                     Item { Layout.fillWidth: true }
                                     QQC2.Button {
+                                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                         text: "Reset theme"
                                         enabled: !root.busy
                                         onClicked: resetDialog.open()
@@ -1381,6 +1434,7 @@ PlasmoidItem {
                         maximumLineCount: 1
                     }
                     QQC2.Button {
+                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                         visible: root.statusDetails.length > 0
                         text: "Details"
                         flat: true
