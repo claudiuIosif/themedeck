@@ -56,14 +56,25 @@ PlasmoidItem {
     ]
     property int paletteDraftRevision: 0
 
-    // Filter the palette list by the search box.
+    // Filter the palette list by the search box; favorites float to the top.
     readonly property var filteredPalettes: {
-        var all = root.stateData.palettes || [];
+        var all = (root.stateData.palettes || []).slice();
         var q = root.searchText.trim().toLowerCase();
-        if (!q) return all;
-        return all.filter(function (p) {
+        var favs = root.stateData.favorites || [];
+        var onlyFavs = !!root.stateData.favoritesOnly;
+        all = all.filter(function (p) {
+            var isFav = favs.indexOf(p.name) !== -1;
+            if (onlyFavs && !isFav) return false;
+            if (!q) return true;
             return p.name.toLowerCase().indexOf(q) !== -1;
         });
+        all.sort(function (a, b) {
+            var af = favs.indexOf(a.name) !== -1 ? 0 : 1;
+            var bf = favs.indexOf(b.name) !== -1 ? 0 : 1;
+            if (af !== bf) return af - bf;
+            return a.name.localeCompare(b.name);
+        });
+        return all;
     }
 
     function shellQuote(value) {
@@ -231,8 +242,8 @@ PlasmoidItem {
             var intensity = blurSlider.value;
             var transparency = blurTransparencySlider.value;
             root.runUi(["apply-blur", enabled ? "1" : "0", intensity.toFixed(2),
-                        transparency.toFixed(2)],
-                       enabled ? "Enabling KWin blur…" : "Disabling KWin blur…",
+                        transparency.toFixed(2), "kde-force"],
+                       enabled ? "Enabling blur…" : "Disabling blur…",
                        function (ok) {
                            if (!ok) root.revertControl(blurSwitch, !enabled);
                        });
@@ -767,13 +778,6 @@ PlasmoidItem {
                     enabled: !root.busy
                     onClicked: root.runUi(["check-updates"], "Checking for updates…")
                 }
-                QQC2.Button {
-                    HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                    text: "Apply theme"
-                    highlighted: true
-                    enabled: !root.busy
-                    onClicked: root.runUi(["apply"], "Applying the ThemeDeck theme…")
-                }
             }
 
             // Body ------------------------------------------------------------
@@ -806,6 +810,15 @@ PlasmoidItem {
                                 font.pointSize: 11
                             }
                             Item { Layout.fillWidth: true }
+                            QQC2.ToolButton {
+                                id: favFilterButton
+                                text: (root.stateData.favoritesOnly ? "★" : "☆")
+                                enabled: !root.busy
+                                onClicked: root.runUi(["toggle-favorites-only", root.stateData.favoritesOnly ? "0" : "1"], "Updating favorites…")
+                                QQC2.ToolTip.visible: favFilterButton.hovered
+                                QQC2.ToolTip.text: root.stateData.favoritesOnly ? "Show all themes" : "Show favorite themes first"
+                                HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                            }
                             QQC2.Label {
                                 text: root.filteredPalettes.length + " / " + (root.stateData.palettes ? root.stateData.palettes.length : 0)
                                 opacity: 0.6
@@ -839,9 +852,9 @@ PlasmoidItem {
                             spacing: 3
                             model: root.filteredPalettes
                             boundsBehavior: Flickable.StopAtBounds
-                            // Keep a gutter on the right so the scrollbar never
-                            // covers the rows' Edit/× buttons.
-                            rightMargin: 10
+                            // Keep gutters so scrollbar/content don't crowd the edges.
+                            leftMargin: 8
+                            rightMargin: 16
                             QQC2.ScrollBar.vertical: QQC2.ScrollBar {
                                 parent: paletteList
                                 x: paletteList.width - width
@@ -853,7 +866,7 @@ PlasmoidItem {
                                 id: paletteRow
                                 required property var modelData
                                 required property int index
-                                width: paletteList.width - paletteList.rightMargin
+                                width: paletteList.width - paletteList.leftMargin - paletteList.rightMargin
                                 height: 46
                                 radius: 6
                                 readonly property bool selected: !(root.stateData.wallpaper && root.stateData.wallpaper.enabled)
@@ -882,26 +895,35 @@ PlasmoidItem {
                                     anchors.rightMargin: 6
                                     spacing: 7
 
-                                    // Preview chip: background, foreground sample, accent dot.
+                                    // Preview chip: background, foreground sample, palette colors.
                                     Rectangle {
-                                        width: 40; height: 26; radius: 5
+                                        width: 54; height: 26; radius: 5
                                         color: modelData.bg
                                         border.color: Qt.rgba(1, 1, 1, 0.16)
                                         Rectangle {
-                                            x: 5; y: 6
+                                            x: 5; y: 5
                                             width: 18; height: 4; radius: 2
                                             color: modelData.fg
                                         }
                                         Rectangle {
-                                            x: 5; y: 14
-                                            width: 12; height: 4; radius: 2
+                                            x: 5; y: 11
+                                            width: 12; height: 3; radius: 1
                                             color: modelData.fg
-                                            opacity: 0.65
+                                            opacity: 0.6
                                         }
-                                        Rectangle {
-                                            x: 27; y: 13
-                                            width: 9; height: 9; radius: 5
-                                            color: modelData.accent
+                                        Row {
+                                            x: 5; y: 17
+                                            spacing: 2
+                                            Repeater {
+                                                model: (modelData.colors && modelData.colors.length > 0)
+                                                    ? modelData.colors.slice(0, 6)
+                                                    : [modelData.accent]
+                                                Rectangle {
+                                                    required property var modelData
+                                                    width: 6; height: 6; radius: 3
+                                                    color: modelData
+                                                }
+                                            }
                                         }
                                     }
                                     QQC2.Label {
@@ -909,6 +931,18 @@ PlasmoidItem {
                                         text: modelData.name
                                         elide: Text.ElideRight
                                         font.bold: selected
+                                    }
+                                    QQC2.ToolButton {
+                                        id: favButton
+                                        readonly property bool isFavorite: (root.stateData.favorites || []).indexOf(paletteRow.modelData.name) !== -1
+                                        text: isFavorite ? "★" : "☆"
+                                        implicitWidth: 28
+                                        implicitHeight: 28
+                                        enabled: !root.busy
+                                        onClicked: root.runUi(["toggle-favorite", paletteRow.modelData.name], "Updating favorites…")
+                                        QQC2.ToolTip.visible: favButton.hovered
+                                        QQC2.ToolTip.text: isFavorite ? "Remove from favorites" : "Add to favorites"
+                                        HoverHandler { cursorShape: parent.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                     }
                                     QQC2.Button {
                                         text: "Edit"
@@ -949,6 +983,7 @@ PlasmoidItem {
                     // Keep the scrollbar in its own gutter on the right so it
                     // does not sit on top of the cards' border/content.
                     rightPadding: 12
+                    background: Rectangle { color: "transparent" }
                     QQC2.ScrollBar.vertical: QQC2.ScrollBar {
                         parent: settingsScroll
                         x: settingsScroll.width - width
@@ -1189,12 +1224,12 @@ PlasmoidItem {
                                         Layout.fillWidth: true
                                         spacing: 0
                                         QQC2.Label {
-                                            text: "KWin blur"
+                                            text: "Blur"
                                             font.bold: true
                                             font.pointSize: 11
                                         }
                                         QQC2.Label {
-                                            text: "Blur for panels, menus and windows; intensity sets the blur strength and transparency how much shows through."
+                                            text: "Blur for panels, menus and windows (off when maximized/fullscreen)."
                                             opacity: 0.7
                                             font.pointSize: 9
                                             wrapMode: Text.Wrap
@@ -1212,59 +1247,27 @@ PlasmoidItem {
 
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    spacing: 8
+                                    spacing: 10
+                                    visible: !(root.stateData.blur && root.stateData.blur.pluginInstalled)
                                     QQC2.Label {
-                                        id: blurIntensityLabel
-                                        text: "Intensity"
-                                        opacity: 0.85
-                                        Layout.preferredWidth: page.sliderLabelWidth
-                                    }
-                                    QQC2.Slider {
-                                        id: blurSlider
                                         Layout.fillWidth: true
-                                        from: 0; to: 1; stepSize: 0.05
-                                        enabled: !root.busy
-                                        onPressedChanged: {
-                                            if (!pressed && !root.busy) {
-                                                page.blurChanged(blurSwitch.checked);
-                                            }
-                                        }
+                                        text: "ThemeDeck Blur plugin is not installed."
+                                        opacity: 0.75
+                                        font.pointSize: 9
+                                        wrapMode: Text.Wrap
                                     }
-                                    QQC2.Label {
-                                        text: Math.round(blurSlider.value * 100) + "%"
-                                        Layout.preferredWidth: 38
-                                        horizontalAlignment: Text.AlignRight
-                                        opacity: 0.7
+                                    QQC2.Button {
+                                        text: "Install blur plugin"
+                                        enabled: !root.busy
+                                        onClicked: root.runUi(["install-blur-plugin"], "Installing blur plugin…")
                                     }
                                 }
 
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    QQC2.Label {
-                                        id: blurTransparencyLabel
-                                        text: "Transparency"
-                                        opacity: 0.85
-                                        Layout.preferredWidth: page.sliderLabelWidth
-                                    }
-                                    QQC2.Slider {
-                                        id: blurTransparencySlider
-                                        Layout.fillWidth: true
-                                        from: 0; to: 1; stepSize: 0.05
-                                        enabled: !root.busy
-                                        onPressedChanged: {
-                                            if (!pressed && !root.busy) {
-                                                page.blurChanged(blurSwitch.checked);
-                                            }
-                                        }
-                                    }
-                                    QQC2.Label {
-                                        text: Math.round(blurTransparencySlider.value * 100) + "%"
-                                        Layout.preferredWidth: 38
-                                        horizontalAlignment: Text.AlignRight
-                                        opacity: 0.7
-                                    }
-                                }
+                                // Hidden controls kept for state compatibility.
+                                QQC2.Slider { id: blurSlider; visible: false; from: 0; to: 1; value: 0.2 }
+                                QQC2.Slider { id: blurTransparencySlider; visible: false; from: 0; to: 1; value: 0.45 }
+                                QQC2.Label { id: blurIntensityLabel; visible: false; width: 0; height: 0 }
+                                QQC2.Label { id: blurTransparencyLabel; visible: false; width: 0; height: 0 }
                             }
                         }
 

@@ -34,11 +34,11 @@ esac
 
 # Out-of-box defaults. KDE mirrors the widget/QML defaults (scripts/kde_ui.py
 # and kde/plasmoid/contents/ui/main.qml): wallpaper mode follows the current
-# Plasma wallpaper with an automatic accent, Atom as manual-palette fallback,
+# Plasma wallpaper with an automatic accent, Ir Black as manual palette,
 # 100% colour strength, and KWin blur enabled at 20% intensity / 45%
 # transparency. GNOME keeps the Breath Silverfox / red defaults.
 if [[ $IS_KDE -eq 1 ]]; then
-  _TD_DEFAULT_PALETTE="Atom"
+  _TD_DEFAULT_PALETTE="Ir Black"
   _TD_DEFAULT_TINT="1.0"
   _TD_DEFAULT_BLUR_INTENSITY="0.2"
   _TD_DEFAULT_BLUR_TRANSPARENCY="0.45"
@@ -217,14 +217,14 @@ kwin_reload() {
     # dialogs call after saving). Without this, blur strength writes only
     # take effect after a KWin restart.
     gdbus call --session --dest org.kde.KWin --object-path /Effects \
-      --method org.kde.kwin.Effects.reconfigureEffect glass >/dev/null 2>&1 || true
+      --method org.kde.kwin.Effects.reconfigureEffect themedeck_blur >/dev/null 2>&1 || true
     gdbus call --session --dest org.kde.KWin --object-path /Effects \
       --method org.kde.kwin.Effects.reconfigureEffect blur >/dev/null 2>&1 || true
   elif command -v dbus-send >/dev/null 2>&1; then
     dbus-send --session --dest=org.kde.KWin /KWin \
       org.kde.KWin.reconfigure >/dev/null 2>&1 || true
     dbus-send --session --dest=org.kde.KWin /Effects \
-      org.kde.kwin.Effects.reconfigureEffect string:glass >/dev/null 2>&1 || true
+      org.kde.kwin.Effects.reconfigureEffect string:themedeck_blur >/dev/null 2>&1 || true
     dbus-send --session --dest=org.kde.KWin /Effects \
       org.kde.kwin.Effects.reconfigureEffect string:blur >/dev/null 2>&1 || true
   fi
@@ -240,10 +240,29 @@ kde_exclusion_classes() {
     | sed '/^$/d'
 }
 
-# Small KWin script that forces fullscreen windows to 100% opacity. KWin
-# window rules cannot match the fullscreen state, and Glass does not skip
-# fullscreen windows itself, so this is the only reliable way to keep blur
-# and ThemeDeck translucency away from fullscreen content.
+# Small KWin script that forces fullscreen/maximized windows to 100% opacity.
+# KWin window rules cannot match this state reliably, so this keeps blur and
+# ThemeDeck translucency away from fullscreen/maximized content.
+themedeck_blur_plugin_install() {
+  # Build/install ThemeDeck Blur KWin effect from bundled source when missing.
+  local src="$ROOT/kde/kwin/effects/themedeck-blur"
+  local plugin="/usr/lib64/qt6/plugins/kwin/effects/plugins/themedeck_blur.so"
+  local plugin2="/usr/lib/qt6/plugins/kwin/effects/plugins/themedeck_blur.so"
+  [[ -d "$src" ]] || return 0
+  [[ -f "$plugin" || -f "$plugin2" ]] && return 0
+  if ! command -v cmake >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1; then
+    warn "ThemeDeck Blur plugin missing. Install KWin build deps then rerun install.sh."
+    return 0
+  fi
+  local build="$HOME/.cache/themedeck/kwin-blur-build"
+  mkdir -p "$build"
+  if cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr >/dev/null 2>&1      && cmake --build "$build" -j"$(nproc 2>/dev/null || echo 2)" >/dev/null 2>&1; then
+    warn "ThemeDeck Blur built. Run: sudo cmake --install $build"
+  else
+    warn "ThemeDeck Blur build failed (missing KWin/Qt dev deps?)."
+  fi
+}
+
 kde_fullscreen_guard_install() {
   local src="$ROOT/kde/kwin/scripts/themedeck-fullscreen"
   local dst="$HOME/.local/share/kwin/scripts/themedeck-fullscreen"
@@ -463,7 +482,7 @@ PY
   echo "  ./install.sh --yes-all               apply to all detected optional apps without prompting (alias: -y, --skip-questions)"
   echo "  ./install.sh --ask-none              skip all optional app integrations"
   echo "  Running without options in a terminal defaults to generating from the current wallpaper."
-  echo "  KDE defaults: wallpaper mode (current Plasma image), Atom fallback palette, Auto accent,"
+  echo "  KDE defaults: wallpaper mode (current Plasma image), Ir Black palette, Auto accent,"
   echo "                colour strength 1.0, KWin blur on at intensity 0.2 / transparency 0.45."
 }
 
@@ -1453,7 +1472,7 @@ PY
 fi
 
 # KDE out-of-box theme source: follow the current Plasma wallpaper when no
-# palette was chosen explicitly (or remembered above); fall back to Atom if
+# palette was chosen explicitly (or remembered above); fall back to Ir Black if
 # no wallpaper image can be resolved.
 if [[ $IS_KDE -eq 1 && -z "$PALETTE" && -z "$WALLPAPER" ]]; then
   WALLPAPER="$(python3 "$ROOT/scripts/kde_wallpaper.py" 2>/dev/null || true)"
@@ -2206,146 +2225,71 @@ if [[ $IS_KDE -eq 1 ]]; then
   # translucency rule, which only made windows see-through. Clean that up
   # instead of re-adding it.
   if [[ "$BLUR" == 1 || "$BLUR" == 0 ]]; then
-    # A third-party blur replacement (Glass) blurs behind ordinary windows:
-    # its force-blur "ignore content blur region" option must stay on, the
-    # stock Blur effect must stay off, and windows need some translucency
-    # for the blur to show through. KWin's own Glass settings dialog drops
-    # keys it does not write, so (re)apply them here instead of toggling
-    # the stock effect (which would conflict with Glass).
-    _glass="$(kreadconfig6 --file kwinrc --group Plugins --key glassEnabled 2>/dev/null || true)"
-    # Turning blur off disables the Glass effect too (see below), so remember
-    # that Glass is ThemeDeck's blur provider. Without this, the next "blur on"
-    # would mistake the disabled effect for "Glass not installed" and fall
-    # back to the stock KWin blur.
-    if [[ "$_glass" != "true" && -f "$STATE/kde-glass-managed" ]]; then
-      _glass="true"
-    fi
     backup "$HOME/.config/kwinrc"
+    _kde_rule=themedeck-translucency
     if [[ "$BLUR" == 1 ]]; then
+      themedeck_blur_plugin_install
       kde_fullscreen_guard_install
       kwriteconfig6 --file kwinrc --group Plugins --key themedeck-fullscreenEnabled --type bool true
-    else
-      kwriteconfig6 --file kwinrc --group Plugins --key themedeck-fullscreenEnabled --delete 2>/dev/null || true
-    fi
-    if [[ "$_glass" == "true" ]]; then
-      _kde_rule=themedeck-translucency
-      printf 'managed\n' > "$STATE/kde-glass-managed"
-      if [[ "$BLUR" == 1 ]]; then
-        # Glass may have been disabled by a previous "blur off"; make sure it
-        # is loaded again and the stock blur stays out of its way.
-        kwriteconfig6 --file kwinrc --group Plugins --key glassEnabled --type bool true
-        kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool false
-        _kde_opacity="$(awk -v t="${BLUR_TRANSPARENCY:-$_TD_DEFAULT_BLUR_TRANSPARENCY}" 'BEGIN { if (t<0) t=0; if (t>1) t=1; v=int(100-20*t+0.5); print v }')"
-        # Glass has separate 1..15 strength sliders for content, window
-        # decorations and docks/panels plus 0..10 radius finetunes; drive all
-        # of them from the single widget intensity so the blur visibly
-        # changes everywhere (content BlurStrength alone leaves the panel
-        # and decorations untouched).
-        _kstrength="$(awk -v i="${BLUR_INTENSITY:-$_TD_DEFAULT_BLUR_INTENSITY}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(1+14*i+0.5); if (v<1) v=1; if (v>15) v=15; print v }')"
-        _kfinetune="$(awk -v i="${BLUR_INTENSITY:-$_TD_DEFAULT_BLUR_INTENSITY}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(10*i+0.5); if (v<0) v=0; if (v>10) v=10; print v }')"
-        backup "$HOME/.config/kwinrc"
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurStrength "$_kstrength"
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key DecorationBlurStrength "$_kstrength"
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key DockBlurStrength "$_kstrength"
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurFinetune "$_kfinetune"
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key DockBlurFinetune "$_kfinetune"
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurDecorations --type bool true
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurDocks --type bool true
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurMenus --type bool true
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurMatching --type bool false
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurNonMatching --type bool true
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key IgnoreContentBlurRegion --type bool true
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeDecorations --type bool false
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeDocks --type bool false
-        kwriteconfig6 --file kwinrc --group Effect-blurplus --key ExcludeMenus --type bool false
-        # The Xwayland video bridge keeps a helper window with opacity 0 for
-        # X11 screen capture; forcing translucency on it makes it show up as a
-        # dark square in the middle of the desktop. Browsers, video players
-        # and photo/video/audio editors stay opaque too, so their content is
-        # never blurred or washed out by the wallpaper showing through. The
-        # same list feeds Glass's exact-match WindowClasses blacklist (it has
-        # no regex support), keeping both blur paths in sync.
-        _kde_excluded_classes="$(kde_exclusion_classes)"
-        _kde_excluded_regex="$(printf '%s\n' "$_kde_excluded_classes" \
-          | sed -e 's/[][\\.^$*+?(){}|]/\\&/g' | paste -sd'|' -)"
-        if [[ -n "$_kde_excluded_regex" ]]; then
-          _kde_wmclass="^(?!.*(?i:${_kde_excluded_regex})).*$"
-        else
-          _kde_wmclass='.*'
-        fi
-        if [[ "$(kreadconfig6 --file kwinrc --group Effect-blurplus --key WindowClasses 2>/dev/null || true)" != "$_kde_excluded_classes" ]]; then
-          kwriteconfig6 --file kwinrc --group Effect-blurplus --key WindowClasses "$_kde_excluded_classes"
-        fi
-        if [[ -z "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
-          backup "$HOME/.config/kwinrulesrc"
-          _kde_order="$(kreadconfig6 --file kwinrulesrc --group General --key Order 2>/dev/null || true)"
-          if [[ -z "$_kde_order" ]]; then
-            kwriteconfig6 --file kwinrulesrc --group General --key Order "$_kde_rule"
-          elif [[ ",$_kde_order," != *",$_kde_rule,"* ]]; then
-            kwriteconfig6 --file kwinrulesrc --group General --key Order "$_kde_order,$_kde_rule"
-          fi
-          unset _kde_order
-          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Description 'ThemeDeck translucency'
-          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass "$_kde_wmclass"
-          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclasscomplete --type bool false
-          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclassmatch 3
-          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key types 33
-        fi
-        if [[ "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass 2>/dev/null || true)" != "$_kde_wmclass" ]]; then
-          backup "$HOME/.config/kwinrulesrc"
-          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass "$_kde_wmclass"
-          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclasscomplete --type bool false
-          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclassmatch 3
-        fi
-        unset _kde_wmclass _kde_excluded_classes _kde_excluded_regex
-        kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled --type bool true
-        kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactive "$_kde_opacity"
-        kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactiverule 2
-        kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactive "$_kde_opacity"
-        kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactiverule 2
-        log "KWin blur is provided by Glass - strength ${_kstrength}/15, softness ${_kfinetune}/10, window opacity ${_kde_opacity}% refreshed"
-        unset _kde_opacity _kstrength _kfinetune
-      else
-        # Turning blur off has to stop Glass itself, not just the translucency
-        # rule: panels and menus keep their own blur through Glass, and KWin
-        # leaves already-open windows at the opacity the rule gave them.
-        kwriteconfig6 --file kwinrc --group Plugins --key glassEnabled --type bool false
-        kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool false
-        if [[ -n "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
-          backup "$HOME/.config/kwinrulesrc"
-          kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled --type bool false
-        fi
-        log "KWin blur (Glass) turned off"
-      fi
-      unset _kde_rule
-      kwin_reload
-      if [[ "$BLUR" == 0 ]]; then
-        kde_reset_window_opacity
-      fi
-    else
-      backup "$HOME/.config/kwinrc"
-      if [[ "$BLUR" == 1 ]]; then
-        _kstrength="$(awk -v i="${BLUR_INTENSITY:-$_TD_DEFAULT_BLUR_INTENSITY}" 'BEGIN { if (i<0) i=0; if (i>1) i=1; v=int(1+9*i+0.5); if (v<1) v=1; if (v>10) v=10; print v }')"
-        kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool true
-        kwriteconfig6 --file kwinrc --group Effect-blur --key blurStrength "$_kstrength"
-        unset _kstrength
-      else
-        kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool false
-      fi
-      # Drop the force-blur effect and the translucency rule of older versions.
+      kwriteconfig6 --file kwinrc --group Plugins --key themedeck_blurEnabled --type bool true
+      kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool false
       kwriteconfig6 --file kwinrc --group Plugins --key themedeck-forceblurEnabled --type bool false
-      _kde_rule=themedeck-translucency
+      # Blur defaults (plugin reads Effect-blurplus)
+      kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurStrength 6
+      kwriteconfig6 --file kwinrc --group Effect-blurplus --key NoiseStrength 0
+      kwriteconfig6 --file kwinrc --group Effect-blurplus --key RefractionStrength 0
+      _kde_opacity=95
+      _kde_excluded_classes="$(kde_exclusion_classes)"
+      _kde_excluded_regex="$(printf '%s\n' "$_kde_excluded_classes" \
+        | sed -e 's/[][\\.^$*+?(){}|]/\\&/g' | paste -sd'|' -)"
+      if [[ -n "$_kde_excluded_regex" ]]; then
+        _kde_wmclass="^(?!.*(?i:${_kde_excluded_regex})).*$"
+      else
+        _kde_wmclass='.*'
+      fi
+      backup "$HOME/.config/kwinrulesrc"
+      _kde_order="$(kreadconfig6 --file kwinrulesrc --group General --key Order 2>/dev/null || true)"
+      if [[ -z "$_kde_order" ]]; then
+        kwriteconfig6 --file kwinrulesrc --group General --key Order "$_kde_rule"
+      elif [[ ",$_kde_order," != *",$_kde_rule,"* ]]; then
+        kwriteconfig6 --file kwinrulesrc --group General --key Order "$_kde_order,$_kde_rule"
+      fi
+      unset _kde_order
+      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Description 'ThemeDeck translucency'
+      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass "$_kde_wmclass"
+      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclasscomplete --type bool false
+      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclassmatch 3
+      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key types 65533
+      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled --type bool true
+      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactive "$_kde_opacity"
+      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactiverule 2
+      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactive "$_kde_opacity"
+      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactiverule 2
+      unset _kde_wmclass _kde_excluded_classes _kde_excluded_regex _kde_opacity _kde_order
+      unset _kde_wmclass _kde_excluded_classes _kde_excluded_regex _kde_opacity _kstrength _knoise
+      log "ThemeDeck Blur enabled"
+    else
+      kwriteconfig6 --file kwinrc --group Plugins --key themedeck_blurEnabled --type bool false
+      kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool false
+      kwriteconfig6 --file kwinrc --group Plugins --key themedeck-forceblurEnabled --type bool false
+      kwriteconfig6 --file kwinrc --group Plugins --key themedeck-fullscreenEnabled --delete 2>/dev/null || true
       if [[ -n "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
         backup "$HOME/.config/kwinrulesrc"
         kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled --type bool false
       fi
-      unset _kde_rule
-      kwin_reload
-      if [[ "$BLUR" == 0 ]]; then
-        kde_reset_window_opacity
-      fi
+      log "ThemeDeck Blur turned off"
     fi
-    unset _glass
+    unset _kde_rule
+    kwin_reload
+    if [[ "$BLUR" == 1 ]]; then
+      qdbus-qt6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect blur >/dev/null 2>&1 || true
+      qdbus-qt6 org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect themedeck_blur >/dev/null 2>&1 || true
+    else
+      qdbus-qt6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect themedeck_blur_v2 >/dev/null 2>&1 || true
+      qdbus-qt6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect blur >/dev/null 2>&1 || true
+      qdbus-qt6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect themedeck-forceblur >/dev/null 2>&1 || true
+      kde_reset_window_opacity
+    fi
     printf 'managed\n' > "$STATE/kde-blur-managed"
   fi
 else

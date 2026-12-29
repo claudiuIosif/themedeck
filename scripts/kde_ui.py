@@ -31,6 +31,7 @@ import json
 import os
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 
@@ -58,12 +59,14 @@ THEME_PATH = os.path.join(STATE, "theme.json")
 LOCK_PATH = os.path.join(STATE, "kde-ui.lock")
 
 # KDE out-of-box defaults (mirrored by install.sh, render.py and the widget
-# QML): follow the current Plasma wallpaper with automatic accent, Atom as
+# QML): follow the current Plasma wallpaper with automatic accent, Ir Black as
 # the manual-palette fallback, 100% colour strength and KWin blur enabled at
 # 20% intensity / 45% transparency.
-DEFAULT_PALETTE = "Atom"
+DEFAULT_PALETTE = "Ir Black"
 DEFAULT_ACCENT = {"mode": "auto", "value": ""}
-DEFAULT_BLUR = {"enabled": True, "intensity": 0.2, "transparency": 0.45}
+# Stock KDE blur.
+DEFAULT_BLUR = {"enabled": True, "intensity": 0.2, "transparency": 0.45,
+                "engine": "kde"}
 DEFAULT_WALLPAPER = {"enabled": True, "path": "", "tint": 1.0, "custom": False}
 
 # (key, title, subtitle) — the KDE equivalents of the GNOME preferences rows.
@@ -381,9 +384,24 @@ def palette_preview(name, light):
                         pass
         fg = _ensure_readable(fg, bg)
         accent = _palette_accent(data)
-        return {"bg": bg, "fg": fg, "accent": accent}
+        colors = []
+        for key in ("Color1", "Color2", "Color3", "Color4", "Color5", "Color6"):
+            colors.append(data.get(key) or accent)
+        # Preview shows the window-like surface, closer to what KDE/GTK render
+        # than the raw terminal Background.
+        try:
+            bg_rgb = parse_hex(bg)
+            fg_rgb = parse_hex(fg)
+            if not light:
+                mix = lambda a,b,w: tuple(int(round(a[i]+(b[i]-a[i])*w)) for i in range(3))
+                preview_bg = "#" + "".join("%02x" % max(0, min(255, v)) for v in mix(bg_rgb, fg_rgb, 0.10))
+            else:
+                preview_bg = bg
+        except Exception:
+            preview_bg = bg
+        return {"bg": preview_bg, "fg": fg, "accent": accent, "colors": colors}
     except Exception:
-        return fallback
+        return {**fallback, "colors": [fallback["accent"]] * 6}
 
 
 def all_palettes(light):
@@ -392,7 +410,7 @@ def all_palettes(light):
     for name in _all_palette_names():
         p = palette_preview(name, light)
         out.append({"name": name, "bg": p["bg"], "fg": p["fg"],
-                    "accent": p["accent"],
+                    "accent": p["accent"], "colors": p.get("colors", []),
                     "custom": name not in bundled and name != "Wallpaper"})
     return out
 
@@ -440,42 +458,32 @@ def _accent_from_installed(installed):
     return dict(DEFAULT_ACCENT)
 
 
+def _blur_plugin_installed():
+    for p in ("/usr/lib64/qt6/plugins/kwin/effects/plugins/themedeck_blur.so",
+              "/usr/lib/qt6/plugins/kwin/effects/plugins/themedeck_blur.so"):
+        if os.path.isfile(p):
+            return True
+    return False
+
+
 def _default_blur():
-    # KWin enables its blur effect by default: only an explicit "false"
-    # (written when it was turned off) means off. Treating an absent key
-    # as off made the widget show blur disabled and the next Apply pass
-    # --no-blur, turning the user's blur off.
     raw = _kread("kwinrc", "Plugins", "blurEnabled").strip().lower()
-    glass = _kread("kwinrc", "Plugins", "glassEnabled").strip().lower() == "true"
-    if glass:
-        # With Glass installed the stock Blur plugin is off; ThemeDeck's
-        # translucency rule is what turns the blurred-glass look on/off.
-        enabled = _kread("kwinrulesrc", "themedeck-translucency",
-                         "Enabled").strip().lower() != "false"
-        strength = _kread("kwinrc", "Effect-blurplus", "BlurStrength")
-        span = 14.0  # Glass BlurStrength is 1..15
-    else:
-        enabled = raw != "false"
-        strength = _kread("kwinrc", "Effect-blur", "blurStrength")
-        span = 9.0   # stock KWin blurStrength is 1..10
+    enabled = raw != "false"
+    strength = _kread("kwinrc", "Effect-blur", "BlurStrength")
+    span = 9.0   # stock KWin blurStrength is 1..10
     try:
         intensity = max(0.0, min(1.0, (float(strength) - 1.0) / span))
-        # KWin stores integer strength buckets; snap the recovered slider
-        # position to the widget's 0.05 step so e.g. Glass strength 4 maps
-        # back to the 20% default instead of 21%.
         intensity = round(round(intensity / 0.05) * 0.05, 2)
     except Exception:
         intensity = DEFAULT_BLUR["intensity"]
-    # How see-through blurred windows are: the translucency rule stores the
-    # window opacity (100% opaque .. 80% at full transparency). Without the
-    # rule, fall back to the default transparency slider value.
     opacity = _kread("kwinrulesrc", "themedeck-translucency", "opacityactive")
     try:
         transparency = max(0.0, min(1.0, (100.0 - float(opacity)) / 20.0))
     except Exception:
         transparency = DEFAULT_BLUR["transparency"]
     return {"enabled": enabled, "intensity": round(intensity, 2),
-            "transparency": round(transparency, 2)}
+            "transparency": round(transparency, 2), "engine": "kde-force",
+            "pluginInstalled": _blur_plugin_installed()}
 
 
 def _components_from_apply(value):
@@ -539,10 +547,16 @@ def load_ui():
         # State written before the transparency slider existed: intensity
         # also drove the window opacity, so keep the current look.
         blur["transparency"] = blur.get("intensity", DEFAULT_BLUR["transparency"])
+    blur.setdefault("engine", DEFAULT_BLUR["engine"])
+    blur["engine"] = "kde" 
     wp = ui.setdefault("wallpaper", dict(DEFAULT_WALLPAPER))
     wp.setdefault("enabled", DEFAULT_WALLPAPER["enabled"])
     wp.setdefault("path", DEFAULT_WALLPAPER["path"])
     wp.setdefault("tint", DEFAULT_WALLPAPER["tint"])
+    fav = ui.setdefault("favorites", [])
+    if not isinstance(fav, list):
+        ui["favorites"] = []
+    ui.setdefault("favoritesOnly", False)
     if "custom" in wp:
         wp["custom"] = bool(wp.get("custom")) and bool(wp.get("path"))
         if not wp["custom"]:
@@ -680,6 +694,8 @@ def build_state(ui=None, deps=None):
             "transparency": float(blur_state.get(
                 "transparency",
                 blur_state.get("intensity", DEFAULT_BLUR["transparency"]))),
+            "engine": "kde",
+            "pluginInstalled": _blur_plugin_installed(),
         },
         "wallpaper": {
             "enabled": bool(wp_state.get("enabled", DEFAULT_WALLPAPER["enabled"])),
@@ -690,6 +706,8 @@ def build_state(ui=None, deps=None):
         },
         "components": comp_list,
         "allEnabled": all(c["enabled"] for c in comp_list),
+        "favorites": ui.get("favorites", []),
+        "favoritesOnly": bool(ui.get("favoritesOnly", False)),
         "installed": {
             "applied": bool(installed),
             "theme": installed.get("theme", ""),
@@ -746,17 +764,20 @@ def theme_args(ui):
     return args
 
 
-def _run(argv, env_apply=None, timeout=300):
+def _run(argv, env_apply=None, timeout=300, env_extra=None):
     env = os.environ.copy()
     env["THEMEDECK_PLATFORM"] = "kde"
     for key in ("THEMEDECK_BLUR", "THEMEDECK_BLUR_INTENSITY",
                 "THEMEDECK_BLUR_TRANSPARENCY",
-                "THEMEDECK_APP_BLUR_STATIC", "THEMEDECK_COLOR_SCHEME"):
+                "THEMEDECK_APP_BLUR_STATIC", "THEMEDECK_COLOR_SCHEME",
+                "THEMEDECK_BLUR_ENGINE"):
         env.pop(key, None)
     if env_apply is None:
         env.pop("THEMEDECK_APPLY", None)
     else:
         env["THEMEDECK_APPLY"] = env_apply
+    if env_extra:
+        env.update({k: v for k, v in env_extra.items() if v is not None})
     try:
         proc = subprocess.run(
             argv, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
@@ -784,10 +805,12 @@ def run_full_apply(ui, only=None, no_restore=False):
     # the wallpaper may change while the pipeline is running, and watcher
     # bookkeeping must reflect what was actually applied.
     apply_target = wallpaper_target(ui)
+    blur = ui.get("blur") or {}
+    env_extra = {"THEMEDECK_BLUR_ENGINE": "kde"}
     if only is None:
         selected = [c for c in COMPONENT_KEYS if c in ui["components"]]
         if not selected:
-            ok, out = _run([_uninstall_script(), "--yes", "--keep-state"])
+            ok, out = _run([_uninstall_script(), "--yes", "--keep-state"], env_extra=env_extra)
             if ok:
                 _record_applied_wallpaper(apply_target)
             return ok, out
@@ -801,7 +824,7 @@ def run_full_apply(ui, only=None, no_restore=False):
     if only is None:
         # Full apply: restore components that are switched off.
         argv = [_install_script(), "-y"] + theme_args(ui)
-    ok, out = _run(argv, env_apply=env_apply)
+    ok, out = _run(argv, env_apply=env_apply, env_extra=env_extra)
     if ok:
         _record_applied_wallpaper(apply_target)
     return ok, out
@@ -1056,7 +1079,7 @@ def cmd_apply_tint(value):
     return with_ui_action(mutate)
 
 
-def cmd_apply_blur(enabled, intensity="", transparency=""):
+def cmd_apply_blur(enabled, intensity="", transparency="", engine=""):
     on = str(enabled).strip().lower() in ("1", "true", "yes", "on")
     def mutate(ui):
         blur = ui["blur"]
@@ -1070,10 +1093,38 @@ def cmd_apply_blur(enabled, intensity="", transparency=""):
                 transparency,
                 blur.get("transparency",
                          DEFAULT_BLUR["transparency"]))
+        blur["engine"] = "kde" 
         persist_ui(ui)
         ok, out = run_full_apply(ui)
         return ok, out
     return with_ui_action(mutate)
+
+
+def cmd_install_blur_plugin():
+    src = os.path.join(ROOT, "kde", "kwin", "effects", "themedeck-blur")
+    if not os.path.isdir(src):
+        return {"ok": False, "output": "ThemeDeck blur source not found."}
+    if _blur_plugin_installed():
+        return {"ok": True, "output": "Blur plugin is already installed."}
+    build = os.path.join(os.path.expanduser("~"), ".cache", "themedeck", "kwin-blur-build")
+    os.makedirs(build, exist_ok=True)
+    p = subprocess.run(
+        ["cmake", "-S", src, "-B", build, "-G", "Ninja",
+         "-DCMAKE_BUILD_TYPE=Release"], capture_output=True, text=True)
+    if p.returncode != 0:
+        return {"ok": False, "output": "Build configure failed. Install KWin/Qt dev packages."}
+    p = subprocess.run(["cmake", "--build", build, "-j4"],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        return {"ok": False, "output": "Build failed. Install KWin/Qt dev packages."}
+    for cmd in (["pkexec", "cmake", "--install", build],
+                ["kdesu", "-c", "cmake --install " + shlex.quote(build)]):
+        if shutil.which(cmd[0]):
+            p = subprocess.run(cmd, capture_output=True, text=True)
+            if p.returncode == 0:
+                return {"ok": True, "output": "Blur plugin installed."}
+            return {"ok": False, "output": "Install cancelled or failed."}
+    return {"ok": False, "output": "Built, but needs manual install: sudo cmake --install " + build}
 
 
 def cmd_toggle_component(key, enabled):
@@ -1106,6 +1157,31 @@ def cmd_toggle_component(key, enabled):
                                        no_restore=True)
             return ok2, out + out2
         return ok, out
+    return with_ui_action(mutate)
+
+
+def cmd_toggle_favorite(name):
+    name = str(name or "").strip()
+    if not name:
+        return {"ok": False, "output": "missing palette name"}
+    def mutate(ui):
+        fav = list(ui.get("favorites") or [])
+        if name in fav:
+            fav = [x for x in fav if x != name]
+        else:
+            fav.append(name)
+        ui["favorites"] = fav
+        persist_ui(ui)
+        return True, ""
+    return with_ui_action(mutate)
+
+
+def cmd_toggle_favorites_only(enabled):
+    on = str(enabled).strip().lower() in ("1", "true", "yes", "on")
+    def mutate(ui):
+        ui["favoritesOnly"] = on
+        persist_ui(ui)
+        return True, ""
     return with_ui_action(mutate)
 
 
@@ -1203,12 +1279,19 @@ def main(argv):
             result = cmd_apply_blur(
                 args[0] if args else "0",
                 args[1] if len(args) > 1 else "",
-                args[2] if len(args) > 2 else "")
+                args[2] if len(args) > 2 else "",
+                args[3] if len(args) > 3 else "")
+        elif cmd == "install-blur-plugin":
+            result = cmd_install_blur_plugin()
         elif cmd == "toggle-component":
             result = cmd_toggle_component(
                 args[0] if args else "", args[1] if len(args) > 1 else "0")
         elif cmd == "select-all":
             result = cmd_select_all(args[0] if args else "0")
+        elif cmd == "toggle-favorite":
+            result = cmd_toggle_favorite(args[0] if args else "")
+        elif cmd == "toggle-favorites-only":
+            result = cmd_toggle_favorites_only(args[0] if args else "")
         elif cmd == "reset":
             result = cmd_reset()
         elif cmd == "check-updates":
