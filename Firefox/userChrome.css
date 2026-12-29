@@ -203,3 +203,39 @@ html|body,
   background-image: none !important;
   color: var(--toolbar-text-color) !important;
 }
+
+/* Let the Kit mascot show through the tab bar */
+#TabsToolbar,
+:root:-moz-window-inactive #TabsToolbar {
+  background-color: transparent !important;
+}
+
+/* Tab close button: circular hover */
+.tab-close-button,
+.tab-close-button:hover,
+.tab-close-button:hover:active {
+  border-radius: 50% !important;
+}
+.tab-close-button:hover {
+  background-color: color-mix(in srgb, currentColor 14%, transparent) !important;
+}
+.tab-close-button:hover:active {
+  background-color: color-mix(in srgb, currentColor 22%, transparent) !important;
+}
+
+
+/* Circular hover for toolbar/new-tab/alltabs buttons */
+#tabs-newtab-button,
+#new-tab-button,
+#alltabs-button,
+#scrollbutton-up,
+#scrollbutton-down {
+  --toolbarbutton-border-radius: 50% !important;
+}
+#tabs-newtab-button > .toolbarbutton-icon,
+#new-tab-button > .toolbarbutton-icon,
+#alltabs-button > .toolbarbutton-badge-stack,
+#scrollbutton-up > .toolbarbutton-icon,
+#scrollbutton-down > .toolbarbutton-icon {
+  border-radius: 50% !important;
+}

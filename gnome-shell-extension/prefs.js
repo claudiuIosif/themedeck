@@ -908,6 +908,7 @@ export default class ThemeDeckPreferences extends ExtensionPreferences {
             hexpand: true,
             vexpand: true,
             max_content_height: 380,
+            has_frame: false,
         });
         scroll.set_child(list);
         popBox.append(scroll);
