@@ -2238,7 +2238,7 @@ if [[ $IS_KDE -eq 1 ]]; then
       kwriteconfig6 --file kwinrc --group Effect-blurplus --key BlurStrength 6
       kwriteconfig6 --file kwinrc --group Effect-blurplus --key NoiseStrength 0
       kwriteconfig6 --file kwinrc --group Effect-blurplus --key RefractionStrength 0
-      _kde_opacity=95
+      _kde_opacity=85
       _kde_excluded_classes="$(kde_exclusion_classes)"
       _kde_excluded_regex="$(printf '%s\n' "$_kde_excluded_classes" \
         | sed -e 's/[][\\.^$*+?(){}|]/\\&/g' | paste -sd'|' -)"
