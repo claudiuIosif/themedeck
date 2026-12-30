@@ -60,12 +60,12 @@ LOCK_PATH = os.path.join(STATE, "kde-ui.lock")
 
 # KDE out-of-box defaults (mirrored by install.sh, render.py and the widget
 # QML): follow the current Plasma wallpaper with automatic accent, Ir Black as
-# the manual-palette fallback, 100% colour strength and KWin blur enabled at
-# 20% intensity / 45% transparency.
+# the manual-palette fallback, 100% colour strength, KDE default blur (15/5)
+# and 95% window opacity.
 DEFAULT_PALETTE = "Ir Black"
 DEFAULT_ACCENT = {"mode": "auto", "value": ""}
-# KDE blur defaults (Strength 15/5, 85% opacity).
-DEFAULT_BLUR = {"enabled": True, "intensity": 0.2, "transparency": 0.45,
+# KDE blur defaults (Strength 15/5, 95% opacity).
+DEFAULT_BLUR = {"enabled": True, "intensity": 0.2, "opacity": 95,
                 "engine": "kde"}
 DEFAULT_WALLPAPER = {"enabled": True, "path": "", "tint": 1.0, "custom": False}
 
@@ -483,11 +483,11 @@ def _default_blur():
         intensity = DEFAULT_BLUR["intensity"]
     opacity = _kread("kwinrulesrc", "themedeck-translucency", "opacityactive")
     try:
-        transparency = max(0.0, min(1.0, (100.0 - float(opacity)) / 15.0))
+        window_opacity = int(round(max(60.0, min(100.0, float(opacity)))))
     except Exception:
-        transparency = DEFAULT_BLUR["transparency"]
+        window_opacity = DEFAULT_BLUR["opacity"]
     return {"enabled": enabled, "intensity": round(intensity, 2),
-            "transparency": round(transparency, 2), "engine": "kde",
+            "opacity": window_opacity, "engine": "kde",
             "pluginInstalled": _blur_plugin_installed()}
 
 
@@ -548,10 +548,9 @@ def load_ui():
     blur = ui.setdefault("blur", dict(DEFAULT_BLUR))
     blur.setdefault("enabled", DEFAULT_BLUR["enabled"])
     blur.setdefault("intensity", DEFAULT_BLUR["intensity"])
-    if "transparency" not in blur:
-        # State written before the transparency slider existed: intensity
-        # also drove the window opacity, so keep the current look.
-        blur["transparency"] = blur.get("intensity", DEFAULT_BLUR["transparency"])
+    if "opacity" not in blur:
+        blur["opacity"] = DEFAULT_BLUR["opacity"]
+    blur.pop("transparency", None)
     blur.setdefault("engine", DEFAULT_BLUR["engine"])
     blur["engine"] = "kde"
     wp = ui.setdefault("wallpaper", dict(DEFAULT_WALLPAPER))
@@ -696,9 +695,7 @@ def build_state(ui=None, deps=None):
             "enabled": bool(blur_state.get("enabled", DEFAULT_BLUR["enabled"])),
             "intensity": float(blur_state.get("intensity",
                                               DEFAULT_BLUR["intensity"])),
-            "transparency": float(blur_state.get(
-                "transparency",
-                blur_state.get("intensity", DEFAULT_BLUR["transparency"]))),
+            "opacity": int(blur_state.get("opacity", DEFAULT_BLUR["opacity"])),
             "engine": "kde",
             "pluginInstalled": _blur_plugin_installed(),
         },
@@ -760,10 +757,9 @@ def theme_args(ui):
     blur = ui.get("blur") or {}
     if blur.get("enabled"):
         intensity = float(blur.get("intensity", DEFAULT_BLUR["intensity"]))
-        transparency = float(blur.get(
-            "transparency", blur.get("intensity", DEFAULT_BLUR["transparency"])))
+        opacity = float(blur.get("opacity", DEFAULT_BLUR["opacity"]))
         args += ["--blur-intensity", str(intensity),
-                 "--blur-transparency", str(transparency)]
+                 "--blur-opacity", str(int(round(opacity)))]
     else:
         args += ["--no-blur"]
     return args
@@ -773,7 +769,7 @@ def _run(argv, env_apply=None, timeout=300, env_extra=None):
     env = os.environ.copy()
     env["THEMEDECK_PLATFORM"] = "kde"
     for key in ("THEMEDECK_BLUR", "THEMEDECK_BLUR_INTENSITY",
-                "THEMEDECK_BLUR_TRANSPARENCY",
+                "THEMEDECK_BLUR_TRANSPARENCY", "THEMEDECK_BLUR_OPACITY",
                 "THEMEDECK_APP_BLUR_STATIC", "THEMEDECK_COLOR_SCHEME",
                 "THEMEDECK_BLUR_ENGINE"):
         env.pop(key, None)
@@ -1084,7 +1080,7 @@ def cmd_apply_tint(value):
     return with_ui_action(mutate)
 
 
-def cmd_apply_blur(enabled, intensity="", transparency="", engine=""):
+def cmd_apply_blur(enabled, intensity="", opacity="", engine=""):
     on = str(enabled).strip().lower() in ("1", "true", "yes", "on")
     def mutate(ui):
         blur = ui["blur"]
@@ -1093,11 +1089,11 @@ def cmd_apply_blur(enabled, intensity="", transparency="", engine=""):
             blur["intensity"] = _clamp01(intensity,
                                          blur.get("intensity",
                                                   DEFAULT_BLUR["intensity"]))
-        if transparency != "":
-            blur["transparency"] = _clamp01(
-                transparency,
-                blur.get("transparency",
-                         DEFAULT_BLUR["transparency"]))
+        if opacity != "":
+            try:
+                blur["opacity"] = int(round(max(60.0, min(100.0, float(opacity)))))
+            except Exception:
+                blur["opacity"] = DEFAULT_BLUR["opacity"]
         blur["engine"] = "kde"
         persist_ui(ui)
         ok, out = run_full_apply(ui)

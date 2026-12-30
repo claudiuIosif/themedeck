@@ -203,11 +203,9 @@ PlasmoidItem {
         Layout.minimumWidth: 820
         Layout.minimumHeight: 600
 
-        // Both blur sliders must start from the same x. Their labels are
-        // right next to the track, so give "Intensity" and "Transparency"
-        // one shared width instead of each label's implicit width.
+        // Keep the slider labels aligned on one shared width.
         readonly property real sliderLabelWidth: Math.max(blurIntensityLabel.implicitWidth,
-                                                          blurTransparencyLabel.implicitWidth)
+                                                          blurOpacityLabel.implicitWidth)
 
         Kirigami.Theme.colorSet: Kirigami.Theme.Window
         Kirigami.Theme.inherit: false
@@ -219,7 +217,7 @@ PlasmoidItem {
             blurSwitch.checked = !!(s.blur && s.blur.enabled);
             tintSlider.value = (s.wallpaper && typeof s.wallpaper.tint === "number") ? s.wallpaper.tint : 1.0;
             blurSlider.value = (s.blur && typeof s.blur.intensity === "number") ? s.blur.intensity : 0.2;
-            blurTransparencySlider.value = (s.blur && typeof s.blur.transparency === "number") ? s.blur.transparency : 0.45;
+            blurOpacitySlider.value = (s.blur && typeof s.blur.opacity === "number") ? s.blur.opacity : 95;
             autoAccentButton.checked = !!(s.accent && s.accent.mode === "auto");
             var targetName = s.palette || "";
             Qt.callLater(function () {
@@ -240,9 +238,9 @@ PlasmoidItem {
         // (that caused "ReferenceError: blurSlider is not defined").
         function blurChanged(enabled) {
             var intensity = blurSlider.value;
-            var transparency = blurTransparencySlider.value;
+            var opacity = blurOpacitySlider.value;
             root.runUi(["apply-blur", enabled ? "1" : "0", intensity.toFixed(2),
-                        transparency.toFixed(2), "kde-force"],
+                        opacity.toFixed(0), "kde"],
                        enabled ? "Enabling blur…" : "Disabling blur…",
                        function (ok) {
                            if (!ok) root.revertControl(blurSwitch, !enabled);
@@ -1263,11 +1261,38 @@ PlasmoidItem {
                                     }
                                 }
 
-                                // Hidden controls kept for state compatibility.
+                                // KDE default blur strength is fixed; opacity is user-controlled.
                                 QQC2.Slider { id: blurSlider; visible: false; from: 0; to: 1; value: 0.2 }
-                                QQC2.Slider { id: blurTransparencySlider; visible: false; from: 0; to: 1; value: 0.45 }
                                 QQC2.Label { id: blurIntensityLabel; visible: false; width: 0; height: 0 }
-                                QQC2.Label { id: blurTransparencyLabel; visible: false; width: 0; height: 0 }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    enabled: root.stateData.blur && root.stateData.blur.enabled
+                                    opacity: enabled ? 1.0 : 0.45
+                                    QQC2.Label {
+                                        id: blurOpacityLabel
+                                        text: "Opacity"
+                                        Layout.preferredWidth: page.sliderLabelWidth
+                                    }
+                                    QQC2.Slider {
+                                        id: blurOpacitySlider
+                                        Layout.fillWidth: true
+                                        from: 60; to: 100; stepSize: 1
+                                        enabled: !root.busy && root.stateData.blur && root.stateData.blur.enabled
+                                        onPressedChanged: {
+                                            if (!pressed && !root.busy && !root.syncing && blurSwitch.checked) {
+                                                page.blurChanged(true);
+                                            }
+                                        }
+                                    }
+                                    QQC2.Label {
+                                        text: Math.round(blurOpacitySlider.value) + "%"
+                                        Layout.preferredWidth: 38
+                                        horizontalAlignment: Text.AlignRight
+                                        opacity: 0.7
+                                    }
+                                }
                             }
                         }
 

@@ -35,18 +35,20 @@ esac
 # Out-of-box defaults. KDE mirrors the widget/QML defaults (scripts/kde_ui.py
 # and kde/plasmoid/contents/ui/main.qml): wallpaper mode follows the current
 # Plasma wallpaper with an automatic accent, Ir Black as manual palette,
-# 100% colour strength, and KWin blur enabled at 20% intensity / 45%
-# transparency. GNOME keeps the Breath Silverfox / red defaults.
+# 100% colour strength, KWin blur enabled with KDE defaults (15/5) and 95%
+# window opacity. GNOME keeps the Breath Silverfox / red defaults.
 if [[ $IS_KDE -eq 1 ]]; then
   _TD_DEFAULT_PALETTE="Ir Black"
   _TD_DEFAULT_TINT="1.0"
   _TD_DEFAULT_BLUR_INTENSITY="0.2"
   _TD_DEFAULT_BLUR_TRANSPARENCY="0.45"
+  _TD_DEFAULT_BLUR_OPACITY="95"
 else
   _TD_DEFAULT_PALETTE="Breath Silverfox"
   _TD_DEFAULT_TINT="0.5"
   _TD_DEFAULT_BLUR_INTENSITY="0.5"
   _TD_DEFAULT_BLUR_TRANSPARENCY="0.5"
+  _TD_DEFAULT_BLUR_OPACITY="95"
 fi
 
 # Informational flags (--help/--list-palettes/--check-deps) must not mutate
@@ -476,7 +478,7 @@ PY
   echo "  ./install.sh --no-install-user-theme skip auto-installing the User Themes extension"
   echo "  ./install.sh --blur|--no-blur        coloured blur over Blur my Shell (on/off)"
   echo "  ./install.sh --blur-intensity 0..1   blur strength (implies --blur; KDE default 0.2 when blur is on)"
-  echo "  ./install.sh --blur-transparency 0..1 how see-through blurred windows are (implies --blur; KDE default 0.45)"
+  echo "  ./install.sh --blur-opacity 60..100 window opacity percent (implies --blur; KDE default 95)"
   echo "  ./install.sh --with-extension        reinstall the Shell picker extension this run"
   echo "  ./install.sh --no-restore-skipped    do not restore unchecked components to their pre-theme state"
   echo "  ./install.sh --restart-apps          opt in to restarting Firefox/OpenCode after applying"
@@ -1333,6 +1335,7 @@ TINT=""
 BLUR=""
 BLUR_INTENSITY=""
 BLUR_TRANSPARENCY=""
+BLUR_OPACITY=""
 WITH_EXTENSION=1
 AUTO_INSTALL_USER_THEME=1
 RESTART_APPS=0
@@ -1359,7 +1362,7 @@ _clamp01() {
 while [[ $# -gt 0 ]]; do
   # Options taking a value must have one that is not another option.
   case "$1" in
-    --accent|--accent-hex|--name|--palette|--wallpaper|--tint|--blur-intensity|--blur-transparency)
+    --accent|--accent-hex|--name|--palette|--wallpaper|--tint|--blur-intensity|--blur-transparency|--blur-opacity)
       if [[ $# -lt 2 || "${2:-}" == --* ]]; then
         warn "option $1 requires a value"; exit 1
       fi ;;
@@ -1372,9 +1375,10 @@ while [[ $# -gt 0 ]]; do
     --wallpaper)    WALLPAPER="${2:-}"; shift 2 ;;
     --tint)         TINT="$(_clamp01 --tint "${2:-}")"; shift 2 ;;
     --blur)         BLUR=1; shift ;;
-    --no-blur)      BLUR=0; BLUR_INTENSITY=0; BLUR_TRANSPARENCY=0; shift ;;
+    --no-blur)      BLUR=0; BLUR_INTENSITY=0; BLUR_TRANSPARENCY=0; BLUR_OPACITY=""; shift ;;
     --blur-intensity) BLUR=1; BLUR_INTENSITY="$(_clamp01 --blur-intensity "${2:-}")"; shift 2 ;;
     --blur-transparency) BLUR=1; BLUR_TRANSPARENCY="$(_clamp01 --blur-transparency "${2:-}")"; shift 2 ;;
+    --blur-opacity) BLUR=1; BLUR_OPACITY="$2"; shift 2 ;;
     --with-extension) WITH_EXTENSION=1; shift ;;
     --no-extension)   WITH_EXTENSION=0; shift ;;
     --install-user-theme)    AUTO_INSTALL_USER_THEME=1; shift ;;
@@ -1500,6 +1504,8 @@ fi
   BLUR_INTENSITY="$THEMEDECK_BLUR_INTENSITY"
 [[ -z "$BLUR_TRANSPARENCY" && -n "${THEMEDECK_BLUR_TRANSPARENCY:-}" ]] && \
   BLUR_TRANSPARENCY="$THEMEDECK_BLUR_TRANSPARENCY"
+[[ -z "$BLUR_OPACITY" && -n "${THEMEDECK_BLUR_OPACITY:-}" ]] && \
+  BLUR_OPACITY="$THEMEDECK_BLUR_OPACITY"
 if [[ $IS_KDE -eq 0 && ( -z "$BLUR" || -z "$BLUR_INTENSITY" ) ]]; then
   # Read the stored values straight from dconf: schema-independent, so
   # this also works mid dev/apply cycle, when the uninstall step has
@@ -2260,7 +2266,16 @@ if [[ $IS_KDE -eq 1 ]]; then
       # KDE default blur parameters (BlurStrength=15, NoiseStrength=5).
       kwriteconfig6 --file kwinrc --group Effect-blur --key BlurStrength 15
       kwriteconfig6 --file kwinrc --group Effect-blur --key NoiseStrength 5
-      _kde_opacity=95
+      # Window opacity (60..100%); lower values make the KDE blur more visible.
+      _kde_opacity="${BLUR_OPACITY:-$_TD_DEFAULT_BLUR_OPACITY}"
+      if [[ ! "$_kde_opacity" =~ ^[0-9]+$ ]]; then
+        warn "invalid blur opacity '$_kde_opacity', using $_TD_DEFAULT_BLUR_OPACITY"
+        _kde_opacity="$_TD_DEFAULT_BLUR_OPACITY"
+      fi
+      if (( _kde_opacity < 60 || _kde_opacity > 100 )); then
+        warn "blur opacity $_kde_opacity clamped to 60..100"
+        (( _kde_opacity < 60 )) && _kde_opacity=60 || _kde_opacity=100
+      fi
       _kde_excluded_classes="$(kde_exclusion_classes)"
       _kde_excluded_regex="$(printf '%s\n' "$_kde_excluded_classes" \
         | sed -e 's/[][\\.^$*+?(){}|]/\\&/g' | paste -sd'|' -)"
@@ -2287,8 +2302,8 @@ if [[ $IS_KDE -eq 1 ]]; then
       kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactiverule 2
       kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactive "$_kde_opacity"
       kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactiverule 2
-      unset _kde_wmclass _kde_excluded_classes _kde_excluded_regex _kde_opacity _kde_order
-      log "ThemeDeck Blur enabled (KDE defaults 15/5, opacity 95%)"
+      unset _kde_wmclass _kde_excluded_classes _kde_excluded_regex _kde_opacity _kde_order BLUR_OPACITY
+      log "ThemeDeck Blur enabled (KDE defaults 15/5, opacity ${_kde_opacity}%)"
     else
       for _cand in themedeck_blur themedeck_blur_v2 themedeck_blur_v3; do
         kwriteconfig6 --file kwinrc --group Plugins --key "${_cand}Enabled" --type bool false

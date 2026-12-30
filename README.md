@@ -189,7 +189,8 @@ follows the colour scheme automatically. The `kde` component also sets the gener
 theme in `kdeglobals` and, when blur is requested, builds and enables
 `themedeck_blur` (`kde/kwin/effects/themedeck-blur/`, the KDE Plasma 6 blur
 effect with a forced full-window blur region) plus a `themedeck-translucency`
-window-opacity rule at 85% so the KDE blur is visible on applications as well
+window-opacity rule (95% by default, adjustable 60–100% via the widget's
+Opacity slider) so the KDE blur is visible on applications as well
 as on Plasma panels, menus and OSDs. Blur parameters are the KDE defaults
 (`Effect-blur`: `BlurStrength=15`, `NoiseStrength=5`); the widget exposes a
 single Blur on/off switch and can build/install the plugin when missing.
@@ -213,7 +214,7 @@ KDE out-of-box defaults: **Generate palette from wallpaper** is on and follows
 the current Plasma wallpaper, the accent is **Auto** (derived from the
 wallpaper/palette), the manual-palette fallback is `Ir Black`, wallpaper colour
 strength is 100% (`--tint 1.0`), KWin blur is enabled with KDE default strength
-15 / noise 5 and 85% window opacity, and all components are enabled. The widget, `scripts/kde_ui.py`, `install.sh`
+15 / noise 5 and 95% window opacity, and all components are enabled. The widget, `scripts/kde_ui.py`, `install.sh`
 and direct `scripts/render.py` runs use the same KDE defaults; GNOME keeps
 `Breath Silverfox` / red / 50% tint.
 
@@ -253,8 +254,8 @@ Window and ANSI, with a picker swatch and hex field per element, live preview,
 **Save** / **Save & apply**, and **Edit** / **×** on custom entries), accent
 preset swatches plus **Auto** (palette/wallpaper-derived) and
 custom `#RRGGBB`, **Generate palette from wallpaper** with a native image picker
-and colour-strength slider, **KWin blur** switch with intensity (blur
-strength) and transparency (how see-through blurred windows are) sliders,
+and colour-strength slider, **KWin blur** switch with an opacity slider (and a blur intensity
+slider on GNOME),
 **Apply theme to** switches (KDE Plasma, GTK, icons, Konsole, OpenCode,
 OpenCode Desktop, Firefox, Thunderbird, btop, VS Code, qBittorrent, Flatpak)
 that apply or restore only that component immediately, **Requirements** listing
