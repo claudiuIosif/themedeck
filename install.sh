@@ -218,7 +218,7 @@ kwin_reload() {
     # KConfig values until asked directly (this is what the effect config
     # dialogs call after saving). Without this, blur strength writes only
     # take effect after a KWin restart.
-    for _eff in themedeck_blur themedeck_blur_v3 themedeck_blur_v2 blur; do
+    for _eff in themedeck_blur $(themedeck_blur_installed_effects) blur; do
       gdbus call --session --dest org.kde.KWin --object-path /Effects \
         --method org.kde.kwin.Effects.reconfigureEffect "$_eff" >/dev/null 2>&1 || true
     done
@@ -226,7 +226,7 @@ kwin_reload() {
   elif command -v dbus-send >/dev/null 2>&1; then
     dbus-send --session --dest=org.kde.KWin /KWin \
       org.kde.KWin.reconfigure >/dev/null 2>&1 || true
-    for _eff in themedeck_blur themedeck_blur_v3 themedeck_blur_v2 blur; do
+    for _eff in themedeck_blur_v5 themedeck_blur_v4 themedeck_blur_v3 themedeck_blur_v2 themedeck_blur blur; do
       dbus-send --session --dest=org.kde.KWin /Effects \
         org.kde.kwin.Effects.reconfigureEffect "string:$_eff" >/dev/null 2>&1 || true
     done
@@ -246,21 +246,26 @@ kde_exclusion_classes() {
 # Small KWin script that forces fullscreen/maximized windows to 100% opacity.
 # KWin window rules cannot match this state reliably, so this keeps blur and
 # ThemeDeck translucency away from fullscreen/maximized content.
+# Installed ThemeDeck Blur effect ids, newest version first.
+themedeck_blur_installed_effects() {
+  local d
+  for d in /usr/lib64/qt6/plugins/kwin/effects/plugins /usr/lib/qt6/plugins/kwin/effects/plugins; do
+    [[ -d "$d" ]] || continue
+    find "$d" -maxdepth 1 -name 'themedeck_blur*.so' -printf '%f\n' 2>/dev/null | sed 's/\.so$//'
+  done | sort -u -Vr
+}
+
 themedeck_blur_plugin_install() {
-  # Build/install ThemeDeck Blur KWin effect from bundled source when missing.
-  local src="$ROOT/kde/kwin/effects/themedeck-blur"
-  local plugin="/usr/lib64/qt6/plugins/kwin/effects/plugins/themedeck_blur.so"
-  local plugin2="/usr/lib/qt6/plugins/kwin/effects/plugins/themedeck_blur.so"
-  [[ -d "$src" ]] || return 0
-  [[ -f "$plugin" || -f "$plugin2" ]] && return 0
+  # Build a fresh ThemeDeck Blur effect with a new plugin id when none exists.
+  local build="$HOME/.cache/themedeck/kwin-blur-build"
+  [[ -n "$(themedeck_blur_installed_effects)" ]] && return 0
   if ! command -v cmake >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1; then
     warn "ThemeDeck Blur plugin missing. Install KWin build deps then rerun install.sh."
     return 0
   fi
-  local build="$HOME/.cache/themedeck/kwin-blur-build"
-  mkdir -p "$build"
-  if cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr >/dev/null 2>&1      && cmake --build "$build" -j"$(nproc 2>/dev/null || echo 2)" >/dev/null 2>&1; then
-    warn "ThemeDeck Blur built. Run: sudo cmake --install $build"
+  local id
+  if id="$(bash "$ROOT/scripts/kde_blur_build.sh" 2>/dev/null)" && [[ -n "$id" ]]; then
+    warn "ThemeDeck Blur built as $id. Run: sudo cmake --install $build"
   else
     warn "ThemeDeck Blur build failed (missing KWin/Qt dev deps?)."
   fi
@@ -2244,16 +2249,10 @@ if [[ $IS_KDE -eq 1 ]]; then
       themedeck_blur_plugin_install
       kde_fullscreen_guard_install
       kwriteconfig6 --file kwinrc --group Plugins --key themedeck-fullscreenEnabled --type bool true
-      _kde_blur_effect=""
-      for _cand in themedeck_blur themedeck_blur_v3 themedeck_blur_v2; do
-        if [[ -f "/usr/lib64/qt6/plugins/kwin/effects/plugins/${_cand}.so" || -f "/usr/lib/qt6/plugins/kwin/effects/plugins/${_cand}.so" ]]; then
-          _kde_blur_effect="$_cand"
-          break
-        fi
-      done
+      _kde_blur_effect="$(themedeck_blur_installed_effects | head -1)"
       _kde_blur_plugin=0
       [[ -n "$_kde_blur_effect" ]] && _kde_blur_plugin=1
-      for _cand in themedeck_blur themedeck_blur_v2 themedeck_blur_v3; do
+      for _cand in themedeck_blur $(themedeck_blur_installed_effects); do
         [[ "$_cand" == "$_kde_blur_effect" ]] && continue
         kwriteconfig6 --file kwinrc --group Plugins --key "${_cand}Enabled" --type bool false
       done
@@ -2305,7 +2304,7 @@ if [[ $IS_KDE -eq 1 ]]; then
       log "ThemeDeck Blur enabled (KDE defaults 15/5, opacity ${_kde_opacity}%)"
       unset _kde_wmclass _kde_excluded_classes _kde_excluded_regex _kde_opacity _kde_order BLUR_OPACITY
     else
-      for _cand in themedeck_blur themedeck_blur_v2 themedeck_blur_v3; do
+      for _cand in themedeck_blur $(themedeck_blur_installed_effects); do
         kwriteconfig6 --file kwinrc --group Plugins --key "${_cand}Enabled" --type bool false
       done
       unset _cand
@@ -2321,7 +2320,7 @@ if [[ $IS_KDE -eq 1 ]]; then
     qdbus-qt6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect glass >/dev/null 2>&1 || true
     qdbus-qt6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect blur >/dev/null 2>&1 || true
     qdbus-qt6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect themedeck-forceblur >/dev/null 2>&1 || true
-    for _cand in themedeck_blur themedeck_blur_v2 themedeck_blur_v3; do
+    for _cand in themedeck_blur $(themedeck_blur_installed_effects); do
       if [[ "$BLUR" == 1 && "$_cand" == "${_kde_blur_effect:-}" ]]; then
         continue
       fi

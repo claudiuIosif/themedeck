@@ -27,10 +27,6 @@ struct BlurRenderData
     std::vector<std::unique_ptr<GLTexture>> textures;
     std::vector<std::unique_ptr<GLFramebuffer>> framebuffers;
 
-    /// Geometry cached by blur() so the ThemeDeck glass-like overlay can reuse it.
-    Rect backgroundRect;
-    Rect scaledBackgroundRect;
-    QList<RectF> effectiveShape;
 };
 
 struct BlurEffectData
@@ -95,7 +91,6 @@ private:
     bool shouldBlur(const EffectWindow *w, int mask, const WindowPaintData &data) const;
     void updateBlurRegion(EffectWindow *w);
     void blur(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const Region &deviceRegion, WindowPaintData &data);
-    void blurOverlay(const RenderViewport &viewport, EffectWindow *w, int mask, WindowPaintData &data);
     GLTexture *ensureNoiseTexture();
 
 private:

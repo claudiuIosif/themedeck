@@ -316,14 +316,24 @@ void BlurEffect::updateBlurRegion(EffectWindow *w)
     bool forced = false;
     {
         const bool maximized = w->window() && (w->window()->maximizeMode() == MaximizeMode::MaximizeFull);
-        if (!w->isDesktop() && !w->isFullScreen() && !maximized) {
+        const QSizeF frameSize = w->frameGeometry().size();
+        const bool validSize = frameSize.width() >= 1.0 && frameSize.height() >= 1.0;
+        const bool forceable = !w->isDesktop() && !w->isFullScreen() && !maximized
+            && !w->isLockScreen()
+            && !w->isMenu() && !w->isDropdownMenu()
+            && !w->isPopupWindow() && !w->isTooltip()
+            && !w->isNotification() && !w->isOnScreenDisplay()
+            && !w->isSplash() && !w->isUtility()
+            && validSize;
+        if (forceable) {
             content = std::nullopt;
-            frame = RegionF(QRectF(QPointF(0, 0), w->frameGeometry().size()));
+            frame = RegionF(QRectF(QPointF(0, 0), frameSize));
             forced = true;
-        } else {
+        } else if (maximized || w->isFullScreen()) {
             content = std::nullopt;
             frame = std::nullopt;
         }
+        // else: keep the blur region provided by the surface/decoration (stock behaviour)
     }
 
     if (content.has_value() || frame.has_value()) {
@@ -532,9 +542,6 @@ bool BlurEffect::drawWindow(const RenderTarget &renderTarget, const RenderViewpo
 
     // Draw the window over the blurred area
     const bool result = effects->drawWindow(renderTarget, viewport, w, mask, deviceRegion, data);
-    // ThemeDeck: composite a light KDE-blurred wash on top of regular windows so
-    // the blur reads like the Plasma start menu without fading window text.
-    blurOverlay(viewport, w, mask, data);
     return result;
 }
 
@@ -602,6 +609,15 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     const Rect scaledBackgroundRect = backgroundRect.scaled(viewport.scale()).rounded();
     const Rect deviceBackgroundRect = viewport.mapToDeviceCoordinates(backgroundRect).rounded();
     const auto opacity = w->opacity() * data.opacity();
+    // Skip fully transparent helper windows (e.g. Xwayland Video Bridge).
+    if (opacity <= 0.01f) {
+        return;
+    }
+    // Guard against degenerate sizes (can happen with forced blur on odd windows).
+    if (backgroundRect.width() < 1 || backgroundRect.height() < 1
+        || scaledBackgroundRect.width() < 1 || scaledBackgroundRect.height() < 1) {
+        return;
+    }
 
     // Get the effective shape that will be actually blurred. It's possible that all of it will be clipped.
     QList<RectF> effectiveShape;
@@ -625,10 +641,6 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         return;
     }
 
-    renderInfo.backgroundRect = backgroundRect;
-    renderInfo.scaledBackgroundRect = scaledBackgroundRect;
-    renderInfo.effectiveShape = effectiveShape;
-
     // Maybe reallocate offscreen render targets. Keep in mind that the first one contains
     // original background behind the window, it's not blurred.
     GLenum textureFormat = GL_RGBA8;
@@ -636,13 +648,29 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         textureFormat = renderTarget.texture()->internalFormat();
     }
 
-    if (renderInfo.framebuffers.size() != (m_iterationCount + 1) || renderInfo.textures[0]->size() != backgroundRect.size() || renderInfo.textures[0]->internalFormat() != textureFormat) {
+    // Cap iterations so downsampled textures never reach zero size.
+    size_t iterationCount = m_iterationCount;
+    while (iterationCount > 1) {
+        const QSize s = backgroundRect.size() / (1 << iterationCount);
+        if (s.width() >= 1 && s.height() >= 1) {
+            break;
+        }
+        iterationCount--;
+    }
+    if (iterationCount < 1) {
+        iterationCount = 1;
+    }
+
+    if (renderInfo.framebuffers.size() != (iterationCount + 1) || renderInfo.textures[0]->size() != backgroundRect.size() || renderInfo.textures[0]->internalFormat() != textureFormat) {
         renderInfo.framebuffers.clear();
         renderInfo.textures.clear();
 
         glClearColor(0, 0, 0, 0);
-        for (size_t i = 0; i <= m_iterationCount; ++i) {
-            auto texture = GLTexture::allocate(textureFormat, backgroundRect.size() / (1 << i));
+        for (size_t i = 0; i <= iterationCount; ++i) {
+            QSize texSize = backgroundRect.size() / (1 << i);
+            texSize.setWidth(std::max(1, texSize.width()));
+            texSize.setHeight(std::max(1, texSize.height()));
+            auto texture = GLTexture::allocate(textureFormat, texSize);
             if (!texture) {
                 qCWarning(KWIN_BLUR) << "Failed to allocate an offscreen texture";
                 return;
@@ -826,8 +854,7 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         ShaderManager::instance()->popShader();
     }
 
-    // ThemeDeck: keep the blurred background at full strength so it reads like
-    // the Plasma start menu even when the window has reduced opacity.
+    // ThemeDeck: full-strength blur so it's visible through translucent windows.
     const float modulation = 1.0f;
 
     if (const BorderRadius cornerRadius = w->window()->borderRadius(); !cornerRadius.isNull()) {
@@ -939,69 +966,6 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     vbo->unbindArrays();
 }
 
-void BlurEffect::blurOverlay(const RenderViewport &viewport, EffectWindow *w, int mask, WindowPaintData &data)
-{
-    auto it = m_windows.find(w);
-    if (it == m_windows.end() || !it->second.forced || !shouldBlur(w, mask, data)) {
-        return;
-    }
-    BlurRenderData &renderInfo = it->second.render[m_currentView];
-    if (renderInfo.framebuffers.size() < 2 || renderInfo.effectiveShape.isEmpty()) {
-        return;
-    }
-
-    const int vertexCount = renderInfo.effectiveShape.size() * 6;
-    GLVertexBuffer *vbo = GLVertexBuffer::streamingBuffer();
-    vbo->reset();
-    vbo->setAttribLayout(std::span(GLVertexBuffer::GLVertex2DLayout), sizeof(GLVertex2D));
-    auto mapped = vbo->map<GLVertex2D>(6 + vertexCount);
-    if (!mapped) {
-        qCWarning(KWIN_BLUR) << "Failed to map vertex buffer for blur overlay";
-        return;
-    }
-    auto map = *mapped;
-    size_t vboIndex = 0;
-    for (const RectF &rect : renderInfo.effectiveShape) {
-        const float x0 = rect.left();
-        const float y0 = rect.top();
-        const float x1 = rect.right();
-        const float y1 = rect.bottom();
-        const float u0 = x0 / renderInfo.scaledBackgroundRect.width();
-        const float v0 = 1.0f - y0 / renderInfo.scaledBackgroundRect.height();
-        const float u1 = x1 / renderInfo.scaledBackgroundRect.width();
-        const float v1 = 1.0f - y1 / renderInfo.scaledBackgroundRect.height();
-        map[vboIndex++] = GLVertex2D{.position = QVector2D(x0, y0), .texcoord = QVector2D(u0, v0)};
-        map[vboIndex++] = GLVertex2D{.position = QVector2D(x1, y1), .texcoord = QVector2D(u1, v1)};
-        map[vboIndex++] = GLVertex2D{.position = QVector2D(x0, y1), .texcoord = QVector2D(u0, v1)};
-        map[vboIndex++] = GLVertex2D{.position = QVector2D(x0, y0), .texcoord = QVector2D(u0, v0)};
-        map[vboIndex++] = GLVertex2D{.position = QVector2D(x1, y0), .texcoord = QVector2D(u1, v0)};
-        map[vboIndex++] = GLVertex2D{.position = QVector2D(x1, y1), .texcoord = QVector2D(u1, v1)};
-    }
-    vbo->unmap();
-
-    ShaderManager::instance()->pushShader(m_onscreenPass.shader.get());
-    QMatrix4x4 projectionMatrix = viewport.projectionMatrix();
-    projectionMatrix.translate(renderInfo.scaledBackgroundRect.x(), renderInfo.scaledBackgroundRect.y());
-    const auto &read = renderInfo.framebuffers[1];
-    const QVector2D halfpixel(0.5 / read->colorAttachment()->width(),
-                              0.5 / read->colorAttachment()->height());
-    m_onscreenPass.shader->setUniform(m_onscreenPass.mvpMatrixLocation, projectionMatrix);
-    m_onscreenPass.shader->setUniform(m_onscreenPass.colorMatrixLocation, m_colorMatrix);
-    m_onscreenPass.shader->setUniform(m_onscreenPass.halfpixelLocation, halfpixel);
-    m_onscreenPass.shader->setUniform(m_onscreenPass.offsetLocation, float(m_offset));
-    read->colorAttachment()->bind();
-
-    // ThemeDeck: light blurred wash over the window (like Breeze's translucent
-    // start-menu background) while keeping window text opaque and readable.
-    glEnable(GL_BLEND);
-    glBlendColor(0, 0, 0, 0.16f);
-    glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
-    vbo->draw(GL_TRIANGLES, 6, vertexCount);
-    glDisable(GL_BLEND);
-
-    ShaderManager::instance()->popShader();
-    vbo->unbindArrays();
-}
 
 bool BlurEffect::isActive() const
 {

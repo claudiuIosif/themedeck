@@ -458,20 +458,29 @@ def _accent_from_installed(installed):
     return dict(DEFAULT_ACCENT)
 
 
+def _blur_plugin_variants():
+    """Installed ThemeDeck Blur effect ids, newest version first."""
+    found = set()
+    for base in ("/usr/lib64/qt6/plugins/kwin/effects/plugins",
+                 "/usr/lib/qt6/plugins/kwin/effects/plugins"):
+        try:
+            for name in os.listdir(base):
+                if name.startswith("themedeck_blur") and name.endswith(".so"):
+                    found.add(name[:-3])
+        except OSError:
+            pass
+    return sorted(found, key=lambda n: (int(n.rsplit("_v", 1)[1]) if "_v" in n and n.rsplit("_v", 1)[1].isdigit() else 0, n), reverse=True)
+
+
 def _blur_plugin_installed():
-    for name in ("themedeck_blur", "themedeck_blur_v3", "themedeck_blur_v2"):
-        for base in ("/usr/lib64/qt6/plugins/kwin/effects/plugins",
-                     "/usr/lib/qt6/plugins/kwin/effects/plugins"):
-            if os.path.isfile(os.path.join(base, name + ".so")):
-                return True
-    return False
+    return bool(_blur_plugin_variants())
 
 
 def _default_blur():
     # ThemeDeck Blur replaces stock KWin blur; check its enabled keys first
     # and fall back to stock blur only on installs predating the plugin.
-    enabled_keys = ("themedeck_blurEnabled", "themedeck_blur_v3Enabled",
-                    "themedeck_blur_v2Enabled", "blurEnabled")
+    enabled_keys = [name + "Enabled" for name in _blur_plugin_variants()]
+    enabled_keys += ["themedeck_blurEnabled", "blurEnabled"]
     enabled = any(_kread("kwinrc", "Plugins", key).strip().lower() not in ("", "false")
                   for key in enabled_keys)
     strength = _kread("kwinrc", "Effect-blur", "BlurStrength")
@@ -1103,21 +1112,16 @@ def cmd_apply_blur(enabled, intensity="", opacity="", engine=""):
 
 def cmd_install_blur_plugin():
     src = os.path.join(ROOT, "kde", "kwin", "effects", "themedeck-blur")
-    if not os.path.isdir(src):
+    helper = os.path.join(ROOT, "scripts", "kde_blur_build.sh")
+    if not os.path.isdir(src) or not os.path.isfile(helper):
         return {"ok": False, "output": "ThemeDeck blur source not found."}
     if _blur_plugin_installed():
         return {"ok": True, "output": "Blur plugin is already installed."}
     build = os.path.join(os.path.expanduser("~"), ".cache", "themedeck", "kwin-blur-build")
-    os.makedirs(build, exist_ok=True)
-    p = subprocess.run(
-        ["cmake", "-S", src, "-B", build, "-G", "Ninja",
-         "-DCMAKE_BUILD_TYPE=Release"], capture_output=True, text=True)
-    if p.returncode != 0:
-        return {"ok": False, "output": "Build configure failed. Install KWin/Qt dev packages."}
-    p = subprocess.run(["cmake", "--build", build, "-j4"],
-                       capture_output=True, text=True)
+    p = subprocess.run(["bash", helper], capture_output=True, text=True)
     if p.returncode != 0:
         return {"ok": False, "output": "Build failed. Install KWin/Qt dev packages."}
+    plugin_id = p.stdout.strip()
     for cmd in (["pkexec", "cmake", "--install", build],
                 ["kdesu", "-c", "cmake --install " + shlex.quote(build)]):
         if shutil.which(cmd[0]):

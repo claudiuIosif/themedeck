@@ -50,8 +50,11 @@ set(blur_SOURCES
 
 kconfig_add_kcfg_files(blur_SOURCES blurconfig.kcfgc)
 
-kcoreaddons_add_plugin(themedeck_blur SOURCES ${blur_SOURCES} INSTALL_NAMESPACE "kwin/effects/plugins")
-target_link_libraries(themedeck_blur PRIVATE
+# KWin caches a loaded .so by its plugin id; a fresh id per build
+# avoids stale plugins without logging out.
+set(THEMEDECK_BLUR_ID "themedeck_blur" CACHE STRING "KWin effect plugin id")
+kcoreaddons_add_plugin(${THEMEDECK_BLUR_ID} SOURCES ${blur_SOURCES} INSTALL_NAMESPACE "kwin/effects/plugins")
+target_link_libraries(${THEMEDECK_BLUR_ID} PRIVATE
     KWin::kwin
     KF6::ConfigCore
     KF6::ConfigGui
