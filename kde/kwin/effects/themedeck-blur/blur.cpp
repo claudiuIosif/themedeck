@@ -815,7 +815,9 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         ShaderManager::instance()->popShader();
     }
 
-    const float modulation = opacity * opacity;
+    // ThemeDeck: keep the blurred background at full strength so it reads like
+    // the Plasma start menu even when the window has reduced opacity.
+    const float modulation = 1.0f;
 
     if (const BorderRadius cornerRadius = w->window()->borderRadius(); !cornerRadius.isNull()) {
         ShaderManager::instance()->pushShader(m_roundedOnscreenPass.shader.get());
