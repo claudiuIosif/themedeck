@@ -189,7 +189,7 @@ follows the colour scheme automatically. The `kde` component also sets the gener
 theme in `kdeglobals` and, when blur is requested, builds and enables
 `themedeck_blur` (`kde/kwin/effects/themedeck-blur/`, the KDE Plasma 6 blur
 effect with a forced full-window blur region) plus a `themedeck-translucency`
-window-opacity rule (85% by default, adjustable 60–100% via the widget's
+window-opacity rule (95% by default, adjustable 60–100% via the widget's
 Opacity slider) so the KDE blur is visible on applications as well
 as on Plasma panels, menus and OSDs. Blur parameters are the KDE defaults
 (`Effect-blur`: `BlurStrength=15`, `NoiseStrength=5`); the widget exposes a
@@ -214,7 +214,7 @@ KDE out-of-box defaults: **Generate palette from wallpaper** is on and follows
 the current Plasma wallpaper, the accent is **Auto** (derived from the
 wallpaper/palette), the manual-palette fallback is `Ir Black`, wallpaper colour
 strength is 100% (`--tint 1.0`), KWin blur is enabled with KDE default strength
-15 / noise 5 and 85% window opacity, and all components are enabled. The widget, `scripts/kde_ui.py`, `install.sh`
+15 / noise 5 and 95% window opacity, and all components are enabled. The widget, `scripts/kde_ui.py`, `install.sh`
 and direct `scripts/render.py` runs use the same KDE defaults; GNOME keeps
 `Breath Silverfox` / red / 50% tint.
 

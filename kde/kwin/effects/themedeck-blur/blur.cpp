@@ -313,11 +313,13 @@ void BlurEffect::updateBlurRegion(EffectWindow *w)
 
     // ThemeDeck: force a full-window blur region on normal windows, and no
     // blur region at all on desktop, fullscreen or maximized windows.
+    bool forced = false;
     {
         const bool maximized = w->window() && (w->window()->maximizeMode() == MaximizeMode::MaximizeFull);
         if (!w->isDesktop() && !w->isFullScreen() && !maximized) {
             content = std::nullopt;
             frame = RegionF(QRectF(QPointF(0, 0), w->frameGeometry().size()));
+            forced = true;
         } else {
             content = std::nullopt;
             frame = std::nullopt;
@@ -328,6 +330,7 @@ void BlurEffect::updateBlurRegion(EffectWindow *w)
         BlurEffectData &data = m_windows[w];
         data.content = content;
         data.frame = frame;
+        data.forced = forced;
         if (!data.blurItem) {
             data.blurItem = std::make_unique<BackgroundEffectItem>(w->windowItem());
         }
@@ -528,7 +531,11 @@ bool BlurEffect::drawWindow(const RenderTarget &renderTarget, const RenderViewpo
     blur(renderTarget, viewport, w, mask, deviceRegion, data);
 
     // Draw the window over the blurred area
-    return effects->drawWindow(renderTarget, viewport, w, mask, deviceRegion, data);
+    const bool result = effects->drawWindow(renderTarget, viewport, w, mask, deviceRegion, data);
+    // ThemeDeck: composite a light KDE-blurred wash on top of regular windows so
+    // the blur reads like the Plasma start menu without fading window text.
+    blurOverlay(viewport, w, mask, data);
+    return result;
 }
 
 GLTexture *BlurEffect::ensureNoiseTexture()
@@ -617,6 +624,10 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     if (effectiveShape.isEmpty()) {
         return;
     }
+
+    renderInfo.backgroundRect = backgroundRect;
+    renderInfo.scaledBackgroundRect = scaledBackgroundRect;
+    renderInfo.effectiveShape = effectiveShape;
 
     // Maybe reallocate offscreen render targets. Keep in mind that the first one contains
     // original background behind the window, it's not blurred.
@@ -925,6 +936,70 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         glDisable(GL_BLEND);
     }
 
+    vbo->unbindArrays();
+}
+
+void BlurEffect::blurOverlay(const RenderViewport &viewport, EffectWindow *w, int mask, WindowPaintData &data)
+{
+    auto it = m_windows.find(w);
+    if (it == m_windows.end() || !it->second.forced || !shouldBlur(w, mask, data)) {
+        return;
+    }
+    BlurRenderData &renderInfo = it->second.render[m_currentView];
+    if (renderInfo.framebuffers.size() < 2 || renderInfo.effectiveShape.isEmpty()) {
+        return;
+    }
+
+    const int vertexCount = renderInfo.effectiveShape.size() * 6;
+    GLVertexBuffer *vbo = GLVertexBuffer::streamingBuffer();
+    vbo->reset();
+    vbo->setAttribLayout(std::span(GLVertexBuffer::GLVertex2DLayout), sizeof(GLVertex2D));
+    auto mapped = vbo->map<GLVertex2D>(6 + vertexCount);
+    if (!mapped) {
+        qCWarning(KWIN_BLUR) << "Failed to map vertex buffer for blur overlay";
+        return;
+    }
+    auto map = *mapped;
+    size_t vboIndex = 0;
+    for (const RectF &rect : renderInfo.effectiveShape) {
+        const float x0 = rect.left();
+        const float y0 = rect.top();
+        const float x1 = rect.right();
+        const float y1 = rect.bottom();
+        const float u0 = x0 / renderInfo.scaledBackgroundRect.width();
+        const float v0 = 1.0f - y0 / renderInfo.scaledBackgroundRect.height();
+        const float u1 = x1 / renderInfo.scaledBackgroundRect.width();
+        const float v1 = 1.0f - y1 / renderInfo.scaledBackgroundRect.height();
+        map[vboIndex++] = GLVertex2D{.position = QVector2D(x0, y0), .texcoord = QVector2D(u0, v0)};
+        map[vboIndex++] = GLVertex2D{.position = QVector2D(x1, y1), .texcoord = QVector2D(u1, v1)};
+        map[vboIndex++] = GLVertex2D{.position = QVector2D(x0, y1), .texcoord = QVector2D(u0, v1)};
+        map[vboIndex++] = GLVertex2D{.position = QVector2D(x0, y0), .texcoord = QVector2D(u0, v0)};
+        map[vboIndex++] = GLVertex2D{.position = QVector2D(x1, y0), .texcoord = QVector2D(u1, v0)};
+        map[vboIndex++] = GLVertex2D{.position = QVector2D(x1, y1), .texcoord = QVector2D(u1, v1)};
+    }
+    vbo->unmap();
+
+    ShaderManager::instance()->pushShader(m_onscreenPass.shader.get());
+    QMatrix4x4 projectionMatrix = viewport.projectionMatrix();
+    projectionMatrix.translate(renderInfo.scaledBackgroundRect.x(), renderInfo.scaledBackgroundRect.y());
+    const auto &read = renderInfo.framebuffers[1];
+    const QVector2D halfpixel(0.5 / read->colorAttachment()->width(),
+                              0.5 / read->colorAttachment()->height());
+    m_onscreenPass.shader->setUniform(m_onscreenPass.mvpMatrixLocation, projectionMatrix);
+    m_onscreenPass.shader->setUniform(m_onscreenPass.colorMatrixLocation, m_colorMatrix);
+    m_onscreenPass.shader->setUniform(m_onscreenPass.halfpixelLocation, halfpixel);
+    m_onscreenPass.shader->setUniform(m_onscreenPass.offsetLocation, float(m_offset));
+    read->colorAttachment()->bind();
+
+    // ThemeDeck: light blurred wash over the window (like Breeze's translucent
+    // start-menu background) while keeping window text opaque and readable.
+    glEnable(GL_BLEND);
+    glBlendColor(0, 0, 0, 0.16f);
+    glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+    vbo->draw(GL_TRIANGLES, 6, vertexCount);
+    glDisable(GL_BLEND);
+
+    ShaderManager::instance()->popShader();
     vbo->unbindArrays();
 }
 

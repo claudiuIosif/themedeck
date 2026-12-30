@@ -42,13 +42,13 @@ if [[ $IS_KDE -eq 1 ]]; then
   _TD_DEFAULT_TINT="1.0"
   _TD_DEFAULT_BLUR_INTENSITY="0.2"
   _TD_DEFAULT_BLUR_TRANSPARENCY="0.45"
-  _TD_DEFAULT_BLUR_OPACITY="85"
+  _TD_DEFAULT_BLUR_OPACITY="95"
 else
   _TD_DEFAULT_PALETTE="Breath Silverfox"
   _TD_DEFAULT_TINT="0.5"
   _TD_DEFAULT_BLUR_INTENSITY="0.5"
   _TD_DEFAULT_BLUR_TRANSPARENCY="0.5"
-  _TD_DEFAULT_BLUR_OPACITY="85"
+  _TD_DEFAULT_BLUR_OPACITY="95"
 fi
 
 # Informational flags (--help/--list-palettes/--check-deps) must not mutate
