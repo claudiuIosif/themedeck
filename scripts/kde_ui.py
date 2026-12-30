@@ -65,7 +65,7 @@ LOCK_PATH = os.path.join(STATE, "kde-ui.lock")
 DEFAULT_PALETTE = "Ir Black"
 DEFAULT_ACCENT = {"mode": "auto", "value": ""}
 # KDE blur defaults (Strength 15/5, 95% opacity).
-DEFAULT_BLUR = {"enabled": True, "intensity": 0.2, "opacity": 95,
+DEFAULT_BLUR = {"enabled": True, "intensity": 0.2, "opacity": 85,
                 "engine": "kde"}
 DEFAULT_WALLPAPER = {"enabled": True, "path": "", "tint": 1.0, "custom": False}
 

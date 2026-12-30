@@ -217,7 +217,7 @@ PlasmoidItem {
             blurSwitch.checked = !!(s.blur && s.blur.enabled);
             tintSlider.value = (s.wallpaper && typeof s.wallpaper.tint === "number") ? s.wallpaper.tint : 1.0;
             blurSlider.value = (s.blur && typeof s.blur.intensity === "number") ? s.blur.intensity : 0.2;
-            blurOpacitySlider.value = (s.blur && typeof s.blur.opacity === "number") ? s.blur.opacity : 95;
+            blurOpacitySlider.value = (s.blur && typeof s.blur.opacity === "number") ? s.blur.opacity : 85;
             autoAccentButton.checked = !!(s.accent && s.accent.mode === "auto");
             var targetName = s.palette || "";
             Qt.callLater(function () {
