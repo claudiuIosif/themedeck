@@ -19,10 +19,28 @@ find_package(KWin REQUIRED COMPONENTS kwineffects)
 find_package(KDecoration3 REQUIRED)
 find_package(XCB COMPONENTS XCB)
 
-# Install into KWin's actual Qt6 plugin path on this system.
-set(KDE_INSTALL_PLUGINDIR "/usr/lib64/qt6/plugins" CACHE PATH "Qt plugin install dir" FORCE)
+# KWin loads effects from Qt's plugin directory (e.g. /usr/lib64/qt6/plugins
+# on Fedora), which differs from KDE_INSTALL_PLUGINDIR's default on some distros.
+set(THEMEDECK_KWIN_PLUGIN_DIR "" CACHE PATH "Qt plugin dir used by KWin effects")
+if(NOT THEMEDECK_KWIN_PLUGIN_DIR)
+    find_program(QMAKE6_EXECUTABLE NAMES qmake6 qmake-qt6)
+    if(QMAKE6_EXECUTABLE)
+        execute_process(COMMAND "${QMAKE6_EXECUTABLE}" -query QT_INSTALL_PLUGINS
+                        OUTPUT_VARIABLE _td_qt_plugins
+                        OUTPUT_STRIP_TRAILING_WHITESPACE
+                        ERROR_QUIET)
+    endif()
+    if(NOT _td_qt_plugins)
+        set(_td_qt_plugins "/usr/lib64/qt6/plugins")
+    endif()
+    set(THEMEDECK_KWIN_PLUGIN_DIR "${_td_qt_plugins}" CACHE PATH "Qt plugin dir used by KWin effects" FORCE)
+endif()
+# Override KDEInstallDirs' default (kcoreaddons_add_plugin reads this variable).
+set(KDE_INSTALL_PLUGINDIR "${THEMEDECK_KWIN_PLUGIN_DIR}")
 
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/metadata.json
+               ${CMAKE_CURRENT_BINARY_DIR}/metadata.json.stripped COPYONLY)
 
 set(blur_SOURCES
     blur.cpp

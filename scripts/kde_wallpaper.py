@@ -26,7 +26,9 @@ def _data_dirs():
     dirs = []
     xdg = os.environ.get("XDG_DATA_HOME")
     dirs.append(xdg or os.path.join(os.path.expanduser("~"), ".local", "share"))
-    dirs.append(os.path.join(os.path.expanduser("~"), ".local", "share"))
+    local = os.path.join(os.path.expanduser("~"), ".local", "share")
+    if local not in dirs:
+        dirs.append(local)
     for part in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":"):
         if part and part not in dirs:
             dirs.append(part)

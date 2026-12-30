@@ -1,10 +1,10 @@
 /*
     ThemeDeck fullscreen/maximized guard.
 
-    KWin window rules cannot match fullscreen or maximized state, and Glass
-    does not skip them itself. Force fullscreen or fully-maximized windows to
-    100% opacity so ThemeDeck's translucency rule (and blur behind it) never
-    shows on fullscreen/maximized content. The previous opacity is saved and
+    KWin window rules cannot match fullscreen or maximized state. Force
+    fullscreen or fully-maximized windows to 100% opacity so ThemeDeck's
+    translucency rule (and blur behind it) never shows on fullscreen or
+    maximized content. The previous opacity is saved and
     restored when the window returns to a normal (non-fullscreen, non-
     maximized) state; an opacity change applied by a KWin rule while the
     window is opaque-forced becomes the new restore value.

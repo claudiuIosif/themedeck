@@ -1010,8 +1010,13 @@ export default class ThemeDeckExtension extends Extension {
                     if (accentFromWallpaper(this._prefs)) {
                         this._suppressAccentFwApply = true;
                         prefSetBool(this._prefs, 'accent-from-wallpaper', false);
-                        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+                        if (this._suppressAccentFwTimer) {
+                            GLib.source_remove(this._suppressAccentFwTimer);
+                            this._suppressAccentFwTimer = 0;
+                        }
+                        this._suppressAccentFwTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
                             this._suppressAccentFwApply = false;
+                            this._suppressAccentFwTimer = 0;
                             return GLib.SOURCE_REMOVE;
                         });
                     }
@@ -1028,8 +1033,13 @@ export default class ThemeDeckExtension extends Extension {
                 if (accentFromWallpaper(this._prefs)) {
                     this._suppressAccentFwApply = true;
                     prefSetBool(this._prefs, 'accent-from-wallpaper', false);
-                    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+                    if (this._suppressAccentFwTimer) {
+                        GLib.source_remove(this._suppressAccentFwTimer);
+                        this._suppressAccentFwTimer = 0;
+                    }
+                    this._suppressAccentFwTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
                         this._suppressAccentFwApply = false;
+                        this._suppressAccentFwTimer = 0;
                         return GLib.SOURCE_REMOVE;
                     });
                 }
@@ -1053,6 +1063,7 @@ export default class ThemeDeckExtension extends Extension {
         this._pendingRequest = null;
         this._themeColorsDirty = false;
         this._lastBakedBlur = null;
+        this._suppressAccentFwTimer = 0;
         this._styleChangedId = this._accentSettings.connect(
             'changed::color-scheme', () => {
                 if (!this._current.terminal)
@@ -1479,6 +1490,10 @@ export default class ThemeDeckExtension extends Extension {
         if (this._tintTimer) {
             GLib.source_remove(this._tintTimer);
             this._tintTimer = 0;
+        }
+        if (this._suppressAccentFwTimer) {
+            GLib.source_remove(this._suppressAccentFwTimer);
+            this._suppressAccentFwTimer = 0;
         }
         // The switch is a child of the indicator's menu, which was destroyed
         // above. Calling destroy() here on the already-disposed GObject throws

@@ -75,7 +75,7 @@ done
 if [[ -z "$ONLY" && $_onlyBad -eq 1 ]]; then
   ONLY="__none__"
 fi
-unset _onlyKey _onlyBad
+unset _onlyBad
 
 # A full uninstall (no --only, state dropped) removes the theme from the
 # session; ask once instead of doing it silently.
@@ -94,11 +94,16 @@ ICON="Papirus-ThemeDeck"
 BTOP_NAME="themedeck"
 OC_NAME="themedeck"
 APPLY="all"
+PLATFORM=""
+# Platform recorded by install.sh ("kde" on Plasma); older installs lack it.
 if [[ -f "$INSTALLED" ]]; then
   mapfile -t CURRENT < <(python3 - "$INSTALLED" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1]))
-for key in ("theme", "icon", "btop", "opencode", "apply"):
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    d = {}
+for key in ("theme", "icon", "btop", "opencode", "apply", "platform"):
     print(d.get(key, ""))
 PY
   )
@@ -111,18 +116,7 @@ PY
     [[ -n "${CURRENT[3]}" ]] && OC_NAME="${CURRENT[3]}"
   }
   [[ ${#CURRENT[@]} -ge 5 ]] && APPLY="${CURRENT[4]}"
-fi
-# Platform recorded by install.sh ("kde" on Plasma); older installs lack it.
-PLATFORM=""
-if [[ -f "$INSTALLED" ]]; then
-  PLATFORM="$(python3 - "$INSTALLED" <<'PY' 2>/dev/null || true
-import json, sys
-try:
-    print(json.load(open(sys.argv[1])).get("platform", ""))
-except Exception:
-    pass
-PY
-)"
+  [[ ${#CURRENT[@]} -ge 6 ]] && PLATFORM="${CURRENT[5]}"
 fi
 IS_KDE_UN=0
 if [[ "$PLATFORM" == kde ]]; then

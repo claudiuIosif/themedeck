@@ -14,8 +14,14 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import render
-from color_utils import adjust as _adjust, contrast as _contrast, parse_hex
+from color_utils import (
+    adjust as _adjust,
+    contrast as _contrast,
+    luminance,
+    mix,
+    parse_hex,
+    to_hex,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PALETTES = os.path.join(ROOT, "palettes")
@@ -80,17 +86,17 @@ def write_palette(path, sections, order, comment):
 
 
 def is_light(bg):
-    return render.luminance(render.parse_hex(bg)) > 0.5
+    return luminance(parse_hex(bg)) > 0.5
 
 
 def dark_from_light(data):
     """Derive a dark face from a light palette, keeping its hue."""
-    light_bg = render.parse_hex(data["Background"])
-    bg = render.to_hex(render.mix(light_bg, (0, 0, 0), 0.90))
+    light_bg = parse_hex(data["Background"])
+    bg = to_hex(mix(light_bg, (0, 0, 0), 0.90))
     out = series(data, bg, 3.0)
     out["Background"] = bg
     out["CursorBackground"] = bg
-    out["TitlebarBackground"] = render.to_hex(render.mix(light_bg, (0, 0, 0), 0.85))
+    out["TitlebarBackground"] = to_hex(mix(light_bg, (0, 0, 0), 0.85))
     out["Foreground"] = adjust(data["Foreground"], bg, 4.6)
     out["Cursor"] = out["Foreground"]
     return out
@@ -99,7 +105,7 @@ def dark_from_light(data):
 def light_from_dark(data):
     """Derive a light face from a dark palette with a subtle hue tint for
     readability and a consistent look across terminal and shell."""
-    dark_bg = render.parse_hex(data["Background"])
+    dark_bg = parse_hex(data["Background"])
     r, g, b = [v / 255.0 for v in dark_bg]
     h, l, s = colorsys.rgb_to_hls(r, g, b)
     # Light background with a visible tint of the palette hue.
@@ -108,7 +114,7 @@ def light_from_dark(data):
     else:
         sat = 0.0
     nr, ng, nb = colorsys.hls_to_rgb(h, 0.925, sat)
-    bg = render.to_hex((int(nr * 255), int(ng * 255), int(nb * 255)))
+    bg = to_hex((int(nr * 255), int(ng * 255), int(nb * 255)))
     out = dict(data)
     for key in COLOR_KEYS:
         if key in out and key not in ("Background", "Color0", "CursorBackground",
@@ -118,7 +124,7 @@ def light_from_dark(data):
     out["Color0"] = bg
     out["CursorBackground"] = bg
     tnr, tng, tnb = colorsys.hls_to_rgb(h, 0.955, sat * 0.6)
-    out["TitlebarBackground"] = render.to_hex((int(tnr * 255), int(tng * 255), int(tnb * 255)))
+    out["TitlebarBackground"] = to_hex((int(tnr * 255), int(tng * 255), int(tnb * 255)))
     out["Foreground"] = adjust(data["Foreground"], bg, 4.6)
     out["Cursor"] = out["Foreground"]
     return out
@@ -141,20 +147,21 @@ def main():
             changed = False
             # Fix contrast on both faces.
             for face, target in (("Dark", 4.5), ("Light", 4.5)):
-                d = sections[face]
-                bg, fg = d.get("Background"), d.get("Foreground")
-                if bg and fg and contrast(fg, bg) < target:
-                    sections[face]["Foreground"] = adjust(fg, bg, target)
+                face_data = sections[face]
+                face_bg = face_data.get("Background")
+                face_fg = face_data.get("Foreground")
+                if face_bg and face_fg and contrast(face_fg, face_bg) < target:
+                    sections[face]["Foreground"] = adjust(face_fg, face_bg, target)
                     changed = True
                 # ANSI slots should be at least distinguishable on bg.
                 for i in range(16):
                     k = "Color%d" % i
-                    v = d.get(k)
-                    if k == "Color0" or not v or not bg:
+                    v = face_data.get(k)
+                    if k == "Color0" or not v or not face_bg:
                         continue
                     target_c = 4.5 if i in (7, 15) else 3.0
-                    if contrast(v, bg) < target_c:
-                        sections[face][k] = adjust(v, bg, target_c)
+                    if contrast(v, face_bg) < target_c:
+                        sections[face][k] = adjust(v, face_bg, target_c)
                         changed = True
             if changed:
                 write_palette(path, sections, order, comment)

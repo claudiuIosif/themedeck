@@ -311,14 +311,16 @@ void BlurEffect::updateBlurRegion(EffectWindow *w)
         frame = decorationBlurRegion(w);
     }
 
-    // ThemeDeck: force blur region everywhere (except desktop/fullscreen).
+    // ThemeDeck: force a full-window blur region on normal windows, and no
+    // blur region at all on desktop, fullscreen or maximized windows.
     {
         const bool maximized = w->window() && (w->window()->maximizeMode() == MaximizeMode::MaximizeFull);
         if (!w->isDesktop() && !w->isFullScreen() && !maximized) {
             content = std::nullopt;
             frame = RegionF(QRectF(QPointF(0, 0), w->frameGeometry().size()));
         } else {
-            // keep original regions; fullscreen/maximized should not be blurred
+            content = std::nullopt;
+            frame = std::nullopt;
         }
     }
 

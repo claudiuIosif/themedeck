@@ -64,7 +64,7 @@ LOCK_PATH = os.path.join(STATE, "kde-ui.lock")
 # 20% intensity / 45% transparency.
 DEFAULT_PALETTE = "Ir Black"
 DEFAULT_ACCENT = {"mode": "auto", "value": ""}
-# Stock KDE blur.
+# KDE blur defaults (Strength 15/5, 85% opacity).
 DEFAULT_BLUR = {"enabled": True, "intensity": 0.2, "transparency": 0.45,
                 "engine": "kde"}
 DEFAULT_WALLPAPER = {"enabled": True, "path": "", "tint": 1.0, "custom": False}
@@ -459,18 +459,23 @@ def _accent_from_installed(installed):
 
 
 def _blur_plugin_installed():
-    for p in ("/usr/lib64/qt6/plugins/kwin/effects/plugins/themedeck_blur.so",
-              "/usr/lib/qt6/plugins/kwin/effects/plugins/themedeck_blur.so"):
-        if os.path.isfile(p):
-            return True
+    for name in ("themedeck_blur", "themedeck_blur_v3", "themedeck_blur_v2"):
+        for base in ("/usr/lib64/qt6/plugins/kwin/effects/plugins",
+                     "/usr/lib/qt6/plugins/kwin/effects/plugins"):
+            if os.path.isfile(os.path.join(base, name + ".so")):
+                return True
     return False
 
 
 def _default_blur():
-    raw = _kread("kwinrc", "Plugins", "blurEnabled").strip().lower()
-    enabled = raw != "false"
+    # ThemeDeck Blur replaces both stock blur and Glass; check its enabled key
+    # first and fall back to stock blur only on installs predating the plugin.
+    enabled_keys = ("themedeck_blurEnabled", "themedeck_blur_v3Enabled",
+                    "themedeck_blur_v2Enabled", "blurEnabled")
+    enabled = any(_kread("kwinrc", "Plugins", key).strip().lower() not in ("", "false")
+                  for key in enabled_keys)
     strength = _kread("kwinrc", "Effect-blur", "BlurStrength")
-    span = 9.0   # stock KWin blurStrength is 1..10
+    span = 14.0   # KDE BlurStrength is 1..15
     try:
         intensity = max(0.0, min(1.0, (float(strength) - 1.0) / span))
         intensity = round(round(intensity / 0.05) * 0.05, 2)
@@ -478,11 +483,11 @@ def _default_blur():
         intensity = DEFAULT_BLUR["intensity"]
     opacity = _kread("kwinrulesrc", "themedeck-translucency", "opacityactive")
     try:
-        transparency = max(0.0, min(1.0, (100.0 - float(opacity)) / 20.0))
+        transparency = max(0.0, min(1.0, (100.0 - float(opacity)) / 15.0))
     except Exception:
         transparency = DEFAULT_BLUR["transparency"]
     return {"enabled": enabled, "intensity": round(intensity, 2),
-            "transparency": round(transparency, 2), "engine": "kde-force",
+            "transparency": round(transparency, 2), "engine": "kde",
             "pluginInstalled": _blur_plugin_installed()}
 
 
@@ -548,7 +553,7 @@ def load_ui():
         # also drove the window opacity, so keep the current look.
         blur["transparency"] = blur.get("intensity", DEFAULT_BLUR["transparency"])
     blur.setdefault("engine", DEFAULT_BLUR["engine"])
-    blur["engine"] = "kde" 
+    blur["engine"] = "kde"
     wp = ui.setdefault("wallpaper", dict(DEFAULT_WALLPAPER))
     wp.setdefault("enabled", DEFAULT_WALLPAPER["enabled"])
     wp.setdefault("path", DEFAULT_WALLPAPER["path"])
@@ -1093,7 +1098,7 @@ def cmd_apply_blur(enabled, intensity="", transparency="", engine=""):
                 transparency,
                 blur.get("transparency",
                          DEFAULT_BLUR["transparency"]))
-        blur["engine"] = "kde" 
+        blur["engine"] = "kde"
         persist_ui(ui)
         ok, out = run_full_apply(ui)
         return ok, out

@@ -41,8 +41,6 @@ def pack_param(value):
         return GLib.Variant.new_string(value)
     if isinstance(value, (list, tuple)):
         return GLib.Variant("(dddd)", tuple(float(x) for x in value))
-    if isinstance(value, int):
-        return GLib.Variant.new_int32(value)
     return GLib.Variant.new_double(float(value))
 
 
