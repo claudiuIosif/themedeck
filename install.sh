@@ -2302,8 +2302,8 @@ if [[ $IS_KDE -eq 1 ]]; then
       kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactiverule 2
       kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactive "$_kde_opacity"
       kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactiverule 2
-      unset _kde_wmclass _kde_excluded_classes _kde_excluded_regex _kde_opacity _kde_order BLUR_OPACITY
       log "ThemeDeck Blur enabled (KDE defaults 15/5, opacity ${_kde_opacity}%)"
+      unset _kde_wmclass _kde_excluded_classes _kde_excluded_regex _kde_opacity _kde_order BLUR_OPACITY
     else
       for _cand in themedeck_blur themedeck_blur_v2 themedeck_blur_v3; do
         kwriteconfig6 --file kwinrc --group Plugins --key "${_cand}Enabled" --type bool false
