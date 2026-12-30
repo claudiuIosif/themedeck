@@ -2260,7 +2260,7 @@ if [[ $IS_KDE -eq 1 ]]; then
       # KDE default blur parameters (BlurStrength=15, NoiseStrength=5).
       kwriteconfig6 --file kwinrc --group Effect-blur --key BlurStrength 15
       kwriteconfig6 --file kwinrc --group Effect-blur --key NoiseStrength 5
-      _kde_opacity=85
+      _kde_opacity=86
       _kde_excluded_classes="$(kde_exclusion_classes)"
       _kde_excluded_regex="$(printf '%s\n' "$_kde_excluded_classes" \
         | sed -e 's/[][\\.^$*+?(){}|]/\\&/g' | paste -sd'|' -)"
@@ -2288,7 +2288,7 @@ if [[ $IS_KDE -eq 1 ]]; then
       kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactive "$_kde_opacity"
       kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactiverule 2
       unset _kde_wmclass _kde_excluded_classes _kde_excluded_regex _kde_opacity _kde_order
-      log "ThemeDeck Blur enabled (KDE defaults 15/5, opacity 85%)"
+      log "ThemeDeck Blur enabled (KDE defaults 15/5, opacity 86%)"
     else
       for _cand in themedeck_blur themedeck_blur_v2 themedeck_blur_v3; do
         kwriteconfig6 --file kwinrc --group Plugins --key "${_cand}Enabled" --type bool false
