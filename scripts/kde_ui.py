@@ -468,8 +468,8 @@ def _blur_plugin_installed():
 
 
 def _default_blur():
-    # ThemeDeck Blur replaces both stock blur and Glass; check its enabled key
-    # first and fall back to stock blur only on installs predating the plugin.
+    # ThemeDeck Blur replaces stock KWin blur; check its enabled keys first
+    # and fall back to stock blur only on installs predating the plugin.
     enabled_keys = ("themedeck_blurEnabled", "themedeck_blur_v3Enabled",
                     "themedeck_blur_v2Enabled", "blurEnabled")
     enabled = any(_kread("kwinrc", "Plugins", key).strip().lower() not in ("", "false")

@@ -233,8 +233,7 @@ kwin_reload() {
 }
 
 # Apps whose content must stay opaque and unblurred (video players, browsers,
-# photo/video/audio editors). The list lives in one file so the KWin rule
-# regex and Glass's exact WindowClasses blacklist cannot drift apart.
+# photo/video/audio editors). The list feeds the themedeck-translucency rule.
 kde_exclusion_classes() {
   local file="$ROOT/kde/app-exclusions.txt"
   [[ -f "$file" ]] || return 0

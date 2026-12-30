@@ -186,33 +186,34 @@ scheme reloads its colours); after applying, ThemeDeck emits the
 `KGlobalSettings` palette-change signal itself so running Plasma surfaces
 refresh live without restarting plasmashell. The Breeze `default` Plasma style
 follows the colour scheme automatically. The `kde` component also sets the generated icon
-theme in `kdeglobals` and, when blur is requested, configures KWin's blur
-and reloads it with `org.kde.KWin.reconfigure` (stock Blur `blurEnabled` /
-`blurStrength`, or Glass `Effect-blurplus` with a `themedeck-translucency`
-window-opacity rule; `--blur-intensity` sets the blur strength and
-`--blur-transparency` how see-through blurred windows are). Browsers, video
-players and streaming front-ends (Stremio, Jellyfin, Plex, Kodi, mpv, VLC,
-Celluloid, Haruna, Showtime, …) plus photo/video/audio editors (GIMP, Krita,
-Inkscape, darktable, RawTherapee, digiKam, Kdenlive, Shotcut, DaVinci Resolve,
-Blender, Audacity, …) are excluded from the translucency rule and from Glass's
-`WindowClasses` blacklist, so their content stays fully opaque and unblurred.
-A small `themedeck-fullscreen` KWin script forces fullscreen windows to 100%
-opacity (KWin rules cannot match the fullscreen state), so fullscreen content
-never shows blur either. The shared exclusion list lives in
-`kde/app-exclusions.txt`. Turning blur off disables the Glass effect itself
-(not just the translucency rule) and makes already-open windows opaque again
-with a one-shot KWin script, since KWin does not reset an opacity a disabled
-rule once forced. The `konsole` component installs
+theme in `kdeglobals` and, when blur is requested, builds and enables
+`themedeck_blur` (`kde/kwin/effects/themedeck-blur/`, the KDE Plasma 6 blur
+effect with a forced full-window blur region) plus a `themedeck-translucency`
+window-opacity rule at 85% so the KDE blur is visible on applications as well
+as on Plasma panels, menus and OSDs. Blur parameters are the KDE defaults
+(`Effect-blur`: `BlurStrength=15`, `NoiseStrength=5`); the widget exposes a
+single Blur on/off switch and can build/install the plugin when missing.
+Browsers, video players and streaming front-ends (Stremio, Jellyfin, Plex,
+Kodi, mpv, VLC, Celluloid, Haruna, Showtime, …) plus photo/video/audio editors
+(GIMP, Krita, Inkscape, darktable, RawTherapee, digiKam, Kdenlive, Shotcut,
+DaVinci Resolve, Blender, Audacity, …) are excluded from the translucency
+rule, so their content stays fully opaque and unblurred. A small
+`themedeck-fullscreen` KWin script forces fullscreen and maximized windows to
+100% opacity (KWin rules cannot match those states), and the blur plugin
+drops blur regions for them, so fullscreen/maximized content never shows blur.
+The shared exclusion list lives in `kde/app-exclusions.txt`. Turning blur off
+unloads `themedeck_blur`, disables the translucency rule and resets already-open
+windows to full opacity, since KWin does not reset an opacity a disabled rule
+once forced. The `konsole` component installs
 `ThemeDeck.colorscheme` / `ThemeDeck.profile` into `~/.local/share/konsole`
 and selects `ThemeDeck.profile` in `konsolerc`. GTK, icons, OpenCode,
 Firefox, Thunderbird, btop, VS Code, qBittorrent and Flatpak work as on GNOME.
 
 KDE out-of-box defaults: **Generate palette from wallpaper** is on and follows
 the current Plasma wallpaper, the accent is **Auto** (derived from the
-wallpaper/palette), the manual-palette fallback is `Atom`, wallpaper colour
-strength is 100% (`--tint 1.0`), KWin blur is enabled at 20% intensity
-(`--blur-intensity 0.2`) and 45% transparency (`--blur-transparency 0.45`),
-and all components are enabled. The widget, `scripts/kde_ui.py`, `install.sh`
+wallpaper/palette), the manual-palette fallback is `Ir Black`, wallpaper colour
+strength is 100% (`--tint 1.0`), KWin blur is enabled with KDE default strength
+15 / noise 5 and 85% window opacity, and all components are enabled. The widget, `scripts/kde_ui.py`, `install.sh`
 and direct `scripts/render.py` runs use the same KDE defaults; GNOME keeps
 `Breath Silverfox` / red / 50% tint.
 

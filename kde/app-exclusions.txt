@@ -1,8 +1,8 @@
 # ThemeDeck KWin exclusions: apps whose content must stay fully opaque and
 # unblurred. One window class per line (resourceClass or resourceName).
 # Lines starting with # are ignored. install.sh turns this list into both the
-# themedeck-translucency window-rule regex and Glass's exact WindowClasses
-# blacklist (Glass has no regex support).
+# themedeck-translucency window-rule regex so these apps stay opaque and
+# unblurred while ThemeDeck Blur applies everywhere else.
 
 # Xwayland video bridge helper window
 xwaylandvideobridge
