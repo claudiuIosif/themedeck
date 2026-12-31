@@ -8,8 +8,6 @@ A modular, accent-aware desktop theme for GNOME (**46–51**; developed and veri
 
 ![ThemeDeck on KDE Plasma 6: Firefox, Konsole btop and System Settings](docs/preview/hero.png)
 
-![ThemeDeck application slideshow](docs/preview/preview.gif)
-
 | Firefox | Konsole (btop) | System Settings |
 | --- | --- | --- |
 | ![Firefox with ThemeDeck](docs/preview/firefox.png) | ![Konsole btop with ThemeDeck](docs/preview/konsole-btop.png) | ![System Settings with ThemeDeck](docs/preview/system-settings.png) |
