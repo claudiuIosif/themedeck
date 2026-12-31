@@ -27,6 +27,7 @@ import kde_ui  # noqa: E402
 import kde_wallpaper  # noqa: E402, F401  (imported by kde_ui; keep for clarity)
 
 POLL_SECONDS = 1.0  # fallback poll if inotify via Gio is unavailable
+MONITOR_SECONDS = 5.0  # safety-net poll when the inotify monitor is active
 KDE_UI = os.path.join(SCRIPTS, "kde_ui.py")
 WALLPAPER_STATE = os.path.join(kde_ui.STATE, "wallpaper.json")
 
@@ -188,9 +189,13 @@ def main():
     keep = _start_monitor(wake)
     print("ThemeDeck wallpaper watcher started%s" %
           ("" if keep else " (polling)"), flush=True)
+    fail_streak = 0
     while True:
         if keep:
-            wake.wait(POLL_SECONDS)
+            # The inotify monitor carries the latency; the poll is only a
+            # safety net for missed events, so a longer timeout avoids
+            # pointless stat() churn on the watched files every second.
+            wake.wait(MONITOR_SECONDS)
             wake.clear()
         else:
             time.sleep(POLL_SECONDS)
@@ -200,7 +205,6 @@ def main():
         sig = _signature()
         if sig == baseline:
             continue
-        baseline = sig
         try:
             ui = kde_ui.load_ui()
         except Exception as exc:
@@ -212,10 +216,24 @@ def main():
             print("could not check wallpaper state: %s" % exc, flush=True)
             continue
         if not refresh:
+            baseline = sig
+            fail_streak = 0
             continue
         print("wallpaper changed -> %s; regenerating palette" % target,
               flush=True)
-        _apply_palette()
+        if _apply_palette():
+            # Only advance the baseline once the palette really matches: a
+            # failed apply used to leave the state stale until the next file
+            # change, because the new signature was accepted upfront.
+            baseline = sig
+            fail_streak = 0
+        else:
+            # Keep the old baseline so the change is retried, but back off:
+            # a persistently failing pipeline must not run every poll second.
+            fail_streak += 1
+            delay = min(POLL_SECONDS * (2 ** fail_streak), 300)
+            print("apply failed; retrying in %.0fs" % delay, flush=True)
+            time.sleep(delay)
 
 
 if __name__ == "__main__":

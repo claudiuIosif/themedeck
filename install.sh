@@ -226,7 +226,9 @@ kwin_reload() {
   elif command -v dbus-send >/dev/null 2>&1; then
     dbus-send --session --dest=org.kde.KWin /KWin \
       org.kde.KWin.reconfigure >/dev/null 2>&1 || true
-    for _eff in themedeck_blur_v5 themedeck_blur_v4 themedeck_blur_v3 themedeck_blur_v2 themedeck_blur blur; do
+    # Same dynamic list as the gdbus branch above: hardcoded version lists
+    # go stale as soon as the build script bumps the plugin id.
+    for _eff in themedeck_blur $(themedeck_blur_installed_effects) blur; do
       dbus-send --session --dest=org.kde.KWin /Effects \
         org.kde.kwin.Effects.reconfigureEffect "string:$_eff" >/dev/null 2>&1 || true
     done
@@ -246,13 +248,37 @@ kde_exclusion_classes() {
 # Small KWin script that forces fullscreen/maximized windows to 100% opacity.
 # KWin window rules cannot match this state reliably, so this keeps blur and
 # ThemeDeck translucency away from fullscreen/maximized content.
-# Installed ThemeDeck Blur effect ids, newest version first.
+# Installed ThemeDeck Blur effect ids, newest version first. The blur flow
+# below queries this six times and each query spawns two `find` + `sed` +
+# `sort` processes, so the result is computed once per run into
+# _TD_INSTALLED_EFFECTS (set right before the blur block) and read from there.
 themedeck_blur_installed_effects() {
-  local d
-  for d in /usr/lib64/qt6/plugins/kwin/effects/plugins /usr/lib/qt6/plugins/kwin/effects/plugins; do
-    [[ -d "$d" ]] || continue
-    find "$d" -maxdepth 1 -name 'themedeck_blur*.so' -printf '%f\n' 2>/dev/null | sed 's/\.so$//'
-  done | sort -u -Vr
+  if [[ -z "${_TD_INSTALLED_EFFECTS+x}" ]]; then
+    local d
+    _TD_INSTALLED_EFFECTS="$(for d in /usr/lib64/qt6/plugins/kwin/effects/plugins /usr/lib/qt6/plugins/kwin/effects/plugins; do
+      [[ -d "$d" ]] || continue
+      find "$d" -maxdepth 1 -name 'themedeck_blur*.so' -printf '%f\n' 2>/dev/null | sed 's/\.so$//'
+    done | sort -u -Vr)"
+  fi
+  if [[ -n "$_TD_INSTALLED_EFFECTS" ]]; then
+    printf '%s\n' "$_TD_INSTALLED_EFFECTS"
+  fi
+  return 0
+}
+
+# Write a KConfig key only when its stored value differs. Every kwriteconfig6
+# call rewrites the whole file and bumps its mtime, and KWin watches kwinrc /
+# kwinrulesrc and reconfigures on every change — repeat applies with unchanged
+# blur settings would otherwise cause a burst of redundant rewrites and KWin
+# reconfigures. kreadconfig6 is ~15 ms and never modifies anything.
+# Extra args (e.g. --type bool) are passed through before the value.
+_kwrite_unless() {
+  local file="$1" group="$2" key="$3" value="$4"
+  shift 4
+  local cur
+  cur="$(kreadconfig6 --file "$file" --group "$group" --key "$key" 2>/dev/null || true)"
+  [[ "$cur" == "$value" ]] && return 0
+  kwriteconfig6 --file "$file" --group "$group" --key "$key" "$@" "$value"
 }
 
 themedeck_blur_plugin_install() {
@@ -562,6 +588,8 @@ _dep_packages() {
     apt:git) echo "git" ;;
     apt:flock) echo "util-linux" ;;
     apt:icon-cache) echo "gtk-update-icon-cache" ;;
+    apt:kwriteconfig6|apt:kreadconfig6) echo "libkf6config-bin" ;;
+    apt:plasma-apply-colorscheme) echo "plasma-workspace" ;;
     dnf:python3) echo "python3" ;;
     dnf:python3-gi) echo "python3-gobject gdk-pixbuf2" ;;
     dnf:gsettings) echo "glib2" ;;
@@ -569,12 +597,16 @@ _dep_packages() {
     dnf:git) echo "git" ;;
     dnf:flock) echo "util-linux" ;;
     dnf:icon-cache) echo "gtk-update-icon-cache" ;;
+    dnf:kwriteconfig6|dnf:kreadconfig6) echo "kf6-kconfig" ;;
+    dnf:plasma-apply-colorscheme) echo "plasma-workspace" ;;
     pacman:python3) echo "python" ;;
     pacman:python3-gi) echo "python-gobject gdk-pixbuf2" ;;
     pacman:gsettings|pacman:glib-compile-schemas) echo "glib2" ;;
     pacman:git) echo "git" ;;
     pacman:flock) echo "util-linux" ;;
     pacman:icon-cache) echo "gtk3" ;;
+    pacman:kwriteconfig6|pacman:kreadconfig6) echo "kconfig" ;;
+    pacman:plasma-apply-colorscheme) echo "plasma-workspace" ;;
     zypper:python3) echo "python3" ;;
     zypper:python3-gi) echo "python3-gobject gdk-pixbuf2" ;;
     zypper:gsettings) echo "glib2" ;;
@@ -582,6 +614,8 @@ _dep_packages() {
     zypper:git) echo "git" ;;
     zypper:flock) echo "util-linux" ;;
     zypper:icon-cache) echo "gtk3-tools" ;;
+    zypper:kwriteconfig6|zypper:kreadconfig6) echo "libKF6Config6" ;;
+    zypper:plasma-apply-colorscheme) echo "plasma6-workspace" ;;
   esac
 }
 
@@ -635,8 +669,15 @@ ensure_packages() {
 # Missing tools are installed when possible (above); anything still
 # missing afterwards is a hard error with the manual command shown.
 _pm="$(_pkg_manager)"
+# KDE additionally needs the KConfig/Plasma tools: kwriteconfig6 is used
+# unguarded by the blur and icon-theme steps, so a missing tool must fail
+# here instead of aborting mid-mutation with "command not found".
+_kde_deps=()
+if [[ $IS_KDE -eq 1 ]]; then
+  _kde_deps=(kwriteconfig6 kreadconfig6 plasma-apply-colorscheme)
+fi
 _needed_pkgs=()
-for _dep in python3 gsettings flock; do
+for _dep in python3 gsettings flock "${_kde_deps[@]}"; do
   command -v "$_dep" >/dev/null 2>&1 || _needed_pkgs+=($(_dep_packages "$_pm" "$_dep"))
 done
 if [[ ${#_needed_pkgs[@]} -gt 0 ]]; then
@@ -644,7 +685,7 @@ if [[ ${#_needed_pkgs[@]} -gt 0 ]]; then
   _needed_pkgs=($(printf '%s\n' "${_needed_pkgs[@]}" | awk '!seen[$0]++'))
   ensure_packages required "${_needed_pkgs[@]}" || exit 1
 fi
-for cmd in python3 gsettings flock; do
+for cmd in python3 gsettings flock "${_kde_deps[@]}"; do
   command -v "$cmd" >/dev/null 2>&1 || { warn "Missing required command: $cmd (see --check-deps)"; exit 1; }
 done
 # Expensive environment probes (the GdkPixbuf import and the Gtk4 version
@@ -708,6 +749,17 @@ schema_has_key() {
     [[ -n "$keys" ]] && GS_KEYS_CACHE[$schema]=" $keys "
   fi
   [[ "${GS_KEYS_CACHE[$schema]:-}" == *" $key "* ]]
+}
+
+# `gsettings list-schemas` costs ~0.2-0.5 s and is consulted up to three
+# times per run (User Themes schema, terminal profiles); cache the list for
+# this process, same idea as GS_KEYS_CACHE above.
+_GSCHEMAS_CACHE=""
+gschemas_list() {
+  if [[ -z "$_GSCHEMAS_CACHE" ]]; then
+    _GSCHEMAS_CACHE="$(gsettings list-schemas 2>/dev/null || true)"
+  fi
+  printf '%s\n' "$_GSCHEMAS_CACHE"
 }
 
 # Remember the original value of every GSettings key we touch, so uninstall
@@ -1053,7 +1105,7 @@ enable_user_theme() {
 # schema list - fall back to its own schemas dir.
 ut_set() {
   if [[ -z "$UT_SCHEMA_GLOBAL" ]]; then
-    if gsettings list-schemas 2>/dev/null | grep -qxF "$UT_SCHEMA"; then
+    if gschemas_list | grep -qxF "$UT_SCHEMA"; then
       UT_SCHEMA_GLOBAL=1
     else
       UT_SCHEMA_GLOBAL=0
@@ -2238,33 +2290,35 @@ if [[ $IS_KDE -eq 1 ]]; then
   # so the translucency rule below makes the KDE blur visible on applications
   # as well as on Plasma panels, menus and OSDs. Fullscreen/maximized windows
   # stay opaque through the themedeck-fullscreen script.
+  # Precompute the installed effect ids once for the whole blur flow below.
+  _TD_INSTALLED_EFFECTS="$(themedeck_blur_installed_effects || true)"
   if [[ "$BLUR" == 1 || "$BLUR" == 0 ]]; then
     backup "$HOME/.config/kwinrc"
     _kde_rule=themedeck-translucency
     # Never run Glass or stock blur alongside ThemeDeck Blur.
-    kwriteconfig6 --file kwinrc --group Plugins --key glassEnabled --type bool false
-    kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled --type bool false
-    kwriteconfig6 --file kwinrc --group Plugins --key themedeck-forceblurEnabled --type bool false
+    _kwrite_unless kwinrc Plugins glassEnabled false --type bool
+    _kwrite_unless kwinrc Plugins blurEnabled false --type bool
+    _kwrite_unless kwinrc Plugins themedeck-forceblurEnabled false --type bool
     if [[ "$BLUR" == 1 ]]; then
       themedeck_blur_plugin_install
       kde_fullscreen_guard_install
-      kwriteconfig6 --file kwinrc --group Plugins --key themedeck-fullscreenEnabled --type bool true
+      _kwrite_unless kwinrc Plugins themedeck-fullscreenEnabled true --type bool
       _kde_blur_effect="$(themedeck_blur_installed_effects | head -1)"
       _kde_blur_plugin=0
       [[ -n "$_kde_blur_effect" ]] && _kde_blur_plugin=1
       for _cand in themedeck_blur $(themedeck_blur_installed_effects); do
         [[ "$_cand" == "$_kde_blur_effect" ]] && continue
-        kwriteconfig6 --file kwinrc --group Plugins --key "${_cand}Enabled" --type bool false
+        _kwrite_unless kwinrc Plugins "${_cand}Enabled" false --type bool
       done
       unset _cand
       if [[ $_kde_blur_plugin -eq 1 ]]; then
-        kwriteconfig6 --file kwinrc --group Plugins --key "${_kde_blur_effect}Enabled" --type bool true
+        _kwrite_unless kwinrc Plugins "${_kde_blur_effect}Enabled" true --type bool
       else
         warn "ThemeDeck Blur plugin is not installed. Run: sudo cmake --install $HOME/.cache/themedeck/kwin-blur-build"
       fi
       # KDE default blur parameters (BlurStrength=15, NoiseStrength=5).
-      kwriteconfig6 --file kwinrc --group Effect-blur --key BlurStrength 15
-      kwriteconfig6 --file kwinrc --group Effect-blur --key NoiseStrength 5
+      _kwrite_unless kwinrc Effect-blur BlurStrength 15
+      _kwrite_unless kwinrc Effect-blur NoiseStrength 5
       # Window opacity (60..100%); lower values make the KDE blur more visible.
       _kde_opacity="${BLUR_OPACITY:-$_TD_DEFAULT_BLUR_OPACITY}"
       if [[ ! "$_kde_opacity" =~ ^[0-9]+$ ]]; then
@@ -2291,24 +2345,26 @@ if [[ $IS_KDE -eq 1 ]]; then
         kwriteconfig6 --file kwinrulesrc --group General --key Order "$_kde_order,$_kde_rule"
       fi
       unset _kde_order
-      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Description 'ThemeDeck translucency'
-      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclass "$_kde_wmclass"
-      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclasscomplete --type bool false
-      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key wmclassmatch 3
-      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key types 65533
-      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled --type bool true
-      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactive "$_kde_opacity"
-      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityactiverule 2
-      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactive "$_kde_opacity"
-      kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key opacityinactiverule 2
+      _kwrite_unless kwinrulesrc "$_kde_rule" Description 'ThemeDeck translucency'
+      _kwrite_unless kwinrulesrc "$_kde_rule" wmclass "$_kde_wmclass"
+      _kwrite_unless kwinrulesrc "$_kde_rule" wmclasscomplete false --type bool
+      _kwrite_unless kwinrulesrc "$_kde_rule" wmclassmatch 3
+      _kwrite_unless kwinrulesrc "$_kde_rule" types 65533
+      _kwrite_unless kwinrulesrc "$_kde_rule" Enabled true --type bool
+      _kwrite_unless kwinrulesrc "$_kde_rule" opacityactive "$_kde_opacity"
+      _kwrite_unless kwinrulesrc "$_kde_rule" opacityactiverule 2
+      _kwrite_unless kwinrulesrc "$_kde_rule" opacityinactive "$_kde_opacity"
+      _kwrite_unless kwinrulesrc "$_kde_rule" opacityinactiverule 2
       log "ThemeDeck Blur enabled (KDE defaults 15/5, opacity ${_kde_opacity}%)"
       unset _kde_wmclass _kde_excluded_classes _kde_excluded_regex _kde_opacity _kde_order BLUR_OPACITY
     else
       for _cand in themedeck_blur $(themedeck_blur_installed_effects); do
-        kwriteconfig6 --file kwinrc --group Plugins --key "${_cand}Enabled" --type bool false
+        _kwrite_unless kwinrc Plugins "${_cand}Enabled" false --type bool
       done
       unset _cand
-      kwriteconfig6 --file kwinrc --group Plugins --key themedeck-fullscreenEnabled --delete 2>/dev/null || true
+      if [[ -n "$(kreadconfig6 --file kwinrc --group Plugins --key themedeck-fullscreenEnabled 2>/dev/null || true)" ]]; then
+        kwriteconfig6 --file kwinrc --group Plugins --key themedeck-fullscreenEnabled --delete 2>/dev/null || true
+      fi
       if [[ -n "$(kreadconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled 2>/dev/null || true)" ]]; then
         backup "$HOME/.config/kwinrulesrc"
         kwriteconfig6 --file kwinrulesrc --group "$_kde_rule" --key Enabled --type bool false
@@ -2386,7 +2442,7 @@ if component_enabled shell; then
   elif [[ $AUTO_INSTALL_USER_THEME -eq 1 ]]; then
     warn "could not install User Themes automatically - install gnome-shell-extension-user-theme or enable it from GNOME Extensions"
   fi
-  if gsettings list-schemas 2>/dev/null | grep -qxF "$UT_SCHEMA"; then
+  if gschemas_list | grep -qxF "$UT_SCHEMA"; then
     gsettings_set "$UT_SCHEMA" name "$THEME"
   elif [[ -n "$UT_DIR" && -d "$UT_DIR/schemas" ]]; then
     GSETTINGS_SCHEMA_DIR="$UT_DIR/schemas" save_gsetting "$UT_SCHEMA" name
@@ -2398,10 +2454,14 @@ if component_enabled shell; then
 fi
 fi
 
-# Dhruva (if installed; GNOME Shell extension)
-DS="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
-      -maxdepth 1 -type d -name 'dhruva@narkagni' 2>/dev/null | head -1 || true)"
-if [[ $IS_KDE -eq 0 && -n "$DS" && -d "$DS/schemas" ]]; then
+# Dhruva (if installed; GNOME Shell extension). The find only matters on
+# GNOME; skip it on KDE instead of walking extension dirs for nothing.
+DS=""
+if [[ $IS_KDE -eq 0 ]]; then
+  DS="$(find "$HOME/.local/share/gnome-shell/extensions" /usr/share/gnome-shell/extensions \
+        -maxdepth 1 -type d -name 'dhruva@narkagni' 2>/dev/null | head -1 || true)"
+fi
+if [[ -n "$DS" && -d "$DS/schemas" ]]; then
   if should_apply_component dhruva "Dhruva dock"; then
     log "10/16  Dhruva dock"
     GSETTINGS_SCHEMA_DIR="$DS/schemas" gsettings_set org.gnome.shell.extensions.dhruva background-color "'#2E3439'"
@@ -2611,7 +2671,7 @@ fi
 # values once so uninstall / component-restore can put them back.
 GTERM_BIN="$(command -v gnome-terminal 2>/dev/null || true)"
 if [[ -n "$TERMINAL" && -n "$GTERM_BIN" ]] && \
-   gsettings list-schemas 2>/dev/null | grep -qx org.gnome.Terminal.ProfilesList; then
+   gschemas_list | grep -qx org.gnome.Terminal.ProfilesList; then
   if should_apply_component ptyxis "GNOME Terminal ($TERMINAL)"; then
     log "11/16  GNOME Terminal palette ($TERMINAL)"
     PSRC="$ROOT/palettes/$TERMINAL.palette"

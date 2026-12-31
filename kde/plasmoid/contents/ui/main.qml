@@ -96,6 +96,7 @@ PlasmoidItem {
         if (execSource.length > 0) exec.disconnectSource(execSource);
         execSource = root.uiCommand(args);
         exec.connectSource(execSource);
+        busyWatchdog.restart();
     }
 
     function parseResponse(stdout, stderr, code) {
@@ -163,6 +164,28 @@ PlasmoidItem {
     }
     property string execSource: ""
 
+    // Safety net for busy: the executable data engine has no timeout, and
+    // kde_ui.py blocks on the install lock without one, so a helper stuck
+    // behind a long apply would leave busy true forever and freeze every
+    // control. The longest legitimate action is a full apply (the backend's
+    // subprocess timeout is 300 s); past that, unblock the UI anyway — a
+    // late response is still processed by handleExecData.
+    Timer {
+        id: busyWatchdog
+        interval: 360000
+        repeat: false
+        onTriggered: {
+            if (!root.busy) return;
+            root.busy = false;
+            root.statusOk = false;
+            root.statusText = "The action is taking unusually long…";
+            root.statusDetails = "It may still finish in the background; wait a moment and try again.";
+            var cb = root.pendingCallback;
+            root.pendingCallback = null;
+            if (cb) cb(false, null);
+        }
+    }
+
     function handleExecData(sourceName, data) {
         if (!sourceName || sourceName !== root.execSource) return;
         exec.disconnectSource(sourceName);
@@ -171,6 +194,7 @@ PlasmoidItem {
         var result = root.parseResponse(data ? data.stdout : "", data ? data.stderr : "", code);
         if (result.state) root.applyState(result.state);
         root.statusOk = !!result.ok;
+        busyWatchdog.stop();
         var out = (result.output || "").trim();
         if (out.length > 0) {
             var lines = out.split(/\r?\n/).map(function (l) { return l.trim(); })
@@ -207,6 +231,29 @@ PlasmoidItem {
         readonly property real sliderLabelWidth: Math.max(blurIntensityLabel.implicitWidth,
                                                           blurOpacityLabel.implicitWidth)
 
+        property var blurAppConfig: ({blurMaximized: false, blurFullscreen: false, excluded: []})
+        property var blurAppList: []
+        property bool blurAppsLoaded: false
+
+        function loadBlurApps() {
+            root.runUi(["blur-apps-state"], "Loading apps…", function(ok, res) {
+                if (ok && res) {
+                    // The switches and per-app checkboxes bind `checked` to
+                    // blurAppConfig/blurAppList, and QQC2 emits toggled for
+                    // programmatic changes too — without the guard the load
+                    // would fire a spurious set-blur-apps save per control.
+                    // Delegate creation happens on a later layout pass, so
+                    // the flag is reset via callLater instead of synchronously.
+                    root.syncing = true;
+                    page.blurAppConfig = res.config || {blurMaximized:false, blurFullscreen:false, excluded:[]};
+                    page.blurAppList = res.apps || [];
+                    page.blurAppsLoaded = true;
+                    Qt.callLater(function () { root.syncing = false; });
+                }
+            });
+        }
+
+
         Kirigami.Theme.colorSet: Kirigami.Theme.Window
         Kirigami.Theme.inherit: false
 
@@ -240,7 +287,7 @@ PlasmoidItem {
             var intensity = blurSlider.value;
             var opacity = blurOpacitySlider.value;
             root.runUi(["apply-blur", enabled ? "1" : "0", intensity.toFixed(2),
-                        opacity.toFixed(0), "kde"],
+                        opacity.toFixed(0)],
                        enabled ? "Enabling blur…" : "Disabling blur…",
                        function (ok) {
                            if (!ok) root.revertControl(blurSwitch, !enabled);
@@ -1291,6 +1338,108 @@ PlasmoidItem {
                                         Layout.preferredWidth: 38
                                         horizontalAlignment: Text.AlignRight
                                         opacity: 0.7
+                                    }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; height: 1; color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.10) }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    QQC2.Label { text: "Blur maximized windows"; Layout.fillWidth: true }
+                                    QQC2.Switch {
+                                        id: blurMaxSwitch
+                                        enabled: !root.busy
+                                        checked: !!(page.blurAppConfig && page.blurAppConfig.blurMaximized)
+                                        onToggled: {
+                                            if (root.syncing) return;
+                                            page.blurAppConfig.blurMaximized = checked;
+                                            root.runUi(["set-blur-apps", checked ? "1" : "0", (page.blurAppConfig.blurFullscreen ? "1" : "0"), (page.blurAppConfig.excluded || []).join(",")], checked ? "Enabling blur on maximized…" : "Disabling blur on maximized…");
+                                        }
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    QQC2.Label { text: "Blur fullscreen windows"; Layout.fillWidth: true }
+                                    QQC2.Switch {
+                                        id: blurFsSwitch
+                                        enabled: !root.busy
+                                        checked: !!(page.blurAppConfig && page.blurAppConfig.blurFullscreen)
+                                        onToggled: {
+                                            if (root.syncing) return;
+                                            page.blurAppConfig.blurFullscreen = checked;
+                                            root.runUi(["set-blur-apps", (page.blurAppConfig.blurMaximized ? "1" : "0"), checked ? "1" : "0", (page.blurAppConfig.excluded || []).join(",")], checked ? "Enabling blur on fullscreen…" : "Disabling blur on fullscreen…");
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    QQC2.Label {
+                                        Layout.fillWidth: true
+                                        text: "Per-app blur"
+                                        font.bold: true
+                                        font.pointSize: 10
+                                    }
+                                    QQC2.Button {
+                                        text: blurAppsList.visible ? "Hide apps" : "Manage apps…"
+                                        enabled: !root.busy
+                                        onClicked: {
+                                            blurAppsList.visible = !blurAppsList.visible;
+                                            if (blurAppsList.visible && !page.blurAppsLoaded) page.loadBlurApps();
+                                        }
+                                    }
+                                }
+                                QQC2.Label {
+                                    Layout.fillWidth: true
+                                    visible: blurAppsList.visible
+                                    text: "Blur is ON by default for detected apps. Uncheck an app to exclude it."
+                                    opacity: 0.7
+                                    font.pointSize: 9
+                                    wrapMode: Text.Wrap
+                                }
+
+                                QQC2.ScrollView {
+                                    id: blurAppsList
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 220
+                                    visible: false
+                                    clip: true
+
+                                    ListView {
+                                        id: blurAppsView
+                                        model: page.blurAppList
+                                        delegate: RowLayout {
+                                            width: blurAppsView.width
+                                            spacing: 8
+                                            QQC2.CheckBox {
+                                                checked: (page.blurAppConfig.excluded || []).indexOf(modelData.id.toLowerCase()) === -1
+                                                text: modelData.name || modelData.id
+                                                enabled: !root.busy
+                                                onToggled: {
+                                                    if (root.syncing) return;
+                                                    var id = modelData.id.toLowerCase();
+                                                    var ex = (page.blurAppConfig.excluded || []).slice();
+                                                    var idx = ex.indexOf(id);
+                                                    if (checked && idx !== -1) ex.splice(idx, 1);
+                                                    if (!checked && idx === -1) ex.push(id);
+                                                    page.blurAppConfig.excluded = ex;
+                                                    root.runUi(["set-blur-apps",
+                                                        (page.blurAppConfig.blurMaximized ? "1" : "0"),
+                                                        (page.blurAppConfig.blurFullscreen ? "1" : "0"),
+                                                        ex.join(",")], "Saving blur app rules…");
+                                                }
+                                            }
+                                            QQC2.Label {
+                                                text: modelData.id
+                                                opacity: 0.45
+                                                font.pointSize: 8
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                        }
                                     }
                                 }
                             }

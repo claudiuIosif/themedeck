@@ -29,7 +29,7 @@ import sys
 import gi
 
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib
+from gi.repository import Gio
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bms_pipeline import PIPELINE_ID, color_blend, pack_pipelines

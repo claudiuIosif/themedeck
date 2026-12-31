@@ -1740,6 +1740,11 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
     recolor = _accent_pairs_from_texts(
         list(dict.fromkeys(t for _r, t in svg_entries)), accent_hex)
     tokens = recolor + pairs
+    # Most SVG texts contain no theme colours at all. One combined search
+    # skips the per-token substring scans for those instantly; texts that do
+    # match still go through the exact same cascading replace loop below.
+    token_re = (re.compile("|".join(re.escape(t) for t, _v in tokens))
+                if tokens else None)
     written_dirs = set()
     stamp_entries = []
     _recolored = {}
@@ -1755,9 +1760,10 @@ def generate_icon_theme_from_system(dst, pairs, icon_name, accent_hex):
         hit = _recolored.get(text)
         if hit is None:
             changed = text
-            for token, value in tokens:
-                if token in changed:
-                    changed = changed.replace(token, value)
+            if token_re is not None and token_re.search(text):
+                for token, value in tokens:
+                    if token in changed:
+                        changed = changed.replace(token, value)
             hit = (changed, changed.encode("utf-8"))
             _recolored[text] = hit
         changed, changed_bytes = hit
@@ -2576,8 +2582,10 @@ def render_btop_light(dst, values, colors):
 def render_btop_dark(dst, values, term):
     """Build a readable btop theme for dark mode with the selected accent."""
     accent = values["accent"]
-    bg = term["Background"]
-    fg = term["Foreground"]
+    # A hand-edited palette may lack the colour keys: fall back to the
+    # standard dark defaults instead of raising KeyError mid-render.
+    bg = (term or {}).get("Background") or "#1E2229"
+    fg = (term or {}).get("Foreground") or "#BBBBBB"
     muted = adjust(fg, bg, 2.5)
     box = adjust(fg, bg, 1.5)
     div = adjust(fg, bg, 1.2)
@@ -2834,7 +2842,7 @@ def main():
 
     # Follow GNOME color-scheme. Explicit prefer-light/dark wins; "default"
     # follows the palette's own tone so Shell matches the selected theme.
-    is_light = (luminance(parse_hex(term["Background"])) > 0.5) if term else False
+    is_light = (luminance(parse_hex((term or {}).get("Background") or "#1E2229")) > 0.5) if term else False
     scheme = current_scheme()
     if scheme == 'prefer-light':
         is_light = True
@@ -2870,7 +2878,8 @@ def main():
 
     if args.wallpaper and not is_light:
         ensure_dark_text_contrast(
-            out, to_hex(parse_hex(term["Background"])), values["accent_fg"])
+            out, to_hex(parse_hex((term or {}).get("Background") or colors["bg"])),
+            values["accent_fg"])
 
     if not is_light and term:
         render_btop_dark(os.path.join(out, "btop", values["btop"] + ".theme"),
@@ -2978,8 +2987,10 @@ def main():
             term_bg = colors["bg"]
             term_fg = colors["fg"]
         else:
-            term_bg = term["Background"]
-            term_fg = term["Foreground"]
+            # A palette missing these keys (or term=None) must not abort the
+            # whole render: fall back to the generated palette colours.
+            term_bg = (term or {}).get("Background") or colors["bg"]
+            term_fg = (term or {}).get("Foreground") or colors["fg"]
             # Prefer the actual rendered shell background when available.
             # Not on KDE: the GNOME Shell panel background is irrelevant
             # there and used to turn the generated palette pure black.
@@ -3016,8 +3027,8 @@ def main():
     if is_light:
         _hb = to_hex(mix(parse_hex(colors["bg"]), (0, 0, 0), 0.05))
     elif term:
-        _hb = to_hex(mix(parse_hex(term["Background"]),
-                         parse_hex(term["Foreground"]), 0.04))
+        _hb = to_hex(mix(parse_hex((term or {}).get("Background") or colors["bg"]),
+                         parse_hex((term or {}).get("Foreground") or colors["fg"]), 0.04))
     else:
         _hb = None
     if _hb:
@@ -3184,5 +3195,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, json.JSONDecodeError) as exc:
+    except (ValueError, OSError, json.JSONDecodeError, KeyError) as exc:
         sys.exit("render.py: %s" % exc)

@@ -34,6 +34,7 @@ import shutil
 import shlex
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from color_utils import adjust, contrast, luminance, parse_hex  # noqa: E402
@@ -103,9 +104,19 @@ ALWAYS_DETECTED = {"kde", "gtk", "icons"}
 def _atomic_write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp.%d" % os.getpid()
-    with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        # Never leave a .tmp.<pid> behind in STATE on a failed write.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _read_json(path, default=None):
@@ -120,8 +131,15 @@ def _write_json(path, value):
     _atomic_write(path, json.dumps(value, indent=2))
 
 
+@functools.lru_cache(maxsize=None)
+def _which(cmd):
+    """Cached shutil.which: _kread probes for kreadconfig6 several times
+    per state rebuild and the PATH cannot change within one process."""
+    return shutil.which(cmd)
+
+
 def _kread(file, *groups):
-    if not shutil.which("kreadconfig6"):
+    if not _which("kreadconfig6"):
         return ""
     argv = ["kreadconfig6", "--file", file]
     for group in groups[:-1]:
@@ -132,6 +150,25 @@ def _kread(file, *groups):
                                        stderr=subprocess.DEVNULL).strip()
     except Exception:
         return ""
+
+
+_CURRENT_WALLPAPER_MEMO = None  # None = not resolved yet in this process
+
+
+def _current_wallpaper():
+    """kde_wallpaper.current_wallpaper(), memoized for this process.
+
+    One kde_ui.py invocation can resolve the current Plasma wallpaper up to
+    four times (custom-path check, no-op check, apply target, theme args);
+    the appletsrc parse behind it is the expensive part. Memoizing is safe
+    here because a single short-lived process never outlives a wallpaper
+    change — the long-running watcher calls kde_wallpaper directly and must
+    keep seeing fresh values.
+    """
+    global _CURRENT_WALLPAPER_MEMO
+    if _CURRENT_WALLPAPER_MEMO is None:
+        _CURRENT_WALLPAPER_MEMO = kde_wallpaper.current_wallpaper() or ""
+    return _CURRENT_WALLPAPER_MEMO
 
 
 def wallpaper_target(ui):
@@ -145,7 +182,7 @@ def wallpaper_target(ui):
         resolved = resolver(raw) if (raw and resolver) else raw
         if resolved and os.path.exists(resolved):
             return resolved
-    return kde_wallpaper.current_wallpaper() or ""
+    return _current_wallpaper()
 
 
 def _wallpaper_image_sig(path):
@@ -429,15 +466,45 @@ def load_presets():
 # State
 # --------------------------------------------------------------------------
 def check_deps():
+    """Deps report from ``install.sh --check-deps``, cached on disk.
+
+    Every plasmoid action rebuilds the state and would otherwise pay a full
+    bash + python3 + gi/GdkPixbuf startup (~0.3-0.6 s) per invocation. The
+    report only changes when install.sh or the system tools change, so cache
+    it keyed on the script's mtime/size with a short TTL as a safety net.
+    """
+    script = os.path.join(ROOT, "install.sh")
+    cache_path = os.path.join(STATE, "deps-cache.json")
+    try:
+        st = os.stat(script)
+        key = "%d:%d" % (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = "unknown"
+    cached = _read_json(cache_path)
+    if (isinstance(cached, dict) and cached.get("key") == key
+            and isinstance(cached.get("deps"), dict)):
+        try:
+            age = time.time() - float(cached.get("ts", 0))
+        except (TypeError, ValueError):
+            age = 1e9
+        if age < 300:
+            return cached["deps"]
     env = os.environ.copy()
     env["THEMEDECK_PLATFORM"] = "kde"
     try:
         out = subprocess.check_output(
-            [os.path.join(ROOT, "install.sh"), "--check-deps"],
+            [script, "--check-deps"],
             env=env, text=True, timeout=20, stderr=subprocess.DEVNULL, cwd=ROOT)
-        return json.loads(out)
+        deps = json.loads(out)
     except Exception:
         return {"ok": False, "required": [], "optional": [], "targets": [], "files": {}}
+    if isinstance(deps, dict):
+        try:
+            _atomic_write(cache_path, json.dumps(
+                {"key": key, "ts": time.time(), "deps": deps}))
+        except Exception:
+            pass
+    return deps
 
 
 def _accent_from_installed(installed):
@@ -860,12 +927,15 @@ def with_ui_action(mutate):
             persist_ui(ui)
         else:
             _restore_state_files(snapshot)
-        return {"ok": bool(ok), "output": output or "", "state": build_state()}
     finally:
         try:
             fcntl.flock(lock, fcntl.LOCK_UN)
         finally:
             lock.close()
+    # Build the response state outside the lock: it only reads the state
+    # files (plus the cached deps report), and a concurrent apply may have
+    # moved on by now — the freshest state is the correct one to hand back.
+    return {"ok": bool(ok), "output": output or "", "state": build_state()}
 
 
 # --------------------------------------------------------------------------
@@ -1038,16 +1108,20 @@ def cmd_apply_wallpaper(enabled, path="", tint=""):
                                    "\"Choose image…\".")
                 wp["path"] = resolved
                 wp["custom"] = True
-            elif wp.get("custom") and wp.get("path") and os.path.exists(
-                    kde_wallpaper.resolve_image(wp["path"])):
-                wp["path"] = kde_wallpaper.resolve_image(wp["path"])
             else:
-                current = kde_wallpaper.current_wallpaper()
-                if not current:
-                    return False, ("No wallpaper image found. Pick an image with "
-                                   "\"Choose image…\".")
-                wp["path"] = ""
-                wp["custom"] = False
+                # Resolve the stored custom path once; fall back to the
+                # current Plasma wallpaper when it is gone or not custom.
+                resolved = ""
+                if wp.get("custom") and wp.get("path"):
+                    resolved = kde_wallpaper.resolve_image(wp["path"])
+                if resolved and os.path.exists(resolved):
+                    wp["path"] = resolved
+                else:
+                    if not _current_wallpaper():
+                        return False, ("No wallpaper image found. Pick an image with "
+                                       "\"Choose image…\".")
+                    wp["path"] = ""
+                    wp["custom"] = False
             if tint != "":
                 wp["tint"] = _clamp01(tint, wp.get("tint",
                                                    DEFAULT_WALLPAPER["tint"]))
@@ -1089,7 +1163,7 @@ def cmd_apply_tint(value):
     return with_ui_action(mutate)
 
 
-def cmd_apply_blur(enabled, intensity="", opacity="", engine=""):
+def cmd_apply_blur(enabled, intensity="", opacity=""):
     on = str(enabled).strip().lower() in ("1", "true", "yes", "on")
     def mutate(ui):
         blur = ui["blur"]
@@ -1108,6 +1182,147 @@ def cmd_apply_blur(enabled, intensity="", opacity="", engine=""):
         ok, out = run_full_apply(ui)
         return ok, out
     return with_ui_action(mutate)
+
+
+def _blur_apps_path():
+    return os.path.join(STATE, "blur-apps.json")
+
+
+def _load_blur_apps():
+    d = _read_json(_blur_apps_path())
+    if not isinstance(d, dict):
+        d = {}
+    return {
+        "blurMaximized": bool(d.get("blurMaximized", False)),
+        "blurFullscreen": bool(d.get("blurFullscreen", False)),
+        "excluded": [str(x).strip().lower() for x in (d.get("excluded") or []) if str(x).strip()],
+    }
+
+
+def _save_blur_apps(cfg):
+    cfg = {
+        "blurMaximized": bool(cfg.get("blurMaximized", False)),
+        "blurFullscreen": bool(cfg.get("blurFullscreen", False)),
+        "excluded": sorted({str(x).strip().lower() for x in (cfg.get("excluded") or []) if str(x).strip()}),
+    }
+    _write_json(_blur_apps_path(), cfg)
+    return cfg
+
+
+def _list_installed_apps():
+    from pathlib import Path
+    dirs = []
+    xdg_data = os.environ.get("XDG_DATA_DIRS", "/usr/share:/usr/local/share")
+    for part in xdg_data.split(":"):
+        part = part.strip()
+        if part:
+            dirs.append(Path(part) / "applications")
+    dirs.append(Path.home() / ".local/share/applications")
+    dirs.append(Path("/var/lib/flatpak/exports/share/applications"))
+    dirs.append(Path.home() / ".local/share/flatpak/exports/share/applications")
+    seen = set()
+    apps = []
+    for d in dirs:
+        try:
+            entries = list(d.glob("*.desktop"))
+        except OSError:
+            continue
+        for p in entries:
+            try:
+                text = p.read_text(errors="ignore")
+            except OSError:
+                continue
+            name = icon = wmclass = nodisplay = hidden = ""
+            in_desktop = False
+            for line in text.splitlines():
+                line = line.strip()
+                if line == "[Desktop Entry]":
+                    in_desktop = True
+                    continue
+                if line.startswith("[") and line.endswith("]"):
+                    if in_desktop:
+                        break
+                    continue
+                if not in_desktop or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip(); v = v.strip()
+                if k == "Name" and not name:
+                    name = v
+                elif k == "Icon" and not icon:
+                    icon = v
+                elif k == "StartupWMClass" and not wmclass:
+                    wmclass = v
+                elif k == "NoDisplay":
+                    nodisplay = v.lower()
+                elif k == "Hidden":
+                    hidden = v.lower()
+            if hidden == "true" or nodisplay == "true":
+                continue
+            app_id = (wmclass or p.stem).strip()
+            if not app_id:
+                continue
+            key = app_id.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            apps.append({"id": app_id, "name": name or app_id, "icon": icon, "desktop": p.name})
+    apps.sort(key=lambda a: (a["name"].lower(), a["id"].lower()))
+    return apps
+
+
+def cmd_blur_apps_state():
+    return {"ok": True, "config": _load_blur_apps(), "apps": _list_installed_apps()}
+
+
+def _reload_kwin(action, *args):
+    """Ask KWin to reconfigure (action: "reconfigure" or "reconfigureEffect").
+
+    Same pattern as install.sh's kwin_reload(): a global reconfigure reloads
+    window rules, but effects keep their old KConfig values until
+    reconfigureEffect is called for each of them. Best-effort: KWin may not
+    be running (e.g. X11 session), so failures are ignored.
+    """
+    def _call(argv):
+        try:
+            subprocess.run(argv, capture_output=True, text=True, timeout=10)
+        except Exception:
+            pass
+
+    if shutil.which("gdbus"):
+        if action == "reconfigure":
+            _call(["gdbus", "call", "--session", "--dest", "org.kde.KWin",
+                   "--object-path", "/KWin", "--method", "org.kde.KWin.reconfigure"])
+        elif action == "reconfigureEffect":
+            for name in args:
+                _call(["gdbus", "call", "--session", "--dest", "org.kde.KWin",
+                       "--object-path", "/Effects",
+                       "--method", "org.kde.kwin.Effects.reconfigureEffect", name])
+    elif shutil.which("dbus-send"):
+        if action == "reconfigure":
+            _call(["dbus-send", "--session", "--dest=org.kde.KWin", "/KWin",
+                   "org.kde.KWin.reconfigure"])
+        elif action == "reconfigureEffect":
+            for name in args:
+                _call(["dbus-send", "--session", "--dest=org.kde.KWin", "/Effects",
+                       "org.kde.kwin.Effects.reconfigureEffect", "string:%s" % name])
+
+
+def cmd_set_blur_apps(blur_maximized=None, blur_fullscreen=None, excluded=None):
+    cfg = _load_blur_apps()
+    if blur_maximized is not None:
+        cfg["blurMaximized"] = bool(str(blur_maximized).lower() in ("1", "true", "yes", "on"))
+    if blur_fullscreen is not None:
+        cfg["blurFullscreen"] = bool(str(blur_fullscreen).lower() in ("1", "true", "yes", "on"))
+    if excluded is not None:
+        if isinstance(excluded, str):
+            excluded = [x for x in excluded.split(",") if x.strip()]
+        cfg["excluded"] = list(excluded)
+    cfg = _save_blur_apps(cfg)
+    _reload_kwin("reconfigure")
+    for plugin_id in _blur_plugin_variants() or ["themedeck_blur"]:
+        _reload_kwin("reconfigureEffect", plugin_id)
+    return {"ok": True, "config": cfg}
 
 
 def cmd_install_blur_plugin():
@@ -1284,8 +1499,15 @@ def main(argv):
             result = cmd_apply_blur(
                 args[0] if args else "0",
                 args[1] if len(args) > 1 else "",
-                args[2] if len(args) > 2 else "",
-                args[3] if len(args) > 3 else "")
+                args[2] if len(args) > 2 else "")
+        elif cmd == "blur-apps-state":
+            result = cmd_blur_apps_state()
+        elif cmd == "set-blur-apps":
+            # args: blurMaximized blurFullscreen excluded_csv
+            result = cmd_set_blur_apps(
+                args[0] if len(args) > 0 else None,
+                args[1] if len(args) > 1 else None,
+                args[2] if len(args) > 2 else None)
         elif cmd == "install-blur-plugin":
             result = cmd_install_blur_plugin()
         elif cmd == "toggle-component":

@@ -12,6 +12,8 @@
 #include "scene/item.h"
 
 #include <QList>
+#include <QSet>
+#include <QDateTime>
 
 #include <unordered_map>
 
@@ -92,6 +94,8 @@ private:
     void updateBlurRegion(EffectWindow *w);
     void blur(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const Region &deviceRegion, WindowPaintData &data);
     GLTexture *ensureNoiseTexture();
+    void reloadAppConfig();
+    bool isAppExcluded(const EffectWindow *w) const;
 
 private:
     struct
@@ -173,6 +177,13 @@ private:
 
     QMap<EffectWindow *, QMetaObject::Connection> windowBlurChangedConnections;
     std::unordered_map<EffectWindow *, BlurEffectData> m_windows;
+
+    // ThemeDeck per-app blur config
+    QSet<QString> m_excludedApps;
+    bool m_blurMaximized = false;
+    bool m_blurFullscreen = false;
+    QDateTime m_appConfigMTime;
+    QString m_appConfigPath;
 };
 
 inline bool BlurEffect::provides(Effect::Feature feature)

@@ -36,6 +36,12 @@
 #include <QTime>
 #include <QTimer>
 #include <QWindow>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QDir>
 #include <cmath> // for ceil()
 #include <cstdlib>
 
@@ -250,6 +256,8 @@ void BlurEffect::initBlurStrengthValues()
 void BlurEffect::reconfigure(ReconfigureFlags flags)
 {
     BlurConfig::self()->read();
+    m_appConfigMTime = QDateTime(); // force reload
+    reloadAppConfig();
 
     int blurStrength = BlurConfig::blurStrength() - 1;
     m_iterationCount = blurStrengthValues[blurStrength].iteration;
@@ -260,13 +268,97 @@ void BlurEffect::reconfigure(ReconfigureFlags flags)
     for (auto &[window, data] : m_windows) {
         data.blurItem->setPixelsToExpandRepaintsBelowOpaqueRegions(m_expandSize);
     }
+    // Refresh blur regions for all tracked windows (picks up app-config changes)
+    const auto windows = effects->stackingOrder();
+    for (EffectWindow *w : windows) {
+        updateBlurRegion(w);
+    }
 
     // Update all windows for the blur to take effect
     effects->addRepaintFull();
 }
 
+void BlurEffect::reloadAppConfig()
+{
+    if (m_appConfigPath.isEmpty()) {
+        m_appConfigPath = QDir::homePath() + QStringLiteral("/.local/share/themedeck/blur-apps.json");
+    }
+    const QFileInfo fi(m_appConfigPath);
+    if (!fi.exists()) {
+        if (!m_excludedApps.isEmpty() || m_blurMaximized || m_blurFullscreen) {
+            m_excludedApps.clear();
+            m_blurMaximized = false;
+            m_blurFullscreen = false;
+        }
+        m_appConfigMTime = QDateTime();
+        return;
+    }
+    const QDateTime mtime = fi.lastModified();
+    if (mtime == m_appConfigMTime) {
+        return;
+    }
+    m_appConfigMTime = mtime;
+    m_excludedApps.clear();
+    m_blurMaximized = false;
+    m_blurFullscreen = false;
+
+    QFile f(m_appConfigPath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject()) {
+        return;
+    }
+    const QJsonObject obj = doc.object();
+    m_blurMaximized = obj.value(QStringLiteral("blurMaximized")).toBool(false);
+    m_blurFullscreen = obj.value(QStringLiteral("blurFullscreen")).toBool(false);
+    const QJsonArray arr = obj.value(QStringLiteral("excluded")).toArray();
+    for (const QJsonValue &v : arr) {
+        const QString s = v.toString().trimmed().toLower();
+        if (!s.isEmpty()) {
+            m_excludedApps.insert(s);
+        }
+    }
+}
+
+bool BlurEffect::isAppExcluded(const EffectWindow *w) const
+{
+    if (m_excludedApps.isEmpty()) {
+        return false;
+    }
+    const auto win = w->window();
+    if (!win) {
+        return false;
+    }
+    const QString cls = win->resourceClass().toLower();
+    const QString name = win->resourceName().toLower();
+    if (!cls.isEmpty() && m_excludedApps.contains(cls)) {
+        return true;
+    }
+    if (!name.isEmpty() && m_excludedApps.contains(name)) {
+        return true;
+    }
+    // also match "class.name" form
+    if (!cls.isEmpty() && !name.isEmpty() && m_excludedApps.contains(cls + QStringLiteral(".") + name)) {
+        return true;
+    }
+    return false;
+}
+
 void BlurEffect::updateBlurRegion(EffectWindow *w)
 {
+    // Don't recompute during interactive move/resize; keep current blur state.
+    if (w->isUserMove() || w->isUserResize()) {
+        return;
+    }
+    if (w->isDeleted()) {
+        if (auto it = m_windows.find(w); it != m_windows.end()) {
+            effects->makeOpenGLContextCurrent();
+            m_windows.erase(it);
+        }
+        return;
+    }
     std::optional<RegionF> content;
     std::optional<RegionF> frame;
 
@@ -313,27 +405,54 @@ void BlurEffect::updateBlurRegion(EffectWindow *w)
 
     // ThemeDeck: force a full-window blur region on normal windows, and no
     // blur region at all on desktop, fullscreen or maximized windows.
+    reloadAppConfig();
     bool forced = false;
     {
         const bool maximized = w->window() && (w->window()->maximizeMode() == MaximizeMode::MaximizeFull);
+        const bool fullscreen = w->isFullScreen();
         const QSizeF frameSize = w->frameGeometry().size();
         const bool validSize = frameSize.width() >= 1.0 && frameSize.height() >= 1.0;
-        const bool forceable = !w->isDesktop() && !w->isFullScreen() && !maximized
+        const auto win = w->window();
+        const QString resClass = win ? win->resourceClass() : QString();
+        const QString resName = win ? win->resourceName() : QString();
+        const bool hasIdentity = !resClass.isEmpty() || !resName.isEmpty() || w->isDock();
+        const bool isPlasmaShell = resClass.compare(QStringLiteral("plasmashell"), Qt::CaseInsensitive) == 0
+            || resClass.compare(QStringLiteral("org.kde.plasmashell"), Qt::CaseInsensitive) == 0;
+        const bool blockMaximized = maximized && !m_blurMaximized;
+        const bool blockFullscreen = fullscreen && !m_blurFullscreen;
+        const bool excludedByApp = isAppExcluded(w);
+        const bool forceable = (w->isNormalWindow() || w->isDialog() || w->isDock())
+            && !w->isDesktop()
+            && !blockFullscreen
+            && !blockMaximized
             && !w->isLockScreen()
             && !w->isMenu() && !w->isDropdownMenu()
             && !w->isPopupWindow() && !w->isTooltip()
             && !w->isNotification() && !w->isOnScreenDisplay()
             && !w->isSplash() && !w->isUtility()
-            && validSize;
-        if (forceable) {
+            && !w->isSpecialWindow()
+            && !w->isUserMove() && !w->isUserResize()
+            && !w->isComboBox() && !w->isDNDIcon()
+            && !(isPlasmaShell && !w->isDock())
+            && hasIdentity
+            && validSize
+            && !excludedByApp;
+        const bool hasBlurRegion = content.has_value() || (frame.has_value() && !frame->isEmpty());
+        if (forceable && !hasBlurRegion) {
             content = std::nullopt;
             frame = RegionF(QRectF(QPointF(0, 0), frameSize));
             forced = true;
-        } else if (maximized || w->isFullScreen()) {
+        } else if (blockMaximized || blockFullscreen || excludedByApp) {
             content = std::nullopt;
             frame = std::nullopt;
+        } else {
+            // keep surface/decoration blur region (stock behaviour), but clear stale forced entries
+            auto it = m_windows.find(w);
+            if (it != m_windows.end() && it->second.forced && !hasBlurRegion) {
+                content = std::nullopt;
+                frame = std::nullopt;
+            }
         }
-        // else: keep the blur region provided by the surface/decoration (stock behaviour)
     }
 
     if (content.has_value() || frame.has_value()) {
@@ -350,6 +469,7 @@ void BlurEffect::updateBlurRegion(EffectWindow *w)
         if (auto it = m_windows.find(w); it != m_windows.end()) {
             effects->makeOpenGLContextCurrent();
             m_windows.erase(it);
+            w->addRepaintFull();
         }
     }
 }
@@ -387,6 +507,7 @@ void BlurEffect::slotWindowDeleted(EffectWindow *w)
     if (auto it = m_windows.find(w); it != m_windows.end()) {
         effects->makeOpenGLContextCurrent();
         m_windows.erase(it);
+        effects->addRepaintFull();
     }
     if (auto it = windowBlurChangedConnections.find(w); it != windowBlurChangedConnections.end()) {
         disconnect(*it);
@@ -538,7 +659,14 @@ bool BlurEffect::shouldBlur(const EffectWindow *w, int mask, const WindowPaintDa
 
 bool BlurEffect::drawWindow(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const Region &deviceRegion, WindowPaintData &data)
 {
-    blur(renderTarget, viewport, w, mask, deviceRegion, data);
+    if (w->isDeleted()) {
+        if (auto it = m_windows.find(w); it != m_windows.end()) {
+            effects->makeOpenGLContextCurrent();
+            m_windows.erase(it);
+        }
+    } else {
+        blur(renderTarget, viewport, w, mask, deviceRegion, data);
+    }
 
     // Draw the window over the blurred area
     const bool result = effects->drawWindow(renderTarget, viewport, w, mask, deviceRegion, data);

@@ -17,6 +17,21 @@ done
 ID="themedeck_blur_v${next_version}"
 
 rm -rf "$BUILD"
-cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DTHEMEDECK_BLUR_ID="$ID" >/dev/null 2>&1
-cmake --build "$BUILD" -j"$(nproc 2>/dev/null || echo 2)" >/dev/null
+# Keep a persistent log (outside the rm -rf'd build dir): install.sh and the
+# widget both discard this script's output, so without a log file a failed
+# build is undiagnosable ("Build failed. Install KWin/Qt dev packages.").
+LOG="$HOME/.cache/themedeck/kwin-blur-build.log"
+mkdir -p "$(dirname "$LOG")"
+: > "$LOG"
+if ! cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+     -DTHEMEDECK_BLUR_ID="$ID" >>"$LOG" 2>&1; then
+  echo "cmake configure failed; see $LOG" >&2
+  tail -20 "$LOG" >&2
+  exit 1
+fi
+if ! cmake --build "$BUILD" -j"$(nproc 2>/dev/null || echo 2)" >>"$LOG" 2>&1; then
+  echo "blur plugin build failed; see $LOG" >&2
+  tail -20 "$LOG" >&2
+  exit 1
+fi
 printf '%s\n' "$ID"

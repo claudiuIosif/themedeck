@@ -27,7 +27,10 @@ mkdir -p "$STATE"
 # an apply may still be finishing, and bailing out left the theme applied
 # with the extension already disabled.
 exec 9>"$STATE/install.lock"
-if ! flock -w 30 9; then
+# Match install.sh's 120 s wait: an install holding the lock (render +
+# kbuildsycoca + plugin build) can easily exceed 30 s, and the extension's
+# disable()-triggered uninstall then failed with "Timed out".
+if ! flock -w 120 9; then
   printf '[!] Timed out waiting for another ThemeDeck install/uninstall (lock: %s).\n' \
     "$STATE/install.lock" >&2
   exit 1
@@ -443,7 +446,7 @@ if [[ $IS_KDE_UN -eq 1 ]]; then
   unset _scheme
   # GNOME-only settings/extension resets do not apply on a KDE install.
   rm -f "$STATE/kde-blur-managed" "$STATE/kde-blur-prev.txt" \
-    "$STATE/kde-glass-managed"
+    "$STATE/kde-glass-managed" "$STATE/blur-apps.json"
   if [[ $KEEP_STATE -eq 0 && -z "$ONLY" ]]; then
     rm -rf "$HOME/.local/share/plasma/plasmoids/local.themedeck"
     rm -f "$HOME/.local/share/applications/themedeck.desktop"

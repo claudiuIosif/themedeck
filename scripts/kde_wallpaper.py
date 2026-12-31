@@ -12,6 +12,7 @@ Run as a script to print the resolved path (empty if none was found).
 """
 import os
 import re
+import sys
 from urllib.parse import unquote, urlparse
 
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
@@ -61,7 +62,13 @@ def _pick_package_image(package_dir):
         if not os.path.isdir(candidate_dir):
             continue
         best = None
-        for root, _dirs, files in os.walk(candidate_dir):
+        for root, dirs, files in os.walk(candidate_dir):
+            # Prune preview/thumbnail subtrees: files under them score -1
+            # anyway (the full path is checked below), so walking them only
+            # wastes a stat per file.
+            dirs[:] = [d for d in dirs
+                       if "preview" not in d.lower()
+                       and "thumbnail" not in d.lower()]
             for name in files:
                 if not name.lower().endswith(IMAGE_EXTENSIONS):
                     continue
@@ -198,7 +205,12 @@ def current_wallpaper():
     for finder in (_appletsrc_wallpaper, _look_and_feel_wallpaper):
         try:
             found = finder()
-        except Exception:
+        except Exception as exc:
+            # Surface parse/permission errors: silently returning "" makes a
+            # broken appletsrc indistinguishable from "no wallpaper" in the
+            # widget and in the watcher's journal.
+            print("kde_wallpaper: %s failed: %r"
+                  % (getattr(finder, "__name__", "finder"), exc), file=sys.stderr)
             found = ""
         if found and os.path.isfile(found):
             return found

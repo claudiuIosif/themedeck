@@ -401,9 +401,17 @@ def _analyze(uri):
                 cache.pop(next(iter(cache)))
             os.makedirs(os.path.dirname(cache_path), exist_ok=True)
             tmp = '%s.tmp.%d' % (cache_path, os.getpid())
-            with open(tmp, 'w', encoding='utf-8') as handle:
-                json.dump(cache, handle)
-            os.replace(tmp, cache_path)
+            try:
+                with open(tmp, 'w', encoding='utf-8') as handle:
+                    json.dump(cache, handle)
+                os.replace(tmp, cache_path)
+            except Exception:
+                # A failed write must not leave a .tmp.<pid> behind in the
+                # cache dir (the outer handler swallows the error anyway).
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
         except Exception:
             pass
     return result
