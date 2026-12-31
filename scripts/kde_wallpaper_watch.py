@@ -210,6 +210,9 @@ def main():
         except Exception as exc:
             print("could not read ThemeDeck state: %s" % exc, flush=True)
             continue
+        # This process is long-lived: drop kde_ui's memoized current
+        # wallpaper so a new Plasma wallpaper is actually seen.
+        kde_ui.reset_wallpaper_cache()
         try:
             refresh, target = needs_refresh(ui)
         except Exception as exc:

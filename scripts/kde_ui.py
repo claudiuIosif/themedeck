@@ -160,15 +160,21 @@ def _current_wallpaper():
 
     One kde_ui.py invocation can resolve the current Plasma wallpaper up to
     four times (custom-path check, no-op check, apply target, theme args);
-    the appletsrc parse behind it is the expensive part. Memoizing is safe
-    here because a single short-lived process never outlives a wallpaper
-    change — the long-running watcher calls kde_wallpaper directly and must
-    keep seeing fresh values.
+    the appletsrc parse behind it is the expensive part. Memoizing assumes a
+    single short-lived process; the long-running wallpaper watcher imports
+    this module too, so it must call reset_wallpaper_cache() after a config
+    change before resolving a new target.
     """
     global _CURRENT_WALLPAPER_MEMO
     if _CURRENT_WALLPAPER_MEMO is None:
         _CURRENT_WALLPAPER_MEMO = kde_wallpaper.current_wallpaper() or ""
     return _CURRENT_WALLPAPER_MEMO
+
+
+def reset_wallpaper_cache():
+    """Forget the memoized current wallpaper (long-running callers only)."""
+    global _CURRENT_WALLPAPER_MEMO
+    _CURRENT_WALLPAPER_MEMO = None
 
 
 def wallpaper_target(ui):

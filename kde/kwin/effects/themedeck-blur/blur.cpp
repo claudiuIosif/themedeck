@@ -438,7 +438,10 @@ void BlurEffect::updateBlurRegion(EffectWindow *w)
             && validSize
             && !excludedByApp;
         const bool hasBlurRegion = content.has_value() || (frame.has_value() && !frame->isEmpty());
-        if (forceable && !hasBlurRegion) {
+        if (forceable) {
+            // Always cover the whole window, even when the app provided its
+            // own (partial) blur region: translucent windows are 85% opaque,
+            // so any uncovered area would show unblurred wallpaper.
             content = std::nullopt;
             frame = RegionF(QRectF(QPointF(0, 0), frameSize));
             forced = true;
