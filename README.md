@@ -4,6 +4,20 @@
 
 A modular, accent-aware desktop theme for GNOME (**46–51**; developed and verified on GNOME 48 (Debian) and 51 (Fedora)) and **KDE Plasma 6** (verified on Plasma 6.8). It applies the selected palette across GNOME Shell / KDE Plasma, GTK, Firefox, OpenCode, terminal apps, and optional integrations, following the desktop’s accent and light/dark settings. Built-in presets, custom hex accents, and 244 bundled terminal palettes are supported. On KDE it also installs a **ThemeDeck widget** with palette, accent, wallpaper, blur and component controls.
 
+## Preview
+
+![ThemeDeck on KDE Plasma 6: Firefox, Konsole btop and System Settings](docs/preview/hero.png)
+
+![ThemeDeck application slideshow](docs/preview/preview.gif)
+
+| Firefox | Konsole (btop) | System Settings |
+| --- | --- | --- |
+| ![Firefox with ThemeDeck](docs/preview/firefox.png) | ![Konsole btop with ThemeDeck](docs/preview/konsole-btop.png) | ![System Settings with ThemeDeck](docs/preview/system-settings.png) |
+
+| Discover | drift |
+| --- | --- |
+| ![Discover with ThemeDeck](docs/preview/discover.png) | ![drift with ThemeDeck](docs/preview/drift.png) |
+
 ## Palette
 
 Based on the **Breath Silverfox** terminal colors:
