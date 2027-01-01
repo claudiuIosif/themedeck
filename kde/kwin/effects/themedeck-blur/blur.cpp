@@ -42,6 +42,8 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QDir>
+#include <QPainterPath>
+#include <QPolygon>
 #include <cmath> // for ceil()
 #include <cstdlib>
 
@@ -346,6 +348,17 @@ bool BlurEffect::isAppExcluded(const EffectWindow *w) const
     return false;
 }
 
+static RegionF roundedRectRegion(const QRectF &rect, qreal radius)
+{
+    if (radius <= 0.0) {
+        return RegionF(rect);
+    }
+    QPainterPath path;
+    path.addRoundedRect(rect, radius, radius);
+    const QPolygon polygon = path.toFillPolygon().toPolygon();
+    return RegionF(QRegion(polygon, Qt::WindingFill));
+}
+
 void BlurEffect::updateBlurRegion(EffectWindow *w)
 {
     // Don't recompute during interactive move/resize; keep current blur state.
@@ -418,22 +431,24 @@ void BlurEffect::updateBlurRegion(EffectWindow *w)
         const bool hasIdentity = !resClass.isEmpty() || !resName.isEmpty() || w->isDock();
         const bool isPlasmaShell = resClass.compare(QStringLiteral("plasmashell"), Qt::CaseInsensitive) == 0
             || resClass.compare(QStringLiteral("org.kde.plasmashell"), Qt::CaseInsensitive) == 0;
+        const bool plasmaOsd = isPlasmaShell && w->isOnScreenDisplay();
         const bool blockMaximized = maximized && !m_blurMaximized;
         const bool blockFullscreen = fullscreen && !m_blurFullscreen;
         const bool excludedByApp = isAppExcluded(w);
-        const bool forceable = (w->isNormalWindow() || w->isDialog() || w->isDock())
+        const bool forceable = (w->isNormalWindow() || w->isDialog() || w->isDock() || plasmaOsd)
             && !w->isDesktop()
             && !blockFullscreen
             && !blockMaximized
             && !w->isLockScreen()
             && !w->isMenu() && !w->isDropdownMenu()
             && !w->isPopupWindow() && !w->isTooltip()
-            && !w->isNotification() && !w->isOnScreenDisplay()
+            && !w->isNotification()
+            && !(w->isOnScreenDisplay() && !plasmaOsd)
             && !w->isSplash() && !w->isUtility()
-            && !w->isSpecialWindow()
+            && !(w->isSpecialWindow() && !plasmaOsd)
             && !w->isUserMove() && !w->isUserResize()
             && !w->isComboBox() && !w->isDNDIcon()
-            && !(isPlasmaShell && !w->isDock())
+            && !(isPlasmaShell && !w->isDock() && !plasmaOsd)
             && hasIdentity
             && validSize
             && !excludedByApp;
@@ -443,7 +458,13 @@ void BlurEffect::updateBlurRegion(EffectWindow *w)
             // own (partial) blur region: translucent windows are 85% opaque,
             // so any uncovered area would show unblurred wallpaper.
             content = std::nullopt;
-            frame = RegionF(QRectF(QPointF(0, 0), frameSize));
+            if (plasmaOsd) {
+                // Plasma OSD bodies are 6px rounded rectangles; clip the blur
+                // region so the transparent corners don't show a square halo.
+                frame = roundedRectRegion(QRectF(QPointF(0, 0), frameSize), 6.0);
+            } else {
+                frame = RegionF(QRectF(QPointF(0, 0), frameSize));
+            }
             forced = true;
         } else if (blockMaximized || blockFullscreen || excludedByApp) {
             content = std::nullopt;
