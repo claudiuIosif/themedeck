@@ -988,7 +988,20 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     // ThemeDeck: full-strength blur so it's visible through translucent windows.
     const float modulation = 1.0f;
 
-    if (const BorderRadius cornerRadius = w->window()->borderRadius(); !cornerRadius.isNull()) {
+    BorderRadius cornerRadius = w->window()->borderRadius();
+    if (cornerRadius.isNull() && w->isWaylandClient()
+        && (w->isNormalWindow() || w->isDialog())
+        && !w->window()->isDecorated()) {
+        // Client-side decorated Wayland windows (GTK4/libadwaita Flatpak apps,
+        // etc.) round their own corners and draw shadows themselves. KWin only
+        // knows the border radius of server-side decorations, so without this
+        // the forced full-window blur would show a square patch behind those
+        // rounded corners. libadwaita/GTK CSD uses a 12 logical px radius.
+        constexpr qreal s_csdCornerRadius = 12.0;
+        cornerRadius = BorderRadius(s_csdCornerRadius);
+    }
+
+    if (!cornerRadius.isNull()) {
         ShaderManager::instance()->pushShader(m_roundedOnscreenPass.shader.get());
 
         QMatrix4x4 projectionMatrix = viewport.projectionMatrix();

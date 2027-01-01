@@ -3073,32 +3073,39 @@ def main():
         # cast), so the blur reads as a single system everywhere. The
         # transparency slider scales tint transparency.
         _top_a = min(0.96, max(0.50, 1.0 - 0.57 * _blur_t))
-        with open(os.path.join(out, "gtk-4.0", "gtk.css"), "a",
-                  encoding="utf-8") as handle:
-            handle.write(
-                "\n/* ThemeDeck coloured blur (opt-in) */\n"
-                # solid-csd/adw-window selectors included explicitly: the
-                # solid surface rule earlier in this file uses them, and
-                # listing them here (appended last) guarantees the translucency
-                # rule wins for libadwaita windows too, regardless of
-                # how specificity ties shake out.
-                "window.background,\nwindow.background.csd,\n"
-                "window.background.solid-csd,\nwindow.adw-window,\n"
-                ".adw-window,\n.adw-preferences-window {\n"
-                f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
-                # No backdrop-filter anywhere: the real blur comes
-                # from Blur my Shell; these rules are only our palette
-                # tint, translucent so that blur shows through.
-                "headerbar,\n.adw-header-bar {\n"
-                f"  background-color: color-mix(in srgb, @headerbar_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
-                ".navigation-sidebar,\n.sidebar {\n"
-                f"  background-color: color-mix(in srgb, @sidebar_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
-                "popover > contents,\ndialog,\nmessagedialog {\n"
-                f"  background-color: color-mix(in srgb, @popover_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
-                # Cards/boxed lists inside windows get the same tint as
-                # every other blurred surface.
-                ".card,\n.boxed-list {\n"
-                f"  background-color: color-mix(in srgb, @card_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n")
+        # On KDE, KWin's translucency window rule already fades every window
+        # uniformly (including GTK apps). Making GTK surfaces translucent here
+        # as well stacks two alphas (e.g. 74% * 85% = ~63% black), so GTK apps
+        # let far more wallpaper colour through than native KDE windows and
+        # the start menu. Keep GTK surfaces opaque on KDE and let KWin handle
+        # window translucency.
+        if not running_on_kde():
+            with open(os.path.join(out, "gtk-4.0", "gtk.css"), "a",
+                      encoding="utf-8") as handle:
+                handle.write(
+                    "\n/* ThemeDeck coloured blur (opt-in) */\n"
+                    # solid-csd/adw-window selectors included explicitly: the
+                    # solid surface rule earlier in this file uses them, and
+                    # listing them here (appended last) guarantees the translucency
+                    # rule wins for libadwaita windows too, regardless of
+                    # how specificity ties shake out.
+                    "window.background,\nwindow.background.csd,\n"
+                    "window.background.solid-csd,\nwindow.adw-window,\n"
+                    ".adw-window,\n.adw-preferences-window {\n"
+                    f"  background-color: color-mix(in srgb, @window_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
+                    # No backdrop-filter anywhere: the real blur comes
+                    # from Blur my Shell; these rules are only our palette
+                    # tint, translucent so that blur shows through.
+                    "headerbar,\n.adw-header-bar {\n"
+                    f"  background-color: color-mix(in srgb, @headerbar_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
+                    ".navigation-sidebar,\n.sidebar {\n"
+                    f"  background-color: color-mix(in srgb, @sidebar_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
+                    "popover > contents,\ndialog,\nmessagedialog {\n"
+                    f"  background-color: color-mix(in srgb, @popover_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n"
+                    # Cards/boxed lists inside windows get the same tint as
+                    # every other blurred surface.
+                    ".card,\n.boxed-list {\n"
+                    f"  background-color: color-mix(in srgb, @card_bg_color {int(round(_top_a * 100))}%, transparent);\n}}\n")
         if is_light:
             _blur_rgb = parse_hex(colors["bg"])
         elif term and term.get("Background"):
@@ -3129,10 +3136,11 @@ def main():
             "dialog,\nmessagedialog,\nwindow.dialog,\n"
             "popover,\npopover.background {\n"
             f"  background-color: rgba({_r},{_g},{_b},{_top_a:.2f});\n}}\n")
-        for _rel in (os.path.join(out, "gtk-3.0", "gtk.css"),
-                     os.path.join(out, "theme", "gtk-3.0", "gtk.css")):
-            with open(_rel, "a", encoding="utf-8") as handle:
-                handle.write(_gtk3_blur)
+        if not running_on_kde():
+            for _rel in (os.path.join(out, "gtk-3.0", "gtk.css"),
+                         os.path.join(out, "theme", "gtk-3.0", "gtk.css")):
+                with open(_rel, "a", encoding="utf-8") as handle:
+                    handle.write(_gtk3_blur)
         # NOTE: the Ptyxis viewport is deliberately NOT made
         # translucent via an 8-digit alpha in the palette Background:
         # Ptyxis rejects/falls back on such palettes and the terminal
